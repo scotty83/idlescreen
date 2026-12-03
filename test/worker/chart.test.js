@@ -677,7 +677,15 @@ describe('GET /chart', () => {
     expect(general.partial).toBe(true);
     expect(general.charts.every((c) => c.topics.length === 0)).toBe(true);
     expect(await caches.default.match(cacheKey('stale', 'chart'))).toBeUndefined();
-    expect(chartCheck.ok(general)).toBe(true);
+    // The listing fixture is a frozen 2026-11-17 capture and the check ages the
+    // newest chart against the clock, so read it at the fixture's own time;
+    // otherwise this test expires two weeks after the capture (it did).
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-18T12:00:00Z'));
+    try {
+      expect(chartCheck.ok(general)).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('a request that defers to a held refresh still uses what the old index knows', async () => {
