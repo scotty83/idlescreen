@@ -5,7 +5,7 @@
 import { isLaunched, isAdvancedHidden, normalizeConfig, encodeConfig, ART_CATS, NJT_LINES, CURATED_SOURCES } from '../config.js';
 import { WIDGET_LABELS } from '../catalog.js';
 import { loadCache, markPendingEdit, applyConfig } from '../store.js';
-import { fetchJSON } from '../net.js';
+import { fetchJSON, NetError } from '../net.js';
 import { mintCode, redeemCode, codeFailureText } from '../setupcode.js';
 import { fetchDailyBackdrop } from '../curated.js';
 import { TFL_LINES, TFL_MODES } from '../tfl-lines.js';
@@ -1509,6 +1509,12 @@ async function renderServices() {
 
 // Shared follow-list pane: chips + one add flow on the code keypad. Short
 // identifiers only — never URLs (the board keyboard requirement).
+// opts.downText (optional): what to say when the service, not the name, is the
+// problem. A NetError carries the HTTP status when the service answered and
+// null when it never did (a timeout, no network), and a 5xx or no answer at
+// all says nothing about whether the name exists, so "Couldn't find" would
+// send the owner off to re-check a name that was right. Without downText
+// every failure reads as a name to check.
 function renderFollowPane(opts) {
   const list = state.cfg[opts.cfgKey][opts.listKey];
   const chips = list
@@ -1558,8 +1564,9 @@ function renderFollowPane(opts) {
             const label = await opts.validate(id);
             state.cfg[opts.cfgKey][opts.listKey] = [...list, { id, label }];
             opts.rerender();
-          } catch {
-            setStatus(status, `Couldn't find "${id}" — ${opts.notFoundHint}`);
+          } catch (err) {
+            const down = err instanceof NetError && (err.status === null || err.status >= 500);
+            setStatus(status, opts.downText && down ? opts.downText : `Couldn't find "${id}" — ${opts.notFoundHint}`);
           }
           return;
         } else if (id.length < 60) id += key;
@@ -1578,6 +1585,9 @@ function renderSubstack() {
     addLabel: 'Add a publication — type the name before .substack.com',
     suffixKey: null,
     notFoundHint: 'check the publication name.',
+    // The worker answers 404 only when Substack itself says the publication
+    // does not exist; throttling and outages come back 502 (see the route).
+    downText: "Substack isn't responding right now. Try again in a few minutes.",
     rerender: renderSubstack,
     validate: async (id) => {
       const digest = await fetchJSON(`${WORKER_URL}/posts/substack?pub=${encodeURIComponent(id)}`);

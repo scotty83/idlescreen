@@ -129,3 +129,13 @@ export function htmlToText(input) {
   }
   return collapse(s);
 }
+
+// First <tag>…</tag> in a feed item, CDATA unwrapped; '' when absent. Callers
+// run the result through htmlToText, which decodes the entities either way.
+// Shared by the feeds the worker maps itself (apod.js, posts.js); a regex
+// rather than a parser, because the items are flat and the feeds are large.
+export function xmlField(item, tag) {
+  const m = item.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i'));
+  if (!m) return '';
+  return m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+}

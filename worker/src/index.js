@@ -11,7 +11,7 @@ import { fetchNewsFeed, newsFeedUrl } from './news.js';
 import { fetchTeamSummary, teamFreshS, LEAGUE_PATHS as SPORTS_LEAGUES } from './sports.js';
 import { fetchPathRealtime } from './path.js';
 import { fetchFerryDepartures } from './ferry.js';
-import { fetchSubstackPosts } from './posts.js';
+import { fetchSubstackPosts, SUBSTACK_TTL_S } from './posts.js';
 import { fetchIcloudAlbum } from './icloud.js';
 import { fetchGdriveAlbum } from './gdrive.js';
 import { fetchServiceRows, serviceDigest, mendServiceStatuses, SERVICES, SVC_DEADLINE_MS } from './svcstatus.js';
@@ -198,6 +198,11 @@ const freshSeconds = (s) => (Number.isFinite(s) ? Math.max(MIN_FRESH_S, Math.rou
 // (see below) instead of restarting the clock on the board.
 const FRESH_UNTIL = 'X-Fresh-Until';
 
+// What the failure backoff entry holds when the failure was a not-found (see
+// cached()). Every other entry holds the error text, which always begins
+// "Error" or the error's own name, so this cannot collide with one.
+const NOT_FOUND = 'not_found';
+
 // Every digest this worker serves carries the same envelope: `updatedAt` (epoch
 // seconds) for when the data was obtained, `stale` for whether it is last-good
 // rather than current. Plenty reads it: the health monitor pages on a feed that
@@ -252,6 +257,15 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0 } = {
     if (stale) return json({ ...(await stale.json()), stale: true }, 200, NO_STORE);
     return json({ error: 'upstream_failed', detail }, 502, NO_STORE);
   };
+  // A fetcher that throws with `notFound` set is saying the upstream answered
+  // and the THING asked for does not exist (a Substack publication nobody
+  // registered), which is not an outage: a 404, so the client can say "check
+  // the name" rather than "try later", and never the last-good backup, which
+  // would keep a deleted thing on the wall. The failure backoff below doubles
+  // as its negative cache, so a mistyped name on a board is not re-asked on
+  // every poll; nothing longer-lived is written, so a publication created
+  // after the miss is found once that window passes.
+  const notFound = () => json({ error: 'not_found' }, 404, NO_STORE);
   // Failure backoff, off unless a route asks for it. A fetcher that fails SLOWLY
   // (NJ Transit aborts at 10s) otherwise pays that stall on every board poll for
   // as long as the outage lasts: a failure leaves nothing in the fresh entry, so
@@ -264,7 +278,10 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0 } = {
   // already logged itself below.
   if (failBackoffS) {
     const failed = await cache.match(failKey);
-    if (failed) return lastGoodOrError(await failed.text());
+    if (failed) {
+      const detail = await failed.text();
+      return detail === NOT_FOUND ? notFound() : lastGoodOrError(detail);
+    }
   }
   try {
     let fresh = stamped(await fetcher());
@@ -312,16 +329,19 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0 } = {
     // Observability: log which upstream failed and why (visible in `wrangler
     // tail` / Workers logs), so a silent stale-serve (e.g. NJT returning 500s)
     // is diagnosable without deploying a one-off debug probe.
-    console.warn(`[cached] ${key} upstream failed, serving stale if available: ${String(err?.message ?? err)}`);
+    const missing = err?.notFound === true;
+    console.warn(missing
+      ? `[cached] ${key} not found upstream: ${String(err?.message ?? err)}`
+      : `[cached] ${key} upstream failed, serving stale if available: ${String(err?.message ?? err)}`);
     if (failBackoffS) {
       try {
-        await cache.put(failKey, new Response(String(err), { headers: { 'Cache-Control': `max-age=${failBackoffS}` } }));
+        await cache.put(failKey, new Response(missing ? NOT_FOUND : String(err), { headers: { 'Cache-Control': `max-age=${failBackoffS}` } }));
       } catch {
         // Best effort, like every other put here: a failed write just means the
         // next request tries the upstream again.
       }
     }
-    return lastGoodOrError(String(err));
+    return missing ? notFound() : lastGoodOrError(String(err));
   }
 }
 
@@ -335,6 +355,9 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0 } = {
 // refresh.
 const NJT_TTL_S = 180;
 const NJT_FAIL_BACKOFF_S = 60;
+
+// See the /posts/substack route.
+const SUBSTACK_FAIL_BACKOFF_S = 300;
 
 // Per system, because the cards poll at different rates: Subway Status every
 // 2 minutes (180s ≈ 1.5x), while LIRR and Metro-North fetch their banner on
@@ -693,7 +716,15 @@ const handlers = {
     if (path === '/posts/substack' && request.method === 'GET') {
       const pub = url.searchParams.get('pub') ?? '';
       if (!/^[a-z0-9-]{2,64}$/.test(pub)) return json({ error: 'bad_pub' }, 400);
-      return cached(url.origin, `sub:${pub}`, 600, () => fetchSubstackPosts(pub));
+      // 300s of failure backoff: half the TTL, so a publication whose API and
+      // feed are both throttled (Substack 429s with no Retry-After, so its
+      // window is unknown) costs at most one attempt, two subrequests, per five
+      // minutes per colo instead of one per board poll and Settings "Check"
+      // tap, and a recovery still reaches the boards within five minutes,
+      // which is what Settings tells the owner ("try again in a few minutes").
+      // The same window is the negative cache for a publication that does
+      // not exist (see notFound in cached()).
+      return cached(url.origin, `sub:${pub}`, SUBSTACK_TTL_S, () => fetchSubstackPosts(pub), { failBackoffS: SUBSTACK_FAIL_BACKOFF_S });
     }
 
     if (path === '/services/status' && request.method === 'GET') {

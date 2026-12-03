@@ -1480,3 +1480,58 @@ describe('Settings → Widgets (hand-off to edit mode)', () => {
     reload.mockRestore();
   });
 });
+
+// The Check key on the follow panes. Substack used to answer every failure with
+// "Couldn't find", so a throttled worker sent owners off to re-check names
+// that were right. The worker now answers 404 only for a publication Substack
+// says does not exist; anything else is Substack, not the name.
+describe('follow panes say whether the name or the service is the problem', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const statusText = () => document.querySelector('.settings__pane .code__status').textContent;
+  const respond = (status, body) => vi.fn(async () => new Response(JSON.stringify(body), {
+    status, headers: { 'Content-Type': 'application/json' },
+  }));
+  const check = async (section, id, fetchImpl) => {
+    vi.stubGlobal('fetch', fetchImpl);
+    document.body.innerHTML = '<div id="settings-root"></div>';
+    await openSettings(normalizeConfig({}), { focus: section });
+    await settle();
+    document.querySelector('.settings__pane [data-add]').click();
+    for (const ch of id) document.querySelector(`.settings__pane [data-key="${ch}"]`).click();
+    document.querySelector('.settings__pane [data-key="Check"]').click();
+    await settle();
+    return statusText();
+  };
+
+  afterEach(() => {
+    closeSettings();
+    vi.unstubAllGlobals();
+  });
+
+  it('Substack: a 404 from the worker is a name to check', async () => {
+    expect(await check('substack', 'nopub', respond(404, { error: 'not_found' })))
+      .toBe('Couldn\'t find "nopub" — check the publication name.');
+  });
+
+  it('Substack: a 200 with no posts is still a name to check', async () => {
+    expect(await check('substack', 'nopub', respond(200, { posts: [] })))
+      .toContain('Couldn\'t find "nopub"');
+  });
+
+  it('Substack: a 502, a timeout or no network is Substack, not the name', async () => {
+    const down = "Substack isn't responding right now. Try again in a few minutes.";
+    expect(await check('substack', 'acx', respond(502, { error: 'upstream_failed' }))).toBe(down);
+    closeSettings();
+    expect(await check('substack', 'acx', vi.fn(async () => { throw new TypeError('Failed to fetch'); }))).toBe(down);
+  });
+
+  it('Substack: a found publication joins the list', async () => {
+    await check('substack', 'acx', respond(200, { posts: [{ title: 'A post', subtitle: '', url: '', t: 1 }] }));
+    // Appended after the starter publications a fresh config ships with.
+    expect([...document.querySelectorAll('.settings__pane [data-rm-acct]')].at(-1).textContent).toBe('acx ✕');
+  });
+
+  it('Bluesky keeps one message for every failure (it has no service-down text)', async () => {
+    expect(await check('bsky', 'nobody', respond(502, {}))).toBe('Couldn\'t find "nobody" — check the handle.');
+  });
+});

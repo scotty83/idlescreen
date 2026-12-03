@@ -5,7 +5,7 @@
 // source. No key needed (NASA_KEY is now unused). Cached 1h at the route.
 // Original spec: docs/superpowers/specs/2026-07-11-nasa-daily-photo-design.md.
 
-import { htmlToText } from './htmltext.js';
+import { htmlToText, xmlField as field } from './htmltext.js';
 
 const FEED = 'https://science.nasa.gov/feed/apod-basic/';
 
@@ -25,14 +25,6 @@ const IMAGE_PATH = /\.(?:jpe?g|png|gif|webp)$/i;
 // Each item also embeds the whole article page as <content:encoded>, which
 // has its own <title> and the like; cut those out before reading any field.
 const EMBEDDED_PAGE = /<content:encoded\b[^>]*>[\s\S]*?<\/content:encoded>/gi;
-
-// First <tag>…</tag> in an item, CDATA unwrapped; '' when absent. Callers run
-// the result through htmlToText, which decodes the entities either way.
-function field(item, tag) {
-  const m = item.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i'));
-  if (!m) return '';
-  return m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
-}
 
 // hdurl (entity-encoded "&#038;" between params) -> the same image at board
 // width. null unless it is an http(s) URL to an image file.

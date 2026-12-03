@@ -4,6 +4,7 @@ import { QUOTE_IDLE_MAX_S } from '../../worker/src/markets.js';
 import { SPORTS_IDLE_MAX_S } from '../../worker/src/sports.js';
 import { APOD_TTL_S } from '../../worker/src/apod.js';
 import { CHART_TTL_S } from '../../worker/src/chart.js';
+import { SUBSTACK_TTL_S } from '../../worker/src/posts.js';
 
 // Valid response bodies keyed by a unique substring of each check's URL, so a
 // mock fetch can answer every probe with a shape its validator accepts. The
@@ -60,6 +61,16 @@ const OK_BODIES = {
     }],
     topic: '',
     fallback: false,
+  },
+  // fetchSubstackPosts' digest for one Astral Codex Ten post.
+  '/posts/substack': {
+    ...STAMP(),
+    posts: [{
+      title: 'Highlights From The Comments On Prediction Markets',
+      subtitle: '',
+      url: 'https://www.astralcodexten.com/p/highlights-from-the-comments-on-prediction',
+      t: Math.floor(Date.now() / 1000) - 86400,
+    }],
   },
 };
 OK_BODIES['/chart'].chart = OK_BODIES['/chart'].charts[0];
@@ -260,6 +271,20 @@ describe('health CHECKS validators', () => {
     expect(byName.chart({ ...strange, partial: true })).toBe('unmapped industry 9001 9002 on chart 36801');
     expect(byName.chart({ ...live, unmapped: [] })).toBe(true);
   });
+  it('substack: a titled newest post from a publication that always has one', () => {
+    const live = OK_BODIES['/posts/substack'];
+    expect(byName.substack(live)).toBe(true);
+    expect(byName.substack({ ...live, posts: [] })).toBe(false); // the 2026-12 reshape read as exactly this
+    expect(byName.substack({})).toBe(false);
+    expect(byName.substack({ posts: [{ ...live.posts[0], title: '' }] })).toBe(false);
+    expect(byName.substack({ posts: [null] })).toBe(false);
+    const check = CHECKS.find((c) => c.name === 'substack');
+    expect(check.path).toBe('/posts/substack?pub=astralcodexten');
+    // A healthy answer lives the route's whole TTL, so the age window must
+    // clear it with room for the cron's own lag, and still page within hours.
+    expect(SUBSTACK_TTL_S * 1.5).toBeLessThan(check.maxStaleSec);
+    expect(check.maxStaleSec).toBeLessThanOrEqual(2 * 3600);
+  });
 });
 
 describe('front-door check (the separate origin nobody would notice broken)', () => {
@@ -403,13 +428,13 @@ describe('runHealthChecks', () => {
     expect(report.results).toHaveLength(CHECKS.length);
     expect(report.results.every((r) => r.ok)).toBe(true);
   });
-  it('carries all 18 checks, each under a distinct name', () => {
+  it('carries all 19 checks, each under a distinct name', () => {
     // A hard count on purpose: toHaveLength(CHECKS.length) above is circular and
     // would happily pass with a check silently deleted. 13 → 16 on 2026-08-21
     // (site-unsleep and the two idlescreen aliases), 17 on 2026-09-30 (apod),
-    // 18 on 2026-11-18 (chart).
-    expect(CHECKS).toHaveLength(18);
-    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(18);
+    // 18 on 2026-11-18 (chart), 19 on 2026-12-03 (substack).
+    expect(CHECKS).toHaveLength(19);
+    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(19);
   });
   it('flags a non-200 with its status', async () => {
     const report = await run({ '/markets': { status: 503 } });

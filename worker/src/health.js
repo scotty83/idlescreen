@@ -28,6 +28,7 @@
 
 import { APOD_TTL_S } from './apod.js';
 import { CHART_TTL_S } from './chart.js';
+import { SUBSTACK_TTL_S } from './posts.js';
 
 const STALE_MAX = 3600; // 1h: past this, stale cache means the upstream is really down
 
@@ -346,6 +347,24 @@ export const CHECKS = [
         || 'no topic on any chart served';
     },
     image: (j) => j.charts[0].url,
+  },
+  {
+    // Substack. Added 2026-12 after two breaks nothing watched: the posts API
+    // started wrapping its list as { posts: [...] }, which the mapper read as
+    // no posts, and it started answering this worker's production identity with
+    // 429. Settings told everyone their publication did not exist and the card
+    // sat empty. The route now falls back to each publication's RSS feed, which
+    // answered a preview of the worker but was never proven against
+    // production's identity; this check is how that gets proven, or not.
+    // One long-running, frequently posting publication (Astral Codex Ten) so a
+    // quiet week cannot make it flap. Asserts what the card needs: a titled
+    // newest post. A healthy answer is up to SUBSTACK_TTL_S (10 min) old, so the
+    // age window is that plus the usual STALE_MAX, as for apod and chart.
+    name: 'substack',
+    path: '/posts/substack?pub=astralcodexten',
+    maxStaleSec: SUBSTACK_TTL_S + STALE_MAX,
+    ok: (j) => Array.isArray(j.posts) && j.posts.length > 0
+      && typeof j.posts[0]?.title === 'string' && j.posts[0].title.length > 0,
   },
   {
     // The setup-code service is the one dependency with no route worth probing:

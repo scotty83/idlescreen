@@ -12,7 +12,7 @@ import { resetNjtToken, nyDate, fetchNjtSchedule } from '../../worker/src/njt.js
 import { mapRidePath } from '../../worker/src/path.js';
 import GtfsRt from 'gtfs-realtime-bindings';
 import { mapFerryFeed } from '../../worker/src/ferry.js';
-import { mapSubstackPosts } from '../../worker/src/posts.js';
+import { mapSubstackPosts, mapSubstackFeed } from '../../worker/src/posts.js';
 import { mapIcloudAlbum } from '../../worker/src/icloud.js';
 import { newsFeedUrl } from '../../worker/src/news.js';
 import { parseLegs, siriUrl } from '../../worker/src/bus.js';
@@ -2041,6 +2041,176 @@ describe('/posts/substack', () => {
     expect((await call('/posts/substack?pub=Not%20A%20Slug')).status).toBe(400);
     expect((await call('/posts/substack')).status).toBe(400);
   });
+
+  // The 2026-12 reshape: the same posts, wrapped. The old mapper read the
+  // wrapper as "no posts", so every publication looked like it did not exist.
+  it('reads the wrapped { posts, nextCursor } shape the API answers with now', async () => {
+    stubFetch([{ match: /acx\.substack\.com\/api\/v1\/posts/, body: { posts: SUB, nextCursor: 'abc' } }]);
+    const body = await (await call('/posts/substack?pub=acx')).json();
+    expect(body.posts).toHaveLength(2);
+    expect(body.posts[0].title).toBe('The AI Superforecasters');
+    expect(body.posts[1].url).toBe(''); // the http(s) guard holds in the new shape too
+    expect(mapSubstackPosts({ posts: SUB }).posts).toEqual(mapSubstackPosts(SUB).posts);
+    expect(mapSubstackPosts({ posts: null }).posts).toEqual([]);
+    expect(mapSubstackPosts({}).posts).toEqual([]);
+  });
+
+  // An item shaped like Substack's: CDATA around the text fields, entities in
+  // them, and the whole article in <content:encoded>, whose own markup must not
+  // be read as a field.
+  const item = (n, { title = `Post ${n}`, link = `https://acx.substack.com/p/post-${n}` } = {}) => `
+    <item>
+      <title><![CDATA[${title}]]></title>
+      <description><![CDATA[Subtitle ${n} &amp; more]]></description>
+      <link>${link}</link>
+      <guid isPermaLink="false">https://acx.substack.com/p/post-${n}</guid>
+      <dc:creator><![CDATA[Scott Alexander]]></dc:creator>
+      <pubDate>Wed, 02 Dec 2026 1${n % 10}:00:00 GMT</pubDate>
+      <content:encoded><![CDATA[<h1><title>Decoy</title></h1><p>The whole article.</p>]]></content:encoded>
+    </item>`;
+  const feed = (items) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
+    <title><![CDATA[Astral Codex Ten]]></title><link>https://www.astralcodexten.com</link>
+    <atom:link href="https://www.astralcodexten.com/feed" rel="self" type="application/rss+xml"/>
+    ${items.join('')}</channel></rss>`;
+  const API = /acx\.substack\.com\/api\/v1\/posts/;
+  const FEED = /acx\.substack\.com\/feed/;
+
+  it('falls back to the RSS feed when the API answers 429', async () => {
+    const xml = feed([
+      item(1, { title: 'Bayes &amp; the &#8220;Base Rate&#8221;' }),
+      item(2, { link: 'javascript:alert(1)' }),
+      item(3, { link: 'https://acx.substack.com/p/x?a=1&amp;b=2' }),
+    ]);
+    const calls = stubFetch([
+      { match: API, status: 429, body: 'Too Many Requests', ctype: 'text/plain' },
+      { match: FEED, body: xml, ctype: 'application/rss+xml' },
+    ]);
+    const res = await call('/posts/substack?pub=acx');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.stale).toBe(false);
+    expect(body.posts[0]).toEqual({
+      title: 'Bayes & the \u201cBase Rate\u201d',
+      subtitle: 'Subtitle 1 & more',
+      url: 'https://acx.substack.com/p/post-1',
+      t: Math.floor(Date.parse('Wed, 02 Dec 2026 11:00:00 GMT') / 1000),
+    });
+    expect(body.posts[1].url).toBe(''); // same http(s) guard as the API path
+    expect(body.posts[2].url).toBe('https://acx.substack.com/p/x?a=1&b=2');
+    expect(body.posts.map((p) => p.title)).not.toContain('Decoy');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('maps at most twelve feed items, and none from the channel header', () => {
+    const out = mapSubstackFeed(feed(Array.from({ length: 20 }, (_, i) => item(i + 1))));
+    expect(out.posts).toHaveLength(12);
+    expect(out.posts[0].title).toBe('Post 1');
+    expect(out.posts[11].title).toBe('Post 12');
+    expect(mapSubstackFeed('').posts).toEqual([]);
+    expect(mapSubstackFeed(null).posts).toEqual([]);
+  });
+
+  it('asks the feed when the API answers 200 with no posts (the reshape looked like that)', async () => {
+    stubFetch([
+      { match: API, body: { somethingNew: [] } },
+      { match: FEED, body: feed([item(1)]), ctype: 'application/rss+xml' },
+    ]);
+    const body = await (await call('/posts/substack?pub=acx')).json();
+    expect(body.posts.map((p) => p.title)).toEqual(['Post 1']);
+  });
+
+  it('answers an empty list only when the API and the feed both say so', async () => {
+    stubFetch([
+      { match: API, body: [] },
+      { match: FEED, body: feed([]), ctype: 'application/rss+xml' },
+    ]);
+    const res = await call('/posts/substack?pub=acx');
+    expect(res.status).toBe(200);
+    expect((await res.json()).posts).toEqual([]);
+  });
+
+  it('treats an empty feed behind a throttled API as a failure, not an empty card', async () => {
+    stubFetch([
+      { match: API, status: 429, body: 'Too Many Requests', ctype: 'text/plain' },
+      { match: FEED, body: feed([]), ctype: 'application/rss+xml' },
+    ]);
+    const res = await call('/posts/substack?pub=acx');
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBe('upstream_failed');
+  });
+
+  // Substack 404s on both sources for a publication nobody registered. The
+  // route says so in a way Settings can tell from an outage.
+  it('answers 404 not_found when the API and the feed both 404, and remembers it', async () => {
+    const calls = stubFetch([
+      { match: API, status: 404, body: 'Not Found', ctype: 'text/plain' },
+      { match: FEED, status: 404, body: 'Not Found', ctype: 'text/plain' },
+    ]);
+    const res = await call('/posts/substack?pub=acx');
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'not_found' });
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    // The backoff window is the negative cache: no upstream call, same answer.
+    const again = await call('/posts/substack?pub=acx');
+    expect(again.status).toBe(404);
+    expect(await again.json()).toEqual({ error: 'not_found' });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('never answers a not-found with the last-good backup', async () => {
+    stubFetch([{ match: API, body: SUB }]);
+    expect((await call('/posts/substack?pub=acx')).status).toBe(200);
+    await caches.default.delete(cacheKey('fresh', 'sub:acx')); // the backup survives
+    stubFetch([
+      { match: API, status: 404, body: 'Not Found', ctype: 'text/plain' },
+      { match: FEED, status: 404, body: 'Not Found', ctype: 'text/plain' },
+    ]);
+    expect((await call('/posts/substack?pub=acx')).status).toBe(404);
+  });
+
+  // An API path that moved would 404 every publication at once; the feed is
+  // what tells that apart from a publication that does not exist.
+  it('serves the feed when only the API 404s', async () => {
+    stubFetch([
+      { match: API, status: 404, body: 'Not Found', ctype: 'text/plain' },
+      { match: FEED, body: feed([item(1)]), ctype: 'application/rss+xml' },
+    ]);
+    const res = await call('/posts/substack?pub=acx');
+    expect(res.status).toBe(200);
+    expect((await res.json()).posts[0].title).toBe('Post 1');
+  });
+
+  it('502s on a throttled API and a failing feed, then backs off instead of re-asking', async () => {
+    const calls = stubFetch([
+      { match: API, status: 429, body: 'Too Many Requests', ctype: 'text/plain', times: 4 },
+      { match: FEED, status: 503, body: 'down', ctype: 'text/plain', times: 4 },
+    ]);
+    const res = await call('/posts/substack?pub=acx');
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error).toBe('upstream_failed');
+    expect(body.detail).toContain('api 429');
+    expect(body.detail).toContain('feed 503');
+    expect(calls).toHaveLength(2);
+    for (let i = 0; i < 3; i += 1) expect((await call('/posts/substack?pub=acx')).status).toBe(502);
+    expect(calls).toHaveLength(2); // one attempt per window, not one per poll
+  });
+
+  it('serves last-good, flagged stale, while both sources are failing', async () => {
+    stubFetch([{ match: API, body: SUB }]);
+    expect((await call('/posts/substack?pub=acx')).status).toBe(200);
+    await caches.default.delete(cacheKey('fresh', 'sub:acx'));
+    stubFetch([
+      { match: API, status: 429, body: 'Too Many Requests', ctype: 'text/plain' },
+      { match: FEED, status: 429, body: 'Too Many Requests', ctype: 'text/plain' },
+    ]);
+    const res = await call('/posts/substack?pub=acx');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.stale).toBe(true);
+    expect(body.posts[0].title).toBe('The AI Superforecasters');
+  });
 });
 
 describe('/icloud/album', () => {
@@ -3806,6 +3976,7 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
       date: new Date().toISOString().slice(0, 10), // the check reads the newest chart's own clock too
       topics: ['consumer goods', 'retail'], // and wants a topic on at least one chart served
     }] }],
+    ['sub:astralcodexten', { posts: [{ title: 'Highlights From The Comments On Prediction Markets', subtitle: '', url: '', t: 1 }] }],
   ];
   const feedKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fresh/${encodeURIComponent(key)}`);
   const seedGreenFeeds = () => Promise.all(GREEN_FEEDS.map(([key, body]) => caches.default.put(
@@ -3819,8 +3990,13 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     }),
   )));
   // The seeds are this describe's alone; anything left behind would quietly
-  // green another file's report.
-  afterEach(() => Promise.all(GREEN_FEEDS.map(([key]) => caches.default.delete(feedKey(key)))));
+  // green another file's report. So is the failure backoff a red run opens on
+  // the routes that keep one (Substack's lasts five minutes).
+  const failKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fail/${encodeURIComponent(key)}`);
+  afterEach(() => Promise.all(GREEN_FEEDS.flatMap(([key]) => [
+    caches.default.delete(feedKey(key)),
+    caches.default.delete(failKey(key)),
+  ])));
 
   // The green network: the six externally-probed origins. Built fresh per run —
   // stubFetch consumes a route's `times` in place, so a shared table would run
