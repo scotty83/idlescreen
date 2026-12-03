@@ -1,7 +1,11 @@
 # Cloudflare Worker: NJT proxy + setup-code exchange + markets.
 # Deploy: auto-deploys via GitHub Actions (.github/workflows/deploy-worker.yml)
 # on push to main when worker/ changes; manual fallback `npm run deploy:worker`
-# (= npx wrangler deploy, from worker/). Secrets:
+# from the repo root (it passes --config worker/wrangler.toml). NEVER run a
+# bare `npx wrangler deploy` from worker/ or any subfolder: wrangler 4.x picks
+# up the repo-root wrangler.jsonc first, which is the BETA SITE worker
+# (room-and-board-beta), so a bare deploy ships the working tree to beta
+# (happened 2026-12-03). Every wrangler command here takes --config. Secrets:
 #   npx wrangler secret put NJT_USER
 #   npx wrangler secret put NJT_PASS
 # Replace the KV id with your namespace: npx wrangler kv namespace create CODES
