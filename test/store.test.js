@@ -3,7 +3,7 @@
 // from localStorage must never kill boot or silently eat a Save.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { saveConfig, loadConfig } from '../site/js/store.js';
+import { saveConfig, loadConfig, saveCache, loadCache, forgetCacheWrites } from '../site/js/store.js';
 import { normalizeConfig, decodeConfig } from '../site/js/config.js';
 
 function fakeStorage({ failFirstSet = false } = {}) {
@@ -48,6 +48,7 @@ function stubLocation(search) {
 }
 
 afterEach(() => {
+  forgetCacheWrites();
   if (realDesc) Object.defineProperty(window, 'localStorage', realDesc);
   if (realLoc) Object.defineProperty(window, 'location', realLoc);
   vi.unstubAllGlobals();
@@ -63,6 +64,19 @@ describe('store quota/availability resilience', () => {
     expect(st._map.has('sgn.cache.weather')).toBe(false); // caches sacrificed
     expect(st._map.has('sgn.cache.golf')).toBe(false);
     expect(st._map.has('unrelated-key')).toBe(true); // only our prefix
+  });
+
+  // saveCache skips a payload it already wrote; once the purge above has taken
+  // the caches away, it must not go on believing they are there.
+  it('a quota purge makes the next unchanged cache write land again', async () => {
+    stubStorage(fakeStorage());
+    saveCache('golf', { rows: [1] });
+    const st = fakeStorage({ failFirstSet: true });
+    stubStorage(st);
+    await saveConfig(normalizeConfig({}));
+    expect(st._map.has('sgn.cache.golf')).toBe(false);
+    saveCache('golf', { rows: [1] });
+    expect(loadCache('golf')?.data).toEqual({ rows: [1] });
   });
 
   it('loadConfig returns null instead of throwing when storage is unavailable', async () => {

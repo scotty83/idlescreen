@@ -39,6 +39,9 @@ export async function saveConfig(cfg) {
       const k = storage().key(i);
       if (k && k.startsWith(CACHE_PREFIX)) storage().removeItem(k);
     }
+    // ...and forget having written them, or saveCache would go on skipping
+    // writes of payloads that are no longer there (see cacheWrites below).
+    cacheWrites.clear();
     storage().setItem(CFG_KEY, encoded);
   }
 }
@@ -103,14 +106,58 @@ export function cacheFingerprint(inputs) {
   return inputs == null ? null : stableStringify(inputs);
 }
 
+// Every refresh used to rewrite its widget's cache, changed or not: the photo
+// widgets put a ~60-item album manifest back into localStorage every minute,
+// and most feeds return the same payload for many refreshes running. So the
+// last payload written for each id is remembered here, and a refresh whose
+// payload and fingerprint match it skips the write.
+//
+// Not forever, though. The stored `t` is the wall clock for a payload without
+// a source time of its own (cacheStampFor), so a skipped write leaves `t` at
+// the time of the last WRITE rather than the last fetch, and `t` is what a
+// reload shows as the card's "as of" (cacheAgeOf). An identical payload is
+// therefore still written once CACHE_REWRITE_MS has passed since the last
+// write, which bounds that error: a stamp read after a reload, or after a
+// failed refresh, can read up to five minutes older than the last fetch that
+// actually succeeded, and never more. A payload carrying its own source time
+// (updatedAt) loses nothing, since its `t` is that time and is part of the
+// payload compared. The periodic rewrite also bounds how long a cache cleared
+// behind this module's back (a quota purge is handled in saveConfig) stays
+// missing.
+//
+// Only a write that went through is remembered, so a failed one (quota,
+// blocked storage) is retried on the next refresh exactly as before.
+const CACHE_REWRITE_MS = 5 * 60 * 1000;
+const cacheWrites = new Map(); // id -> { dataJson, fp, at }
+
 export function saveCache(id, data, t = Math.floor(Date.now() / 1000), fp = null) {
-  // Omit fp when absent so id-only caches keep their exact stored shape.
-  const entry = fp == null ? { t, data } : { t, data, fp };
+  // All of it inside the try, serialising included: a payload that will not
+  // stringify was always swallowed here as best-effort, never thrown back into
+  // the refresh as if its fetch had failed.
   try {
-    storage().setItem(CACHE_PREFIX + id, JSON.stringify(entry));
+    const dataJson = JSON.stringify(data);
+    const prev = cacheWrites.get(id);
+    if (prev && prev.dataJson === dataJson && prev.fp === fp && Date.now() - prev.at < CACHE_REWRITE_MS) return;
+    // Omit fp when absent so id-only caches keep their exact stored shape. The
+    // entry is assembled around the payload's JSON rather than stringified
+    // again: byte for byte what JSON.stringify({ t, data, fp }) writes (pinned
+    // by test), without serialising the payload twice. An undefined payload
+    // has no JSON, and JSON.stringify drops the key, so that one takes the
+    // long way.
+    const entry = dataJson === undefined
+      ? JSON.stringify(fp == null ? { t, data } : { t, data, fp })
+      : `{"t":${JSON.stringify(t)},"data":${dataJson}${fp == null ? '' : `,"fp":${JSON.stringify(fp)}`}}`;
+    storage().setItem(CACHE_PREFIX + id, entry);
+    cacheWrites.set(id, { dataJson, fp, at: Date.now() });
   } catch {
     // Storage full or unavailable — cache is best-effort.
   }
+}
+
+// Test seam: each test starts with storage cleared, which the record above
+// cannot see. Production never calls it.
+export function forgetCacheWrites() {
+  cacheWrites.clear();
 }
 
 export function loadCache(id, expectedFp = null) {

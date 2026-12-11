@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
-import { loadConfig, saveConfig, loadCache, saveCache, cacheStampFor, cacheAgeOf, cacheFingerprint } from '../site/js/store.js';
+import { loadConfig, saveConfig, loadCache, saveCache, cacheStampFor, cacheAgeOf, cacheFingerprint, forgetCacheWrites } from '../site/js/store.js';
 import { schedule, msUntilNextLocalMidnight, dailyRefresh } from '../site/js/scheduler.js';
 import { resolveMode, stepTime, fmtHM } from '../site/js/modes.js';
 import { normalizeConfig, encodeConfig } from '../site/js/config.js';
@@ -19,7 +19,7 @@ beforeAll(() => {
   vi.stubGlobal('window', { localStorage: fakeStorage });
 });
 
-beforeEach(() => window.localStorage.clear());
+beforeEach(() => { window.localStorage.clear(); forgetCacheWrites(); });
 
 describe('store', () => {
   it('round-trips config through localStorage', async () => {
@@ -107,6 +107,86 @@ describe('cache fingerprint gating', () => {
   it('is order-independent, so a cosmetic key reshuffle is not a new source', () => {
     expect(cacheFingerprint({ lat: 1, lon: 2 })).toBe(cacheFingerprint({ lon: 2, lat: 1 }));
     expect(cacheFingerprint(null)).toBeNull();
+  });
+});
+
+// A refresh that brings back the payload already stored skips the write; the
+// stored `t` (the reload's "as of") is let lag by at most five minutes.
+describe('cache write skipping', () => {
+  const T0 = new Date('2026-12-10T12:00:00Z');
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const sec = () => Math.floor(Date.now() / 1000);
+
+  it('writes an unchanged payload once, not on every refresh', () => {
+    const set = vi.spyOn(fakeStorage, 'setItem');
+    saveCache('photos', { photos: ['a', 'b'] }, sec(), 'fpA');
+    vi.advanceTimersByTime(60 * 1000);
+    saveCache('photos', { photos: ['a', 'b'] }, sec(), 'fpA');
+    vi.advanceTimersByTime(60 * 1000);
+    saveCache('photos', { photos: ['a', 'b'] }, sec(), 'fpA');
+    expect(set).toHaveBeenCalledTimes(1);
+    // The skipped writes leave the first stamp in place.
+    expect(loadCache('photos', 'fpA').t).toBe(Math.floor(T0.getTime() / 1000));
+  });
+
+  it('writes at once when the payload or its fingerprint changes', () => {
+    const set = vi.spyOn(fakeStorage, 'setItem');
+    saveCache('weather', { temp: 70 }, sec(), 'nyc');
+    saveCache('weather', { temp: 71 }, sec(), 'nyc');
+    saveCache('weather', { temp: 71 }, sec(), 'sf');
+    expect(set).toHaveBeenCalledTimes(3);
+    expect(loadCache('weather', 'sf').data).toEqual({ temp: 71 });
+  });
+
+  it('rewrites an unchanged payload once five minutes have passed, bounding the stamp lag', () => {
+    const set = vi.spyOn(fakeStorage, 'setItem');
+    saveCache('lirr', { departures: [] }, sec());
+    vi.advanceTimersByTime(5 * 60 * 1000 - 1);
+    saveCache('lirr', { departures: [] }, sec());
+    expect(set).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    saveCache('lirr', { departures: [] }, sec());
+    expect(set).toHaveBeenCalledTimes(2);
+    expect(loadCache('lirr').t).toBe(Math.floor(T0.getTime() / 1000) + 300);
+  });
+
+  it('still swallows a payload that will not serialise', () => {
+    const loop = {};
+    loop.self = loop;
+    expect(() => saveCache('bad', loop, sec())).not.toThrow();
+    expect(loadCache('bad')).toBeNull();
+  });
+
+  it('keeps retrying a write that failed', () => {
+    const set = vi.spyOn(fakeStorage, 'setItem').mockImplementationOnce(() => { throw new Error('quota'); });
+    saveCache('news', { items: [1] }, sec());
+    expect(loadCache('news')).toBeNull();
+    saveCache('news', { items: [1] }, sec());
+    expect(set).toHaveBeenCalledTimes(2);
+    expect(loadCache('news').data).toEqual({ items: [1] });
+  });
+
+  it('writes exactly the bytes JSON.stringify of the entry would', () => {
+    const cases = [
+      ['a', { now: { temp: 80, label: 'Clear "and" calm' } }, 1234, null],
+      ['b', { photos: [{ img: 'x', title: 'é ✓' }] }, 99, cacheFingerprint({ album: 'A' })],
+      ['c', null, 5, null],
+      ['d', [], 0, 'fp'],
+      ['e', undefined, 7, null],
+      ['f', 'text', NaN, null],
+    ];
+    for (const [id, data, t, fp] of cases) {
+      saveCache(id, data, t, fp);
+      const entry = fp == null ? { t, data } : { t, data, fp };
+      expect(fakeStorage.getItem(`sgn.cache.${id}`)).toBe(JSON.stringify(entry));
+    }
   });
 });
 
