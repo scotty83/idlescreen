@@ -12,10 +12,18 @@
 // run to compute the next delay itself — the seam daily widgets use to schedule
 // against the local calendar rather than a fixed period (see dailyRefresh). When
 // it is a function the backoff multiply steps aside; the function owns timing.
+//
+// The return value is the cancel function, as it always was, so every caller
+// that only ever wanted to stop a schedule still holds exactly that. It also
+// carries `runSoon(delayMs)`, which brings the next run forward to delayMs from
+// now and lets the cadence carry on from there. The runtime uses it when the
+// screensaver lifts (main.js resumeCards): a card that sat out the screensaver
+// should not wait out the rest of its period to show current data.
 export function schedule(fn, intervalMs, { jitter = 0.15, startDelayMs = 0 } = {}) {
   let cancelled = false;
   let timer = null;
   let backoff = 1;
+  let running = false;
 
   const jittered = (ms) => {
     if (!jitter) return ms;
@@ -26,6 +34,7 @@ export function schedule(fn, intervalMs, { jitter = 0.15, startDelayMs = 0 } = {
   const run = async () => {
     if (cancelled) return;
     let failed = false;
+    running = true;
     try {
       await fn();
       backoff = 1;
@@ -33,6 +42,7 @@ export function schedule(fn, intervalMs, { jitter = 0.15, startDelayMs = 0 } = {
       failed = true;
       backoff = Math.min(backoff * 2, 8);
     }
+    running = false;
     if (!cancelled) {
       const base = typeof intervalMs === 'function'
         ? intervalMs({ failed, attempt: backoff })
@@ -42,10 +52,19 @@ export function schedule(fn, intervalMs, { jitter = 0.15, startDelayMs = 0 } = {
   };
 
   timer = setTimeout(run, Math.max(0, startDelayMs) || 0);
-  return () => {
+  const cancel = () => {
     cancelled = true;
     clearTimeout(timer);
   };
+  // A no-op while a run is in flight: that run is already doing the work and
+  // schedules its own successor when it settles, so replacing the timer here
+  // would start a second chain beside it and double the cadence for good.
+  cancel.runSoon = (delayMs = 0) => {
+    if (cancelled || running) return;
+    clearTimeout(timer);
+    timer = setTimeout(run, Math.max(0, delayMs) || 0);
+  };
+  return cancel;
 }
 
 // Milliseconds from `now` to the next LOCAL midnight. Local, not UTC: the daily

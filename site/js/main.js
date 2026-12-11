@@ -9,7 +9,8 @@ import { blockZoomGestures } from './zoomguard.js';
 import { schedule, dailyRefresh } from './scheduler.js';
 import { resolveMode, ambientSource } from './modes.js';
 import { chooseBootConfig, fragmentConfig } from './boot.js';
-import { stripData, stripHtml, setStripSourceStale, onStripStaleChange } from './ambient.js';
+import { stripData, stripHtml, setStripSourceStale, onStripStaleChange, STRIP_SOURCES } from './ambient.js';
+import { ambientWork, resumeFetchDelays } from './runplan.js';
 import { initScreensaver, setMode, isAmbient } from './screensaver.js';
 import { startBeacon, reportWidgetHealth } from './fleet.js';
 import { initTextViewer } from './textviewer.js';
@@ -120,6 +121,14 @@ setCardConfigSource(() => cfg);
 // wedged, so it must not trigger a reload loop.
 let lastRender = Date.now();
 const cancels = [];
+// One record per running card, for the screensaver's return (resumeCards):
+// what it needs to repaint itself and whether it has to. `withheld` is set by
+// any refresh that ran while the screensaver was up, because from then on the
+// card's DOM is not the latest thing it has; `heldVm` is the payload a
+// fetch-only run (a strip source) got and could not draw; `fetchedAt` is the
+// last successful fetch, held here rather than read back off the cache's `t`,
+// which is not written on every fetch (store.js saveCache).
+const runners = [];
 
 function renderWidget(mod, vm, rect) {
   const card = cardFor(mod, rect);
@@ -145,6 +154,10 @@ function startWidget(mod, rect, startDelayMs = 0) {
   // inputs (meta.cacheInputs absent) gets null and keeps the id-only behaviour;
   // one that does (photos, weather) only loads a cache its inputs match (F09).
   const fp = mod.meta.cacheInputs ? cacheFingerprint(mod.meta.cacheInputs(cfg)) : null;
+  // Painted from the cache unconditionally, even on a board that is about to
+  // boot into the screensaver: applyMode has not run yet at this point, so the
+  // grid is still up and this one draw is measured. It is the draw the
+  // dashboard shows if nothing else happens before it returns.
   const cached = loadCache(mod.meta.id, fp);
   if (cached) {
     renderWidget(mod, cached.data);
@@ -152,14 +165,35 @@ function startWidget(mod, rect, startDelayMs = 0) {
     // stale fallback must read as old as its data is (F10).
     markStale(card, cacheAgeOf(cached));
   }
+  const runner = { mod, card, fp, withheld: false, heldVm: null, fetchedAt: 0, runSoon: null };
+  // The screen is asked twice per run: before the fetch, whether to fetch at
+  // all, and after it, whether to draw. The second answer can differ from the
+  // first: the dashboard may have come back while the fetch was out, and then
+  // the fresh payload belongs on the card now.
+  const work = () => ambientWork(mod.meta, { ambient: isAmbient(), strip: cfg.screensaver?.strip !== false });
   const cancel = schedule(async () => {
+    if (isAmbient()) runner.withheld = true;
+    // A skip is not a failure and must not read as one: it returns normally,
+    // so the scheduler keeps its period with no backoff, and it reports no
+    // health and leaves the card's freshness mark as it was.
+    if (work() === 'skip') return;
     try {
       const vm = await mod.fetchData(cfg, net);
       // Persist the payload's source age so a stale digest keeps its true "as
       // of" across a reload instead of being re-stamped to now (F10), stamped
       // with the inputs that produced it (F09).
       saveCache(mod.meta.id, vm, cacheStampFor(vm), fp);
-      renderWidget(mod, vm);
+      runner.fetchedAt = Date.now();
+      if (work() === 'render') {
+        renderWidget(mod, vm);
+        runner.heldVm = null;
+      } else {
+        runner.withheld = true;
+        runner.heldVm = vm;
+      }
+      // The marks below are a class and a line of text, no layout, so they
+      // stay current on a hidden card too: the repaint on return then shows
+      // a payload under the mark that belongs to it.
       // A worker-served stale fallback (up to 24h old) must not read as fresh:
       // dim the card and stamp its age instead of clearing the stale mark.
       if (vm?.stale) markStale(card, vm.updatedAt);
@@ -180,7 +214,34 @@ function startWidget(mod, rect, startDelayMs = 0) {
     // date (F08). Everything else keeps the fixed-period, fractionally jittered
     // cadence.
   }, mod.meta.daily ? dailyRefresh() : mod.meta.refreshMs, { startDelayMs, jitter: mod.meta.daily ? 0 : 0.15 });
+  runner.runSoon = cancel.runSoon;
+  runners.push(runner);
   cancels.push(cancel);
+}
+
+// The screensaver has lifted and the grid is laid out again. Every card that
+// sat it out is repainted now, measured, from the newest payload it has (what a
+// fetch-only run held, else its saved cache), and the ones whose data is no
+// longer current fetch again in boot's staggered slots (runplan.js). Called
+// from applyMode on the ambient -> dashboard edge, which is every way the
+// dashboard comes back: setMode's only caller is applyMode, and the schedule
+// window, the ?mode= override and a saved Display change (which reloads) all
+// arrive through it. Demo boards start no runners, so this is a no-op there.
+function resumeCards() {
+  const due = runners.filter((r) => r.withheld).map((r) => {
+    const vm = r.heldVm ?? loadCache(r.mod.meta.id, r.fp)?.data ?? null;
+    r.withheld = false;
+    r.heldVm = null;
+    if (vm) renderWidget(r.mod, vm);
+    return { r, hasCache: Boolean(vm) };
+  });
+  const delays = resumeFetchDelays(
+    due.map(({ r, hasCache }) => ({
+      fetchedAt: r.fetchedAt, refreshMs: r.mod.meta.refreshMs, daily: Boolean(r.mod.meta.daily), hasCache,
+    })),
+    { now: Date.now(), stepMs: BOOT_STAGGER_STEP_MS, maxMs: BOOT_STAGGER_MAX_MS },
+  );
+  due.forEach(({ r }, i) => { if (delays[i] !== null) r.runSoon(delays[i]); });
 }
 
 function renderStrip() {
@@ -192,7 +253,7 @@ function renderStrip() {
   // Same fingerprint gate as startWidget: a weather cache from the old location
   // must not feed the strip after a move (F09). Transit ids declare no inputs,
   // so they read as before.
-  for (const id of ['weather', 'lirr', 'mnr', 'njt']) {
+  for (const id of STRIP_SOURCES) {
     const mod = getWidget(id);
     const fp = mod?.meta.cacheInputs ? cacheFingerprint(mod.meta.cacheInputs(cfg)) : null;
     caches[id] = loadCache(id, fp)?.data;
@@ -236,8 +297,10 @@ async function ambientPhotos(src) {
 function applyMode() {
   const forced = params.get('mode');
   const mode = forced === 'ambient' || forced === 'dashboard' ? forced : resolveMode(cfg, new Date());
+  const wasAmbient = isAmbient();
   setMode(mode, cfg);
   if (isAmbient()) renderStrip();
+  else if (wasAmbient) resumeCards();
 }
 
 function startClock() {

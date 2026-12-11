@@ -9,7 +9,11 @@ import { setCardNote } from '../card.js';
 import { isAmbient } from '../screensaver.js';
 import { registerSurface } from '../surfaces.js';
 
-export const meta = { id: 'iptv', title: 'Live Video', refreshMs: 60 * 1000 };
+// whileAmbient: the runtime stops drawing cards behind the screensaver
+// (runplan.js), but this card's render is the thing that tears the stream down
+// there (see render below), so it keeps rendering on its minute cadence. Its
+// fetch reads the config and touches no network.
+export const meta = { id: 'iptv', title: 'Live Video', refreshMs: 60 * 1000, whileAmbient: 'render' };
 
 // The card's own video wrapper, wearing a class that makes it position:fixed
 // inset:0 at z-index 47: higher than every other surface on the board. It is
@@ -254,9 +258,10 @@ function mount(el, url) {
 
 export function render(el, vm, _cfg) {
   sweep();
-  // Ambient mode hides the grid but schedules keep ticking — don't stream and
-  // decode video behind the slideshow all night. The next tick after the
-  // dashboard returns remounts automatically.
+  // Ambient mode hides the grid but this card's schedule keeps ticking
+  // (meta.whileAmbient) — don't stream and decode video behind the
+  // slideshow all night. The dashboard's return repaints the card from its
+  // cache (main.js resumeCards), which remounts the stream at once.
   if (isAmbient()) {
     destroyMount(el);
     el.innerHTML = '';

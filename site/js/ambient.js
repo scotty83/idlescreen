@@ -67,6 +67,13 @@ function nextUpcoming(list, timeKey, nowSec) {
   return null;
 }
 
+// The widgets the strip reads, from their caches rather than their cards. Named
+// once because two places need the same list: main.js gathers these caches for
+// stripData, and runplan.js keeps exactly these fetching behind the screensaver
+// (every other card stops), since a cache nobody refreshes would let the strip
+// go quiet overnight.
+export const STRIP_SOURCES = ['weather', 'lirr', 'mnr', 'njt'];
+
 // `isStale` defaults to the shared registry above; tests pass their own.
 export function stripData(caches, cfg, { nowSec = Math.floor(Date.now() / 1000), isStale = isStripSourceStale } = {}) {
   // A stale source contributes nothing, exactly as if it were switched off:

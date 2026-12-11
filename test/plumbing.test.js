@@ -225,6 +225,55 @@ describe('scheduler', () => {
     expect(fn).toHaveBeenCalledTimes(3);
     cancel();
   });
+
+  // The screensaver's return (main.js resumeCards): a card that sat it out
+  // fetches in its stagger slot instead of waiting out the rest of its period.
+  it('runSoon brings the next run forward, and the cadence carries on from it', async () => {
+    const fn = vi.fn().mockResolvedValue(undefined);
+    const cancel = schedule(fn, 10_000, { jitter: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    cancel.runSoon(240);
+    await vi.advanceTimersByTimeAsync(239);
+    expect(fn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fn).toHaveBeenCalledTimes(2);
+    // The old timer (due at 10 000) is gone: the next run is a full period
+    // after the early one, not a second chain beside it.
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(fn).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fn).toHaveBeenCalledTimes(3);
+    cancel();
+  });
+
+  it('runSoon does nothing while a run is in flight, so it never doubles the chain', async () => {
+    let settle;
+    const fn = vi.fn().mockImplementation(() => new Promise((r) => { settle = r; }));
+    const cancel = schedule(fn, 1000, { jitter: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fn).toHaveBeenCalledTimes(1);
+    cancel.runSoon(0); // the run above is still awaiting its fetch
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fn).toHaveBeenCalledTimes(1);
+    settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fn).toHaveBeenCalledTimes(2);
+    settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fn).toHaveBeenCalledTimes(3); // one chain, one run per period
+    cancel();
+  });
+
+  it('runSoon after cancel stays cancelled', async () => {
+    const fn = vi.fn().mockResolvedValue(undefined);
+    const cancel = schedule(fn, 1000, { jitter: 0, startDelayMs: 500 });
+    cancel();
+    cancel.runSoon(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fn).not.toHaveBeenCalled();
+  });
 });
 
 // F08: daily widgets turn over with the local DATE, not 24h after the last
