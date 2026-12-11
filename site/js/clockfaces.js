@@ -3,14 +3,14 @@
 // review). Pure HTML builders (Node-testable) plus a minute-aligned engine;
 // no seconds anywhere by design, so everything repaints once per minute.
 
-import { escapeHtml } from './util.js';
+import { escapeHtml, zoneFormat } from './util.js';
 import { dealInto } from './columns.js';
 
 export const CLOCK_SOURCES = new Set(['clock', 'worldclocks', 'clockrow']);
 
 // Hour/minute (24h) and day-of-month in a zone; zone undefined = local.
 function zoneParts(now, zone) {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const parts = zoneFormat('en-US', {
     timeZone: zone || undefined, hour12: false,
     hour: 'numeric', minute: 'numeric', day: 'numeric',
   }).formatToParts(now);

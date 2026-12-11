@@ -158,6 +158,32 @@ export const clockTimeOpts = (clock24) => (clock24
   ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
   : { hour: 'numeric', minute: '2-digit' });
 
+// An Intl.DateTimeFormat for a named zone, built once and reused. The clocks
+// read several zones a tick (World Clock up to three formatters per city every
+// 30 s, the clock-face screensavers two per dial every minute), and building a
+// formatter means a locale and time-zone lookup in ICU each time, where
+// formatting with one already built is cheap. Keyed by the locale and the
+// options as written, so a formatter is only ever reused for exactly the call
+// that built it, and the output is the same bytes.
+//
+// Only a call that NAMES its zone is kept. A formatter built without one
+// captures the engine's default zone at construction, and holding it would
+// make the local clock outlast a zone change that the code reading it today
+// would pick up. Those few are still built fresh. A bad zone throws a
+// RangeError from the constructor, as before, and nothing is cached for it,
+// so it throws again on the next call exactly as it would have.
+const zoneFormatters = new Map();
+export function zoneFormat(locale, opts) {
+  if (!opts?.timeZone) return new Intl.DateTimeFormat(locale, opts);
+  const key = `${locale}|${JSON.stringify(opts)}`;
+  let f = zoneFormatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, opts);
+    zoneFormatters.set(key, f);
+  }
+  return f;
+}
+
 // A "now"/"as of" reading (freshness stamps, card notes) honoring clock24 —
 // distinct from fmtTime, which formats transit SCHEDULE times (always 12h).
 export function fmtClock(epochSec, clock24 = false) {

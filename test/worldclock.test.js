@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { worldTimes, zoneLabel, OFFICES, zonesByRegion } from '../site/js/widgets/worldclock.js';
+import { zoneFormat, clockTimeOpts } from '../site/js/util.js';
 
 const FIVE = [
   { label: 'New York', zone: 'America/New_York' },
@@ -50,6 +51,64 @@ describe('worldTimes', () => {
       const zone = FIVE.find((c) => c.label === row.city).zone;
       const zoneDay = new Intl.DateTimeFormat('en-CA', { timeZone: zone, dateStyle: 'short' }).format(instant);
       expect(row.dayDiff).toBe(zoneDay === localDay ? 0 : zoneDay > localDay ? 1 : -1);
+    }
+  });
+});
+
+// The clocks reuse one formatter per zone instead of building up to three per
+// city every tick (util.js zoneFormat). Same bytes out, fewer formatters built.
+describe('zoneFormat', () => {
+  it('hands back the same formatter for the same zone and options', () => {
+    const opts = () => ({ timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+    expect(zoneFormat('en-US', opts())).toBe(zoneFormat('en-US', opts()));
+    expect(zoneFormat('en-US', opts())).not.toBe(zoneFormat('en-CA', opts()));
+    expect(zoneFormat('en-US', opts())).not.toBe(zoneFormat('en-US', { ...opts(), timeZone: 'Europe/London' }));
+  });
+
+  it('builds a zone-less formatter fresh every time, so it follows the engine default', () => {
+    expect(zoneFormat('en-CA', { dateStyle: 'short' })).not.toBe(zoneFormat('en-CA', { dateStyle: 'short' }));
+  });
+
+  it('still throws for a bad zone, every time, and caches nothing for it', () => {
+    expect(() => zoneFormat('en-US', { timeZone: 'Not/AZone' })).toThrow(RangeError);
+    expect(() => zoneFormat('en-US', { timeZone: 'Not/AZone' })).toThrow(RangeError);
+  });
+
+  it('stops World Clock building formatters on every refresh', () => {
+    worldTimes(new Date('2026-01-15T15:30:00Z'), FIVE); // warm
+    const Real = Intl.DateTimeFormat;
+    let built = 0;
+    Intl.DateTimeFormat = class extends Real {
+      constructor(...a) { super(...a); built += 1; }
+    };
+    try {
+      worldTimes(new Date('2026-01-15T15:31:00Z'), FIVE);
+    } finally {
+      Intl.DateTimeFormat = Real;
+    }
+    // Only the runner-local day key is built: it names no zone. It was 16.
+    expect(built).toBe(1);
+  });
+
+  it('matches freshly built formatters byte for byte, across zones, instants and both clocks', () => {
+    // The pre-memo implementation, verbatim, as the oracle.
+    const dayKey = (date, timeZone) =>
+      new Intl.DateTimeFormat('en-CA', timeZone ? { timeZone, dateStyle: 'short' } : { dateStyle: 'short' }).format(date);
+    const oracle = (date, cities, clock24) => {
+      const localDay = dayKey(date);
+      return cities.map(({ label, zone }) => {
+        const zoneDay = dayKey(date, zone);
+        const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+        const get = (t) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+        const dayDiff = zoneDay === localDay ? 0 : zoneDay > localDay ? 1 : -1;
+        return { city: label, time: new Intl.DateTimeFormat('en-US', { timeZone: zone, ...clockTimeOpts(clock24) }).format(date), dayDiff, sortKey: dayDiff * 1440 + get('hour') * 60 + get('minute') };
+      }).sort((a, b) => a.sortKey - b.sortKey).map(({ city, time, dayDiff }) => ({ city, time, dayDiff }));
+    };
+    const cities = OFFICES.map(([label, zone]) => ({ label, zone }));
+    for (const iso of ['2026-01-15T03:30:00Z', '2026-03-08T06:59:00Z', '2026-03-29T01:00:00Z', '2026-07-01T23:45:00Z', '2026-11-01T05:30:00Z', '2026-12-31T23:59:00Z']) {
+      for (const clock24 of [false, true]) {
+        expect(JSON.stringify(worldTimes(new Date(iso), cities, clock24))).toBe(JSON.stringify(oracle(new Date(iso), cities, clock24)));
+      }
     }
   });
 });

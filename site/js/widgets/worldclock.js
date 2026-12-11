@@ -2,7 +2,7 @@
 // in order of current local time (earliest -> latest). Presets are the
 // D. E. Shaw offices; any IANA zone can be added. Pure Intl math, no network.
 
-import { escapeHtml, clockTimeOpts } from '../util.js';
+import { escapeHtml, clockTimeOpts, zoneFormat } from '../util.js';
 import { fitList } from '../capacity.js';
 import { setExpandSource } from '../expand.js';
 import { clockFaceHtml } from '../clockfaces.js';
@@ -49,21 +49,21 @@ export function zonesByRegion(zones) {
 }
 
 const dayKey = (date, timeZone) =>
-  new Intl.DateTimeFormat('en-CA', timeZone ? { timeZone, dateStyle: 'short' } : { dateStyle: 'short' }).format(date);
+  zoneFormat('en-CA', timeZone ? { timeZone, dateStyle: 'short' } : { dateStyle: 'short' }).format(date);
 
 export function worldTimes(date, cities, clock24 = false) {
   const localDay = dayKey(date);
   return cities
     .map(({ label, zone }) => {
       const zoneDay = dayKey(date, zone);
-      const parts = new Intl.DateTimeFormat('en-US', {
+      const parts = zoneFormat('en-US', {
         timeZone: zone, hour: 'numeric', minute: '2-digit', hourCycle: 'h23',
       }).formatToParts(date);
       const get = (t) => Number(parts.find((p) => p.type === t)?.value ?? 0);
       const dayDiff = zoneDay === localDay ? 0 : zoneDay > localDay ? 1 : -1;
       return {
         city: label,
-        time: new Intl.DateTimeFormat('en-US', { timeZone: zone, ...clockTimeOpts(clock24) }).format(date),
+        time: zoneFormat('en-US', { timeZone: zone, ...clockTimeOpts(clock24) }).format(date),
         dayDiff,
         sortKey: dayDiff * 1440 + get('hour') * 60 + get('minute'),
       };
