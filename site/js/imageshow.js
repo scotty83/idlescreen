@@ -550,6 +550,25 @@ const shotKey = (p) => {
   return stable === '|' ? String(p.img ?? '') : stable;
 };
 
+// How long an element's opacity fade runs, read off the cascade rather than
+// copied from main.css: .slide's 2.5 s dissolve, 0 under .slide--cut (a swiped
+// flip) and 0 under reduced motion, whichever applies at the moment of asking.
+// A comma list is a transition per property; the longest one is the one that
+// matters, and anything unreadable counts as none.
+function fadeMs(el) {
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+  const longest = (v) => Math.max(0, ...String(v ?? '').split(',').map((part) => {
+    const n = parseFloat(part);
+    if (!Number.isFinite(n)) return 0;
+    return part.trim().endsWith('ms') ? n : n * 1000;
+  }));
+  return longest(cs?.transitionDuration) + longest(cs?.transitionDelay);
+}
+
+// Margin past the end of the fade before the outgoing picture is let go, so
+// the frame that draws the layer at opacity 0 has certainly been painted.
+const RELEASE_MARGIN_MS = 250;
+
 // Ambient slideshow engine: two stacked layers, crossfade via [data-active].
 // deps.now/random are injectable for tests. onImageError fires when a photo
 // fails to load (an expired signed URL), so the caller can renew the manifest.
@@ -567,6 +586,7 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
   // rapid swipes used to schedule two timers and race two rotation chains for
   // the rest of the session. The generation is what a stale completion loses to.
   let gen = 0;
+  let releaseTimer = null; // the pending let-go of the layer that last faded out
 
   host.innerHTML = `
     <div class="slide" data-layer="0"></div>
@@ -617,6 +637,19 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
     // Placed with the text swap, from the picture now on the glass. A failed
     // decode has no natural size and falls back to the default spot.
     placeCaption(caption, host, img?.naturalWidth, img?.naturalHeight, fit);
+    // The layer that just went out keeps its full-screen background-image
+    // until the next show() reuses it, minutes later, and with it a second
+    // decoded full-screen bitmap the screen is no longer showing. Let it go
+    // once it has finished fading out. Only the newest show's out layer is
+    // ever pending: a later show() cancels this and arms its own, and a layer
+    // that has become the active one again (rapid swipes) is never touched, so
+    // nothing visible can lose its picture. A swiped flip (.slide--cut) is
+    // instant and happens with the stage dark, and reduced motion has no fade,
+    // so both let go after the margin alone.
+    clearTimeout(releaseTimer);
+    releaseTimer = setTimeout(() => {
+      if (!out.hasAttribute('data-active')) out.style.backgroundImage = '';
+    }, fadeMs(out) + RELEASE_MARGIN_MS);
   }
 
   // Decode before the crossfade starts, so the incoming layer is a finished
@@ -660,6 +693,8 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
       stopped = true;
       gen++; // supersede any preload still in flight
       clearTimeout(timer);
+      // A pending let-go is left to run: the stage is going away, and the
+      // picture it releases is one nobody is looking at.
     },
     // Manual navigation (ambient swipe): the whole stage fades through dark
     // (swipeFadeThrough) with the layer flip happening invisibly, next picks

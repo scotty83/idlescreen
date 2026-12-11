@@ -169,6 +169,76 @@ describe('createSlideshow', () => {
     show.stop();
   });
 
+  // The layer that faded out used to keep its full-screen picture (and a
+  // second decoded bitmap) until it was reused, minutes later.
+  describe('releasing the outgoing picture', () => {
+    const bg = (el) => el.style.backgroundImage;
+    // happy-dom has no main.css, and computes only longhands on a connected
+    // element: mount the stage and give the layers the .slide dissolve inline.
+    const dissolve = (host) => {
+      document.body.appendChild(host);
+      host.querySelectorAll('.slide').forEach((l) => { l.style.transitionDuration = '2.5s'; });
+    };
+    afterEach(() => { document.body.innerHTML = ''; });
+
+    it('lets go of the outgoing layer once its dissolve has finished, never sooner', async () => {
+      const host = document.createElement('div');
+      const show = createSlideshow(MANIFEST, host, { intervalMs: 10_000, random: () => 0.4 });
+      dissolve(host);
+      show.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const first = host.querySelector('.slide[data-active]');
+      await vi.advanceTimersByTimeAsync(10_000); // auto advance: first fades out
+      const second = host.querySelector('.slide[data-active]');
+      expect(second).not.toBe(first);
+      await vi.advanceTimersByTimeAsync(2500); // the dissolve's own length
+      expect(bg(first)).not.toBe(''); // still fading: must keep its picture
+      await vi.advanceTimersByTimeAsync(300);
+      expect(bg(first)).toBe('');
+      expect(bg(second)).toContain('url('); // what is on the glass is untouched
+      show.stop();
+    });
+
+    it('lets a swiped (instant) flip go right after it, the stage being dark', async () => {
+      const host = document.createElement('div');
+      const show = createSlideshow(MANIFEST, host, { intervalMs: 10_000, random: () => 0.4 });
+      // No dissolve: a swiped flip wears .slide--cut, which is transition: none
+      // (and reduced motion is the same), so the fade it waits out is zero.
+      document.body.appendChild(host);
+      show.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const first = host.querySelector('.slide[data-active]');
+      show.step(1);
+      await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 30); // the flip, with .slide--cut
+      expect(host.querySelector('.slide[data-active]')).not.toBe(first);
+      expect(bg(first)).not.toBe('');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(bg(first)).toBe('');
+      show.stop();
+    });
+
+    it('never clears a layer that rapid swipes have made the active one again', async () => {
+      const host = document.createElement('div');
+      const show = createSlideshow(MANIFEST, host, { intervalMs: 10_000, random: () => 0.4 });
+      dissolve(host);
+      show.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const layers = [...host.querySelectorAll('.slide')];
+      // Auto advance, then two swipes inside the 2.75 s window: the layer
+      // the advance sent out comes back as the active one.
+      await vi.advanceTimersByTimeAsync(10_000);
+      show.step(1);
+      await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 30);
+      show.step(1);
+      await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 30);
+      await vi.advanceTimersByTimeAsync(5000);
+      const active = host.querySelector('.slide[data-active]');
+      expect(bg(active)).toContain('url(');
+      expect(bg(layers.find((l) => l !== active))).toBe('');
+      show.stop();
+    });
+  });
+
   it('does nothing with an empty manifest', async () => {
     const host = document.createElement('div');
     const show = createSlideshow([], host, { intervalMs: 1000 });
