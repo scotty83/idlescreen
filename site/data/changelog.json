@@ -1,5 +1,14 @@
 [
   {
+    "date": "December 10",
+    "items": [
+      {
+        "lead": "Optimizations",
+        "text": "Performance improvements, especially on older devices."
+      }
+    ]
+  },
+  {
     "date": "November 18",
     "items": [
       {
