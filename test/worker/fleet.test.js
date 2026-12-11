@@ -25,6 +25,14 @@ const ABSENT = {
 };
 
 describe('parseBeacon', () => {
+  it('reads a non-number counter as 0 instead of throwing (an object whose toString is null)', () => {
+    const body = JSON.stringify({ ...VALID, memGb: { toString: null }, bootMs: { toString: null }, cores: '8' });
+    const p = parseBeacon(body);
+    expect(p.memGb).toBe(0);
+    expect(p.bootMs).toBe(0);
+    expect(p.cores).toBe(0);
+  });
+
   it('accepts a valid payload and normalizes it', () => {
     const p = parseBeacon(JSON.stringify(VALID));
     expect(p).toEqual({ ...VALID, ...ABSENT }); // an old board omits every optional field

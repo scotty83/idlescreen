@@ -13,8 +13,11 @@ const MODES = new Set(['scheduled', 'dashboard', 'ambient']);
 // Infinity, negative, or an absurd value from a broken clock — reads 0, which
 // is also the legitimate "nothing to report" value. The ceiling matters as
 // much as the floor: an unbounded double poisons a fleet-wide median forever.
+// typeof first: Number() on a parsed object whose toString is null throws
+// (JSON.parse can build one), and this runs outside parseBeacon's try.
 const bounded = (v, max) => {
-  const n = Math.round(Number(v));
+  if (typeof v !== 'number') return 0;
+  const n = Math.round(v);
   return Number.isFinite(n) && n >= 0 && n <= max ? n : 0;
 };
 
@@ -23,7 +26,8 @@ const bounded = (v, max) => {
 // to an integer would flatten to 0 and 1. Kept to two places, so a float the
 // board computed oddly still lands on the bucket it meant.
 const boundedReal = (v, max) => {
-  const n = Number(v);
+  if (typeof v !== 'number') return 0;
+  const n = v;
   return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 100) / 100 : 0;
 };
 
