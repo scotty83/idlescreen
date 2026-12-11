@@ -18,6 +18,15 @@ const bounded = (v, max) => {
   return Number.isFinite(n) && n >= 0 && n <= max ? n : 0;
 };
 
+// The same rule for the one beacon number that is legitimately fractional:
+// navigator.deviceMemory reports 0.25 and 0.5 on small devices, which rounding
+// to an integer would flatten to 0 and 1. Kept to two places, so a float the
+// board computed oddly still lands on the bucket it meant.
+const boundedReal = (v, max) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 100) / 100 : 0;
+};
+
 // Parse + validate a beacon body. Returns the normalized payload, or null for
 // anything malformed (the route answers 400 — boards never retry beacons).
 export function parseBeacon(text) {
@@ -70,6 +79,15 @@ export function parseBeacon(text) {
     bootRetries: bounded(b.bootRetries, 99),
     taps: bounded(b.taps, 10000),        // per hour-ish window, so generous
     wkrMs: bounded(b.wkrMs, 60000),      // the site's own fetch timeout is 15s
+    // ---- device fields (site fleet.js, 2026-12-10) ---------------------------
+    // Same contract: optional, 0 for absent. The hardware's own report of its
+    // capacity, and the main-thread stalls (long tasks) it has had since the
+    // page loaded. The long-task pair is a running total from page load, not a
+    // per-beacon window like taps.
+    cores: bounded(b.cores, 256),
+    memGb: boundedReal(b.memGb, 1024),
+    longTasks: bounded(b.longTasks, 10000000),        // a day of back-to-back 50 ms tasks is 1.7M
+    longTaskMs: bounded(b.longTaskMs, 7 * 86400000),  // can't exceed the page's life; a week is generous
   };
 }
 
@@ -119,7 +137,9 @@ export function originHost(o) {
 //   blob3  mode       blob7  model     blob11  saver
 //   blob4  tz         blob8  channel   blob12  units
 //   double1 widget count   double2 bootMs   double3 bootRetries
-//   double4 taps           double5 wkrMs
+//   double4 taps           double5 wkrMs    double6 cores
+//   double7 memGb          double8 longTasks
+//   double9 longTaskMs
 //
 // blob8 was reserved-and-empty from the beacon's first day for exactly this
 // (backlog item 32); the serving channel LANDED there 2026-08-10, so the slot
@@ -128,6 +148,12 @@ export function originHost(o) {
 // blob13 (2026-08-19): the serving origin hostname, stamped by the route from
 // the Origin header the same way country and model are — edge-derived, so
 // every board reports it from its next heartbeat with no board-side change.
+//
+// double6..double9 (2026-12-10): the device's logical cores and memory bucket
+// (GB, fractional below 1), then its long-task count and total long-task ms
+// since the page loaded (running totals, unlike double4/double5's per-beacon
+// windows). Boards report them from the site build that ships them; older
+// boards write 0, which the stats app must read as unknown.
 //
 // p.country, p.model and p.origin are stamped by the route from the request,
 // not the payload. The `|| ''` / `|| 0` fallbacks let a caller hand over a raw payload
@@ -140,6 +166,9 @@ export function beaconDataPoint(p) {
       p.channel || '', p.health || '', p.viewport || '', p.saver || '', p.units || '',
       p.origin || '',
     ],
-    doubles: [p.widgets.length, p.bootMs || 0, p.bootRetries || 0, p.taps || 0, p.wkrMs || 0],
+    doubles: [
+      p.widgets.length, p.bootMs || 0, p.bootRetries || 0, p.taps || 0, p.wkrMs || 0,
+      p.cores || 0, p.memGb || 0, p.longTasks || 0, p.longTaskMs || 0,
+    ],
   };
 }

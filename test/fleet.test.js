@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   deviceId, beaconPayload, reportWidgetHealth, healthVector, resetWidgetHealth,
   reportTap, reportWorkerFetch, resetUsage, serveChannel, viewportSize, saverId, unitsCode,
+  deviceFacts, observeLongTasks, resetLongTasks,
 } from '../site/js/fleet.js';
 import { fetchJSON, onWorkerFetch } from '../site/js/net.js';
 import { WORKER_URL } from '../site/js/env.js';
@@ -264,10 +265,11 @@ describe('beaconPayload runtime fields', () => {
   afterEach(() => { delete globalThis.window; });
 
   it('carries the whole runtime set, and still nothing personal', () => {
-    const p = beaconPayload(cfg(), 'abc-123', 'v1', { channel: 'beta', viewport: '1920x1040' });
+    const p = beaconPayload(cfg(), 'abc-123', 'v1', { channel: 'beta', viewport: '1920x1040', cores: 4, memGb: 2 });
     expect(p).toMatchObject({
       channel: 'beta', viewport: '1920x1040', saver: 'art', units: 'F12',
       bootMs: 0, bootRetries: 0, taps: 0, wkrMs: 0,
+      cores: 4, memGb: 2, longTasks: 0, longTaskMs: 0,
     });
     expect(JSON.stringify(p)).not.toContain('Sean');
   });
@@ -290,5 +292,57 @@ describe('beaconPayload runtime fields', () => {
     expect(beaconPayload(cfg(), 'abc-123', 'v1')).toMatchObject({ bootMs: 0, bootRetries: 0 });
     globalThis.window = { __bootMs: Infinity, __bootRetries: NaN };
     expect(beaconPayload(cfg(), 'abc-123', 'v1')).toMatchObject({ bootMs: 0, bootRetries: 0 });
+  });
+});
+
+describe('device facts and long tasks', () => {
+  afterEach(() => resetLongTasks());
+
+  it('reads cores and the memory bucket off navigator, fractions included', () => {
+    expect(deviceFacts({ hardwareConcurrency: 4, deviceMemory: 2 })).toEqual({ cores: 4, memGb: 2 });
+    expect(deviceFacts({ hardwareConcurrency: 8, deviceMemory: 0.5 })).toEqual({ cores: 8, memGb: 0.5 });
+  });
+
+  it('reads 0 for an API the engine does not have, or nonsense from one it does', () => {
+    expect(deviceFacts({})).toEqual({ cores: 0, memGb: 0 });
+    expect(deviceFacts(null)).toEqual({ cores: 0, memGb: 0 });
+    expect(deviceFacts({ hardwareConcurrency: 'lots', deviceMemory: -1 })).toEqual({ cores: 0, memGb: 0 });
+  });
+
+  // A stand-in for PerformanceObserver: records what it was asked to observe
+  // and lets the test deliver entries the way the browser would.
+  const fakeObserver = (types) => {
+    const made = [];
+    class PO {
+      static supportedEntryTypes = types;
+      constructor(cb) { this.cb = cb; made.push(this); }
+      observe(opts) { this.opts = opts; }
+      deliver(durations) { this.cb({ getEntries: () => durations.map((duration) => ({ duration })) }); }
+    }
+    return { PO, made };
+  };
+
+  it('counts long tasks since load, buffered so the boot counts, and never drains them', () => {
+    const { PO, made } = fakeObserver(['longtask', 'mark']);
+    expect(observeLongTasks(PO)).toBe(true);
+    expect(made[0].opts).toEqual({ type: 'longtask', buffered: true });
+    made[0].deliver([120.4, 61]);
+    const ctx = { channel: 'prod', viewport: '1920x1040', cores: 4, memGb: 2 };
+    expect(beaconPayload(normalizeConfig({}), 'abc-123', 'v1', ctx)).toMatchObject({ longTasks: 2, longTaskMs: 181 });
+    made[0].deliver([75]);
+    // A running total: the beacon above did not zero it, unlike taps.
+    expect(beaconPayload(normalizeConfig({}), 'abc-123', 'v1', ctx)).toMatchObject({ longTasks: 3, longTaskMs: 256 });
+  });
+
+  it('stays at 0 where the engine has no long-task entries, or no observer at all', () => {
+    const { PO, made } = fakeObserver(['mark', 'measure']);
+    expect(observeLongTasks(PO)).toBe(false);
+    expect(made).toHaveLength(0);
+    expect(observeLongTasks(null)).toBe(false);
+    class Old { constructor() {} observe() { throw new TypeError('no type option'); } }
+    Old.supportedEntryTypes = ['longtask'];
+    expect(observeLongTasks(Old)).toBe(false);
+    const ctx = { channel: 'prod', viewport: '', cores: 0, memGb: 0 };
+    expect(beaconPayload(normalizeConfig({}), 'abc-123', 'v1', ctx)).toMatchObject({ longTasks: 0, longTaskMs: 0 });
   });
 });

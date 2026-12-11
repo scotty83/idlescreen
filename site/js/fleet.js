@@ -8,7 +8,8 @@
 //
 // It also carries a handful of counters and enums about how the board is
 // RUNNING — serving channel, viewport, screensaver source, unit preferences,
-// boot time, boot retries, taps, worker latency. Every one of them is a number
+// boot time, boot retries, taps, worker latency, and the device's own capacity
+// (cores, memory) and long tasks. Every one of them is a number
 // or a fixed-vocabulary string; none of them is, or can become, content. The
 // opt-out above still turns the whole thing off.
 
@@ -164,11 +165,63 @@ const winNumber = (key) => {
   return Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
 };
 
+// What the hardware says about itself, so the fleet can tell a gen1 panel's
+// headroom from a G2's without inferring it from the model string: logical
+// cores (navigator.hardwareConcurrency) and the device-memory bucket in GB
+// (navigator.deviceMemory, which Chromium rounds to a power of two and may
+// report as a fraction, 0.25 or 0.5, on a small device). Both are coarse by
+// design on the browser's side, and neither is, or can become, content.
+// Absent (an engine that does not expose one) reads 0, the same "this build
+// cannot say" every other runtime field uses.
+const positive = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+export function deviceFacts(nav = typeof navigator === 'undefined' ? null : navigator) {
+  return {
+    cores: Math.round(positive(nav?.hardwareConcurrency)),
+    memGb: positive(nav?.deviceMemory),
+  };
+}
+
+// Long tasks (main-thread work over 50 ms, the Long Tasks API) since the page
+// loaded: how many, and how long in all. This is the jank the board's own
+// hardware feels, which bootMs and wkrMs cannot show: a panel can boot
+// quickly and still stall through the rest of its day.
+//
+// Unlike taps and wkrMs these are NOT drained per beacon: they count from the
+// page's start, so consecutive beacons from one board read as a running total
+// that the nightly reload resets. Observed from module init, buffered so the
+// tasks of the boot itself count too; an engine without the entry type (or
+// without PerformanceObserver at all) leaves both at 0.
+let longTasks = 0;
+let longTaskMs = 0;
+
+export function observeLongTasks(PO = typeof PerformanceObserver === 'undefined' ? null : PerformanceObserver) {
+  if (!PO || !PO.supportedEntryTypes?.includes('longtask')) return false;
+  try {
+    new PO((list) => {
+      for (const e of list.getEntries()) {
+        longTasks += 1;
+        longTaskMs += positive(e.duration);
+      }
+    }).observe({ type: 'longtask', buffered: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Test seam, like resetUsage: production counts from page load and never
+// resets.
+export function resetLongTasks() {
+  longTasks = 0;
+  longTaskMs = 0;
+}
+
 // `ctx` carries the values startBeacon resolved ONCE for the page (channel,
-// viewport): neither can change without a reload, so re-deriving them on every
-// hourly tick would be waste. Callers that omit it (tests) get them derived
-// on the spot.
+// viewport, cores, memGb): none can change without a reload, so re-deriving
+// them on every hourly tick would be waste. Callers that omit it (tests) get
+// them derived on the spot.
 export function beaconPayload(cfg, id, version, ctx = {}) {
+  const facts = ctx.cores === undefined || ctx.memGb === undefined ? deviceFacts() : ctx;
   const payload = {
     deviceId: id,
     widgets: (cfg.layout ?? []).map((r) => r.id),
@@ -184,6 +237,10 @@ export function beaconPayload(cfg, id, version, ctx = {}) {
     bootRetries: winNumber('__bootRetries'),
     taps,
     wkrMs: medianMs(wkrSamples),
+    cores: facts.cores,
+    memGb: facts.memGb,
+    longTasks,
+    longTaskMs: Math.round(longTaskMs),
   };
   // Drain optimistically. postBeacon is fire-and-forget by design (sendBeacon
   // reports nothing back), so there is no delivery to wait for and no honest
@@ -212,8 +269,8 @@ export function startBeacon(getCfg) {
   try { ls = window.localStorage; } catch { /* blocked storage */ }
   const id = deviceId(ls);
   // Fixed for the page's life, exactly like the id: neither the serving host
-  // nor the device's viewport can change without a reload.
-  const ctx = { channel: serveChannel(), viewport: viewportSize() };
+  // nor the device's viewport or hardware can change without a reload.
+  const ctx = { channel: serveChannel(), viewport: viewportSize(), ...deviceFacts() };
   const versionP = fetchJSON('version.json').then((v) => v.version).catch(() => 'unknown');
   return schedule(async () => {
     const cfg = getCfg();
@@ -226,3 +283,5 @@ export function startBeacon(getCfg) {
 // close a fleet -> net -> fleet cycle). Registered at module init so a board
 // starts sampling the moment the graph loads, not only once startBeacon runs.
 setWorkerFetchHook(reportWorkerFetch);
+// Same reason, for the long-task count: from module init, it sees the boot.
+observeLongTasks();

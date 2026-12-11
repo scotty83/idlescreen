@@ -21,6 +21,7 @@ const VALID = {
 const ABSENT = {
   health: '', channel: '', viewport: '', saver: '', units: '',
   bootMs: 0, bootRetries: 0, taps: 0, wkrMs: 0,
+  cores: 0, memGb: 0, longTasks: 0, longTaskMs: 0,
 };
 
 describe('parseBeacon', () => {
@@ -153,10 +154,35 @@ describe('parseBeacon', () => {
     expect(field('wkrMs', 9e99)).toBe(0);
   });
 
+  it('bounds the device fields the same way, keeping the fractional memory buckets', () => {
+    expect(field('cores', 4)).toBe(4);
+    expect(field('cores', 256)).toBe(256);
+    expect(field('cores', 257)).toBe(0);
+    expect(field('cores', 'many')).toBe(0);
+
+    expect(field('memGb', 8)).toBe(8);
+    expect(field('memGb', 0.5)).toBe(0.5);      // not rounded away
+    expect(field('memGb', 0.25)).toBe(0.25);
+    expect(field('memGb', 0.3333333)).toBe(0.33);
+    expect(field('memGb', 1025)).toBe(0);
+    expect(field('memGb', -2)).toBe(0);
+    expect(field('memGb', null)).toBe(0);
+
+    expect(field('longTasks', 312)).toBe(312);
+    expect(field('longTasks', 10000000)).toBe(10000000);
+    expect(field('longTasks', 10000001)).toBe(0);
+
+    expect(field('longTaskMs', 48211.6)).toBe(48212);
+    expect(field('longTaskMs', 7 * 86400000)).toBe(7 * 86400000);
+    expect(field('longTaskMs', 7 * 86400000 + 1)).toBe(0);
+    expect(field('longTaskMs', Infinity)).toBe(0);
+  });
+
   it('accepts a full modern payload untouched', () => {
     const modern = {
       ...VALID, health: 'lirr=stale', channel: 'beta', viewport: '1920x1040',
       saver: 'art', units: 'C24', bootMs: 2482, bootRetries: 1, taps: 17, wkrMs: 180,
+      cores: 4, memGb: 0.5, longTasks: 312, longTaskMs: 48212,
     };
     expect(parseBeacon(JSON.stringify(modern))).toEqual(modern);
   });
@@ -166,6 +192,7 @@ describe('parseBeacon', () => {
       ...VALID, widgets: Array.from({ length: 32 }, (_, i) => `widget${i}`),
       health: 'x'.repeat(200), channel: 'prod', viewport: '1920x1040',
       saver: 'gdrivephotos', units: 'F12', bootMs: 600000, bootRetries: 99, taps: 10000, wkrMs: 60000,
+      cores: 256, memGb: 0.25, longTasks: 10000000, longTaskMs: 7 * 86400000,
     });
     expect(modern.length).toBeLessThan(2048);
     expect(parseBeacon(modern)).not.toBeNull();
@@ -215,7 +242,7 @@ describe('beaconDataPoint', () => {
       // slots. blob8 (index 7) is the channel — reserved-and-empty until
       // 2026-08-10, and widget health has stayed on blob9 (index 8) throughout.
       blobs: [VALID.deviceId, VALID.version, VALID.mode, VALID.tz, 'weather,subway,markets', 'US', 'Cisco Board Pro', '', '', '', '', '', ''],
-      doubles: [3, 0, 0, 0, 0],
+      doubles: [3, 0, 0, 0, 0, 0, 0, 0, 0],
     });
   });
 
@@ -229,6 +256,7 @@ describe('beaconDataPoint', () => {
     const modern = {
       ...VALID, health: 'lirr=stale', channel: 'beta', viewport: '1920x1040',
       saver: 'art', units: 'C24', bootMs: 2482, bootRetries: 1, taps: 17, wkrMs: 180,
+      cores: 4, memGb: 0.5, longTasks: 312, longTaskMs: 48212,
     };
     const dp = beaconDataPoint({ ...parseBeacon(JSON.stringify(modern)), country: 'US', model: 'Cisco Board Pro', origin: 'app.unsleep.app' });
     expect(dp.blobs[0]).toBe(VALID.deviceId);            // blob1
@@ -245,7 +273,10 @@ describe('beaconDataPoint', () => {
     expect(dp.blobs[11]).toBe('C24');                    // blob12 units
     expect(dp.blobs[12]).toBe('app.unsleep.app');        // blob13 origin
     expect(dp.blobs).toHaveLength(13);
-    expect(dp.doubles).toEqual([3, 2482, 1, 17, 180]);   // count, bootMs, retries, taps, wkrMs
+    expect(dp.doubles).toEqual([
+      3, 2482, 1, 17, 180,   // double1..5: count, bootMs, retries, taps, wkrMs
+      4, 0.5, 312, 48212,    // double6..9: cores, memGb, longTasks, longTaskMs
+    ]);
   });
 
   it('carries the widget-health vector in blob9, with the channel now live in blob8', () => {
@@ -260,7 +291,7 @@ describe('beaconDataPoint', () => {
     // for the enums and 0 for the counters, in their own positions.
     const dp = beaconDataPoint({ ...parseBeacon(JSON.stringify(VALID)), country: 'US', model: 'x' });
     expect([dp.blobs[7], dp.blobs[9], dp.blobs[10], dp.blobs[11], dp.blobs[12]]).toEqual(['', '', '', '', '']);
-    expect(dp.doubles.slice(1)).toEqual([0, 0, 0, 0]);
+    expect(dp.doubles.slice(1)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it('never mints an undefined column from a raw payload that predates the fields', () => {
