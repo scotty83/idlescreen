@@ -370,7 +370,12 @@ describe('Settings switches say what they switch', () => {
   const open = async (section) => {
     board();
     await openSettings(normalizeConfig({}), { focus: section });
-    await settle(30); // panes that import their widget module render a tick later
+    // Panes that import their widget module render once it has loaded, however
+    // long that takes: a fixed wait here failed a promote on a slow runner
+    // (2026-12-15). Every pane these tests open has at least one switch.
+    await vi.waitFor(() => {
+      expect(document.querySelector('.settings__pane .toggle'), `no switch on the ${section} pane`).not.toBeNull();
+    }, { timeout: 4000, interval: 10 });
   };
   const nameOf = (el) => (el.getAttribute('aria-labelledby') ?? '')
     .split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
