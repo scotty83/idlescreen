@@ -34,10 +34,15 @@ const CORS = {
 // Anything a board must not hold on to: the stale fallback and every error.
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
+// Every JSON answer the worker sends, including the ones that build their own
+// headers (a cached() hit, /health). nosniff holds a browser to the declared
+// type, so a body is never read as something other than JSON.
+const JSON_HEADERS = { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff', ...CORS };
+
 const json = (body, status = 200, extra = {}) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', ...CORS, ...extra },
+    headers: { ...JSON_HEADERS, ...extra },
   });
 
 // Crockford-style alphabet: no I, L, O, U — unambiguous on a keypad.
@@ -243,8 +248,7 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0 } = {
     const remaining = until > 0 ? Math.max(0, Math.round((until - Date.now()) / 1000)) : fallbackS;
     return new Response(hit.body, {
       headers: {
-        'Content-Type': 'application/json',
-        ...CORS,
+        ...JSON_HEADERS,
         'Cache-Control': `public, max-age=${remaining}`,
       },
     });
@@ -624,17 +628,18 @@ async function testAlertAllowed() {
 // cron's job (it never reads this entry, and always runs its own checks).
 //
 // The key ignores the query string on purpose, so `?nocache=<random>` cannot
-// walk around it; only ?test=alert bypasses it, see the route. The entry is
-// stored as a 200 with the report's status in a header of its own, so whether
-// the edge cache keeps a 503 is not something the bound depends on, and it
-// carries the same freshness stamp cached() uses, checked on the way out, so
-// the 60 seconds hold even where an entry outlives its max-age. A burst on a
+// walk around it; only a ?test=alert that opens its gate bypasses it, see the
+// route. The entry is stored as a 200 with the report's status in a header of
+// its own, so whether the edge cache keeps a 503 is not something the bound
+// depends on, and it carries the same freshness stamp cached() uses, checked on
+// the way out, so the 60 seconds hold even where an entry outlives its
+// max-age. A burst on a
 // cold entry may run the checks more than once; that is accepted, not locked.
 const HEALTH_REPORT_TTL_S = 60;
 const HEALTH_STATUS = 'X-Health-Status';
 const healthReportKey = (origin) => new Request(`${origin}/__health/report`);
 const healthResponse = (body, status) =>
-  new Response(body, { status, headers: { 'Content-Type': 'application/json', ...CORS } });
+  new Response(body, { status, headers: JSON_HEADERS });
 
 async function publicHealthReport(env, origin) {
   const cache = caches.default;
@@ -663,7 +668,7 @@ async function publicHealthReport(env, origin) {
 }
 
 const handlers = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -919,15 +924,26 @@ const handlers = {
     // ALERT_WEBHOOK channel actually delivers — an unverified alert path is
     // worthless. No-ops (like any alert) when the secret is unset.
     // The plain GET answers from a 60s cache (see publicHealthReport). The test
-    // always runs fresh checks and neither reads nor writes that entry, so an
+    // asks its gate FIRST: when the gate opens (and testAlertAllowed claims it)
+    // the test runs fresh checks and neither reads nor writes that entry, so an
     // operator checking the wiring sees a report made now, and what the pingers
-    // read never depends on whether someone ran the test.
+    // read never depends on whether someone ran the test. When the gate is shut
+    // the test is a plain GET, cache and all; otherwise a loop on ?test=alert
+    // would run every check on every request, the gate bounding only the post.
     if (path === '/health' && request.method === 'GET') {
-      if (url.searchParams.get('test') !== 'alert') return publicHealthReport(env, url.origin);
-      const report = await runHealthChecks(env, selfFetch(env));
-      if (await testAlertAllowed()) {
-        await notify(env, `🔴 idlescreen health: test (manual channel-wiring check, not a real outage), ${report.at}`);
+      if (url.searchParams.get('test') !== 'alert' || !(await testAlertAllowed())) {
+        return publicHealthReport(env, url.origin);
       }
+      // The gate is already spent, so the test must finish even if the caller
+      // hangs up on a slow probe: otherwise a retry inside the gate's ten
+      // minutes would find it shut with no alert ever posted.
+      const test = (async () => {
+        const fresh = await runHealthChecks(env, selfFetch(env));
+        await notify(env, `🔴 idlescreen health: test (manual channel-wiring check, not a real outage), ${fresh.at}`);
+        return fresh;
+      })();
+      ctx?.waitUntil?.(test.catch(() => {}));
+      const report = await test;
       return json(report, report.ok ? 200 : 503);
     }
 

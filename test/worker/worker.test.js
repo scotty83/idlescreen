@@ -95,6 +95,15 @@ describe('CORS and routing', () => {
     expect(res.status).toBe(404);
     expect(res.headers.get('access-control-allow-origin')).toBe('*');
   });
+  // Every JSON answer says it IS JSON and must not be sniffed as anything else,
+  // errors included. The cached() and /health answers, which build their own
+  // headers, are pinned in their own describes below.
+  it('marks JSON answers nosniff, errors included', async () => {
+    expect((await call('/nope')).headers.get('x-content-type-options')).toBe('nosniff');
+    const bad = await call('/fleet', { method: 'POST', body: 'not a beacon' });
+    expect(bad.status).toBe(400);
+    expect(bad.headers.get('x-content-type-options')).toBe('nosniff');
+  });
 });
 
 // A board fetching these routes gets a Cache-Control it can act on, so the
@@ -121,6 +130,8 @@ describe('cached() response headers', () => {
     expect(await hit.json()).toEqual(body);
     expect(hit.headers.get('access-control-allow-origin')).toBe('*');
     expect(hit.headers.get('content-type')).toContain('application/json');
+    expect(fresh.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(hit.headers.get('x-content-type-options')).toBe('nosniff'); // the hit rebuilds its headers
     const maxAge = Number(/max-age=(\d+)/.exec(hit.headers.get('cache-control'))[1]);
     expect(maxAge).toBeGreaterThan(0);
     expect(maxAge).toBeLessThanOrEqual(900);
@@ -144,6 +155,8 @@ describe('cached() response headers', () => {
     expect(dead.status).toBe(502);
     expect(dead.headers.get('cache-control')).toBe('no-store');
     expect(dead.headers.get('access-control-allow-origin')).toBe('*');
+    expect(stale.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(dead.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
   it('caches a PARTIAL digest only briefly, so a flake cannot linger for the route TTL', async () => {
@@ -1378,6 +1391,7 @@ describe('guardFetch (last-resort error guard)', () => {
     // The CORS header is the whole point: without it the board sees a network
     // error with no diagnosable body.
     expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(await res.json()).toEqual({ error: 'internal_error' });
   });
   it('also catches an async rejection', async () => {
@@ -4171,9 +4185,12 @@ describe('the public /health report is cached for 60 seconds', () => {
     expect(first.status).toBe(503); // a red report caches like a green one
     expect(ran).toBeGreaterThan(0);
 
+    expect(first.headers.get('x-content-type-options')).toBe('nosniff');
+
     const again = await get('/health');
     expect(again.status).toBe(503);
     expect(again.headers.get('access-control-allow-origin')).toBe('*');
+    expect(again.headers.get('x-content-type-options')).toBe('nosniff');
     expect(await again.text()).toBe(body); // `at` included: it dates the reused run
     expect(calls).toHaveLength(ran);
   });
@@ -4204,26 +4221,58 @@ describe('the public /health report is cached for 60 seconds', () => {
     expect(calls.length).toBeGreaterThan(ran);
   });
 
-  it('?test=alert runs fresh checks behind its own gate and never touches the entry', async () => {
+  it('?test=alert with its gate open runs fresh checks and never touches the entry', async () => {
     const calls = stubFetch([{ match: /hooks\.slack\.com/, times: 2, body: { ok: true } }]);
     const posts = () => calls.filter((u) => u.includes('hooks.slack.com')).length;
+    const checks = () => calls.length - posts();
     const alertEnv = { ALERT_WEBHOOK: SLACK };
 
     // Cold: the test fills nothing in.
-    expect((await get('/health?test=alert', alertEnv)).status).toBe(503);
+    const cold = await get('/health?test=alert', alertEnv);
+    expect(cold.status).toBe(503);
+    expect(cold.headers.get('x-content-type-options')).toBe('nosniff');
     expect(posts()).toBe(1);
     expect(await caches.default.match(REPORT_KEY)).toBeFalsy();
 
-    // Warm: the test ignores the entry, the gate holds the second ping back, and
-    // the pingers' report is the one they had.
+    // Warm, in a new gate window: the test ignores the entry, and the pingers'
+    // report is the one they had.
     const cachedBody = await (await get('/health')).text();
-    const before = calls.length;
+    await caches.default.delete(TEST_GATE);
+    const before = checks();
     await get('/health?test=alert', alertEnv);
-    expect(calls.length).toBeGreaterThan(before); // ran, rather than reading the entry
-    expect(posts()).toBe(1); // the 10-minute gate, unchanged
+    expect(checks()).toBeGreaterThan(before); // ran, rather than reading the entry
+    expect(posts()).toBe(2);
     const after = calls.length;
     expect(await (await get('/health')).text()).toBe(cachedBody);
     expect(calls).toHaveLength(after);
+  });
+
+  it('?test=alert with its gate closed is a plain GET: cached, so a loop on it runs nothing', async () => {
+    // The gate bounds the Slack message; before this, a closed gate still ran
+    // every check, external fetches included, on every request, so the test
+    // URL was a way around the 60-second bound.
+    const calls = stubFetch([{ match: /hooks\.slack\.com/, times: 2, body: { ok: true } }]);
+    const posts = () => calls.filter((u) => u.includes('hooks.slack.com')).length;
+    const alertEnv = { ALERT_WEBHOOK: SLACK };
+    await get('/health?test=alert', alertEnv); // opens the window, posts once
+    expect(posts()).toBe(1);
+
+    // Cold entry: the checks run once, as a plain GET's would, and fill it.
+    const first = await get('/health?test=alert', alertEnv);
+    const body = await first.text();
+    expect(first.status).toBe(503);
+    expect(await caches.default.match(REPORT_KEY)).toBeTruthy();
+
+    // Warm: the same status and bytes, nothing run, nothing posted.
+    const ran = calls.length;
+    for (let i = 0; i < 3; i++) {
+      const again = await get('/health?test=alert', alertEnv);
+      expect(again.status).toBe(503);
+      expect(await again.text()).toBe(body);
+    }
+    expect(await (await get('/health')).text()).toBe(body);
+    expect(calls).toHaveLength(ran);
+    expect(posts()).toBe(1);
   });
 
   it('the cron neither reads the entry nor writes it', async () => {
