@@ -60,10 +60,14 @@
      parsed: the API worker (transit, markets, news, …) and Open-Meteo, which
      the Weather card in the default layout fetches browser-direct. Both are
      CORS fetches, so both hints are `crossorigin` — that is the connection
-     pool the fetches will actually reuse. Third-party per-widget hosts are
+     pool the fetches will actually reuse. Only Open-Meteo is listed here. The
+     API host depends on which name served the page (idlescreen.app talks to
+     api.idlescreen.app, unsleep.app to api.unsleep.app, and so on; js/env.js),
+     so a fixed link warmed the wrong one on every other name, and the CSP
+     forbids the inline script that could choose. js/bootguard.js, the classic
+     script that runs ahead of the module graph, adds that hint instead. Third-party per-widget hosts are
      deliberately NOT listed: a preconnect a board never uses is a wasted
      socket on a stack that has few to spare. -->
-<link rel="preconnect" href="https://api.roomboard.app" crossorigin>
 <link rel="preconnect" href="https://api.open-meteo.com" crossorigin>
 <!-- SVG first for anything that takes one; the 32px PNG is the fallback and the
      touch icon must stay a PNG, which iOS is the only consumer of. All three are
@@ -92,7 +96,8 @@
   </main>
   <!-- Classic script, and it MUST stay ahead of the module below: it exists to
        catch a broken/stale static import that stops main.js's module graph from
-       executing at all, which a guard inside that graph could never detect. -->
+       executing at all, which a guard inside that graph could never detect. It
+       also adds the API preconnect (see the comment in <head>). -->
   <script src="js/bootguard.js"></script>
   <script type="module" src="js/main.js"></script>
 </body>

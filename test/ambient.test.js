@@ -670,22 +670,18 @@ describe('stripData drops stale sources', () => {
 });
 
 // main.js boots the board at module scope, so its wiring is read as text (the
-// shell.test.js precedent). What matters: the strip's stale state follows the
-// FETCH outcomes, never the boot restore from cache, and a flip redraws.
+// shell.test.js precedent). What each outcome does to the strip (the FETCH
+// outcomes set it, the boot restore from cache never does) is driven for real
+// in cardrun.test.js; what is left here is that main.js hands every outcome to
+// cardrun.js, and that a flip redraws.
 describe('main.js feeds the strip the card\'s stale state', () => {
   const main = readFileSync(resolve(process.cwd(), 'site/js/main.js'), 'utf8');
   const startWidget = main.slice(main.indexOf('function startWidget('), main.indexOf('function renderStrip('));
-  const bootRestore = startWidget.slice(startWidget.indexOf('if (cached) {'), startWidget.indexOf('const cancel = schedule('));
-  const fetchTry = startWidget.slice(startWidget.indexOf('try {'), startWidget.indexOf('} catch (err) {'));
-  const fetchCatch = startWidget.slice(startWidget.indexOf('} catch (err) {'), startWidget.indexOf('throw err;'));
 
-  it('the boot restore dims the card but leaves the strip alone', () => {
-    expect(bootRestore).toContain('markStale(');
-    expect(bootRestore).not.toContain('setStripSourceStale');
-  });
-  it('a settled fetch sets the strip from vm.stale, a thrown one marks it stale', () => {
-    expect(fetchTry).toMatch(/setStripSourceStale\(mod\.meta\.id, Boolean\(vm\?\.stale\)\)/);
-    expect(fetchCatch).toMatch(/setStripSourceStale\(mod\.meta\.id, true\)/);
+  it('hands the boot restore, a settled fetch and a thrown one to cardrun.js', () => {
+    expect(startWidget).toMatch(/restoreCard\(runner\);/);
+    expect(startWidget).toMatch(/catch \(err\) \{\s*fetchFailed\(runner\);\s*throw err;/);
+    expect(startWidget).toMatch(/fetchSettled\(runner, vm, work\(\)\);/);
   });
   it('redraws the strip whenever a source flips', () => {
     expect(main).toMatch(/onStripStaleChange\(\(\) => renderStrip\(\)\)/);

@@ -28,9 +28,43 @@
  * up mid-window stayed stranded until somebody walked over and power-cycled it,
  * which is the exact outcome this guard exists to prevent. 6 reloads an hour is
  * not a storm.
+ *
+ * It also carries one thing that is not the guard: the API preconnect (see
+ * preconnectApi below), because this is the earliest script the page runs.
  */
 (function () {
   'use strict';
+
+  // Warm the connection to the API worker this page will actually call, while
+  // the module graph is still downloading. index.html cannot carry the hint:
+  // which API host a page talks to depends on which name served it (js/env.js
+  // WORKER_URL), so a hardcoded one opened a socket nobody used on every other
+  // name, and the page CSP (script-src 'self') rules out an inline script. This
+  // file is not a module and cannot import env.js, so its mapping is repeated
+  // here in ES5, and test/bootguard.test.js holds the two together host by host.
+  // `crossorigin` because the API calls are CORS fetches, and that is the
+  // connection pool they reuse. Wrapped whole: a failure here costs the hint,
+  // never the guard.
+  function endsWith(s, suffix) {
+    return s.length >= suffix.length && s.indexOf(suffix, s.length - suffix.length) !== -1;
+  }
+  function apiOrigin(host) {
+    if (endsWith(host, 'unsleep.app') || endsWith(host, 'unsleep.io')) return 'https://api.unsleep.app';
+    if (endsWith(host, 'idlescreen.app') || endsWith(host, 'idlescreen.io')) return 'https://api.idlescreen.app';
+    return 'https://api.roomboard.app';
+  }
+  function preconnectApi() {
+    try {
+      var hint = document.createElement('link');
+      hint.rel = 'preconnect';
+      hint.href = apiOrigin(String(window.location.hostname || ''));
+      hint.setAttribute('crossorigin', '');
+      (document.head || document.documentElement).appendChild(hint);
+    } catch (e) {
+      /* the hint is an optimisation; nothing depends on it */
+    }
+  }
+  preconnectApi();
 
   var READY_MS = 10000;             // generous: main.js sets the flag in ms
   var SETTLE_MS = 1200;             // after an error event, let a burst settle

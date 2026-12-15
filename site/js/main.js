@@ -1,18 +1,19 @@
 // Boot and runtime orchestration for the signage dashboard.
 
 import { normalizeConfig, decodeConfig, CURATED_SOURCES } from './config.js';
-import { loadConfig, saveConfig, loadCache, saveCache, cacheStampFor, cacheAgeOf, cacheFingerprint, takePendingEdit, applyConfig, isDemoSession } from './store.js';
+import { loadConfig, saveConfig, loadCache, cacheFingerprint, takePendingEdit, applyConfig, isDemoSession } from './store.js';
 import { fetchJSON, fetchBuffer, fetchText } from './net.js';
 import { fitViewport, narrowViewportToGlass } from './util.js';
-import { cardFor, markFresh, markStale, setCardConfigSource } from './card.js';
+import { cardFor, setCardConfigSource } from './card.js';
+import { cardRunner, drawCard, restoreCard, fetchFailed, fetchSettled, repaintCard } from './cardrun.js';
 import { blockZoomGestures } from './zoomguard.js';
-import { schedule, dailyRefresh } from './scheduler.js';
+import { schedule, dailyRefresh, backedOffWaker } from './scheduler.js';
 import { resolveMode, ambientSource } from './modes.js';
 import { chooseBootConfig, fragmentConfig } from './boot.js';
-import { stripData, stripHtml, setStripSourceStale, onStripStaleChange, STRIP_SOURCES } from './ambient.js';
+import { stripData, stripHtml, onStripStaleChange, STRIP_SOURCES } from './ambient.js';
 import { ambientWork, resumeFetchDelays } from './runplan.js';
 import { initScreensaver, setMode, isAmbient } from './screensaver.js';
-import { startBeacon, reportWidgetHealth } from './fleet.js';
+import { startBeacon } from './fleet.js';
 import { initTextViewer } from './textviewer.js';
 import { initExpand } from './expand.js';
 import { CLOCK_SOURCES } from './clockfaces.js';
@@ -121,22 +122,18 @@ setCardConfigSource(() => cfg);
 // wedged, so it must not trigger a reload loop.
 let lastRender = Date.now();
 const cancels = [];
-// One record per running card, for the screensaver's return (resumeCards):
-// what it needs to repaint itself and whether it has to. `withheld` is set by
-// any refresh that ran while the screensaver was up, because from then on the
-// card's DOM is not the latest thing it has; `heldVm` is the payload a
-// fetch-only run (a strip source) got and could not draw; `fetchedAt` is the
-// last successful fetch, held here rather than read back off the cache's `t`,
-// which is not written on every fetch (store.js saveCache).
+// One record per running card (cardrun.js cardRunner), for the screensaver's
+// return (resumeCards) and the network's (wakeBackedOff): what each card needs
+// to repaint itself, whether it has to, and whether its schedule is backing off.
 const runners = [];
+// The hourly version check's schedule, the one non-card schedule the network's
+// return also wakes. Null on demo boards and before the runtime starts.
+let versionPoll = null;
 
+// Answers whether the payload drew (cardrun.js drawCard): a renderer that
+// throws is logged and contained, and a refresh treats that as its own outcome.
 function renderWidget(mod, vm, rect) {
-  const card = cardFor(mod, rect);
-  try {
-    mod.render(card.querySelector('.card__body'), vm, cfg);
-  } catch (err) {
-    console.error(`[signage] render failed: ${mod.meta.id}`, err);
-  }
+  return drawCard(cardFor(mod, rect), mod, vm, cfg);
 }
 
 // Boot fetch herd: every card used to open its first connection in the same
@@ -154,18 +151,12 @@ function startWidget(mod, rect, startDelayMs = 0) {
   // inputs (meta.cacheInputs absent) gets null and keeps the id-only behaviour;
   // one that does (photos, weather) only loads a cache its inputs match (F09).
   const fp = mod.meta.cacheInputs ? cacheFingerprint(mod.meta.cacheInputs(cfg)) : null;
+  const runner = cardRunner({ mod, card, fp, draw: (vm) => renderWidget(mod, vm) });
   // Painted from the cache unconditionally, even on a board that is about to
   // boot into the screensaver: applyMode has not run yet at this point, so the
   // grid is still up and this one draw is measured. It is the draw the
   // dashboard shows if nothing else happens before it returns.
-  const cached = loadCache(mod.meta.id, fp);
-  if (cached) {
-    renderWidget(mod, cached.data);
-    // The payload's own source time, not the moment it was written: a Worker
-    // stale fallback must read as old as its data is (F10).
-    markStale(card, cacheAgeOf(cached));
-  }
-  const runner = { mod, card, fp, withheld: false, heldVm: null, fetchedAt: 0, runSoon: null };
+  restoreCard(runner);
   // The screen is asked twice per run: before the fetch, whether to fetch at
   // all, and after it, whether to draw. The second answer can differ from the
   // first: the dashboard may have come back while the fetch was out, and then
@@ -177,44 +168,24 @@ function startWidget(mod, rect, startDelayMs = 0) {
     // so the scheduler keeps its period with no backoff, and it reports no
     // health and leaves the card's freshness mark as it was.
     if (work() === 'skip') return;
+    let vm;
     try {
-      const vm = await mod.fetchData(cfg, net);
-      // Persist the payload's source age so a stale digest keeps its true "as
-      // of" across a reload instead of being re-stamped to now (F10), stamped
-      // with the inputs that produced it (F09).
-      saveCache(mod.meta.id, vm, cacheStampFor(vm), fp);
-      runner.fetchedAt = Date.now();
-      if (work() === 'render') {
-        renderWidget(mod, vm);
-        runner.heldVm = null;
-      } else {
-        runner.withheld = true;
-        runner.heldVm = vm;
-      }
-      // The marks below are a class and a line of text, no layout, so they
-      // stay current on a hidden card too: the repaint on return then shows
-      // a payload under the mark that belongs to it.
-      // A worker-served stale fallback (up to 24h old) must not read as fresh:
-      // dim the card and stamp its age instead of clearing the stale mark.
-      if (vm?.stale) markStale(card, vm.updatedAt);
-      else markFresh(card);
-      // The ambient strip follows the card's mark (ambient.js): a stale source
-      // leaves the strip, a fresh one returns. Not set by the boot restore above.
-      setStripSourceStale(mod.meta.id, Boolean(vm?.stale));
-      // Health vector (fleet.js): worker-served stale counts, fresh clears.
-      reportWidgetHealth(mod.meta.id, vm?.stale ? 'stale' : null);
+      vm = await mod.fetchData(cfg, net);
     } catch (err) {
-      reportWidgetHealth(mod.meta.id, 'error');
-      markStale(card, cacheAgeOf(loadCache(mod.meta.id, fp)));
-      setStripSourceStale(mod.meta.id, true);
+      fetchFailed(runner);
       throw err; // let the scheduler back off
     }
+    // Returns normally whatever the draw did: a payload that will not render
+    // is cardrun.js's to record, and the scheduler's backoff is for a fetch
+    // that failed, which this one did not.
+    fetchSettled(runner, vm, work());
     // Daily widgets refresh at the next local midnight (calendar), not a
     // jittered 24h from the last fetch, so their content turns over with the
     // date (F08). Everything else keeps the fixed-period, fractionally jittered
     // cadence.
   }, mod.meta.daily ? dailyRefresh() : mod.meta.refreshMs, { startDelayMs, jitter: mod.meta.daily ? 0 : 0.15 });
   runner.runSoon = cancel.runSoon;
+  runner.backedOff = cancel.backedOff;
   runners.push(runner);
   cancels.push(cancel);
 }
@@ -228,13 +199,7 @@ function startWidget(mod, rect, startDelayMs = 0) {
 // window, the ?mode= override and a saved Display change (which reloads) all
 // arrive through it. Demo boards start no runners, so this is a no-op there.
 function resumeCards() {
-  const due = runners.filter((r) => r.withheld).map((r) => {
-    const vm = r.heldVm ?? loadCache(r.mod.meta.id, r.fp)?.data ?? null;
-    r.withheld = false;
-    r.heldVm = null;
-    if (vm) renderWidget(r.mod, vm);
-    return { r, hasCache: Boolean(vm) };
-  });
+  const due = runners.filter((r) => r.withheld).map((r) => ({ r, hasCache: repaintCard(r) }));
   const delays = resumeFetchDelays(
     due.map(({ r, hasCache }) => ({
       fetchedAt: r.fetchedAt, refreshMs: r.mod.meta.refreshMs, daily: Boolean(r.mod.meta.daily), hasCache,
@@ -383,20 +348,20 @@ function startSelfHealing() {
   if (next4 <= now) next4.setDate(next4.getDate() + 1);
   setTimeout(() => location.reload(), next4 - now);
 
-  // Hourly version check → reload when the site is redeployed.
+  // Hourly version check → reload when the site is redeployed. Kept by name as
+  // well, so the network's return can bring a failed check forward too.
   let bootVersion = null;
-  cancels.push(
-    schedule(async () => {
-      const v = await fetchJSON(`version.json?bust=${Date.now()}`);
-      // Publish it rather than fetching version.json a third time: the colophon
-      // of Settings' What's new pane states the running version, and this poll's
-      // first run is a setTimeout(0), so it is populated within a tick of boot —
-      // long before anyone reaches for the gear.
-      if (window.__signage) window.__signage.version = v.version;
-      if (bootVersion === null) bootVersion = v.version;
-      else if (v.version !== bootVersion) location.reload();
-    }, 60 * 60 * 1000),
-  );
+  versionPoll = schedule(async () => {
+    const v = await fetchJSON(`version.json?bust=${Date.now()}`);
+    // Publish it rather than fetching version.json a third time: the colophon
+    // of Settings' What's new pane states the running version, and this poll's
+    // first run is a setTimeout(0), so it is populated within a tick of boot —
+    // long before anyone reaches for the gear.
+    if (window.__signage) window.__signage.version = v.version;
+    if (bootVersion === null) bootVersion = v.version;
+    else if (v.version !== bootVersion) location.reload();
+  }, 60 * 60 * 1000);
+  cancels.push(versionPoll);
 
   // Watchdog: if nothing has rendered fresh data for 15 minutes while the
   // browser thinks it is online, reload the page.
@@ -422,6 +387,13 @@ function startRuntime() {
   cancels.push(onStripStaleChange(() => renderStrip()));
   if (!DEMO) {
     startSelfHealing();
+    // The network is back: every card whose fetches were failing, and the
+    // version check, fetch again in boot's staggered slots instead of sitting
+    // out the rest of their backoff, which after a Wi-Fi drop could be most of
+    // the ceiling (scheduler.js). At most one such wake a minute, so a
+    // connection flapping up and down cannot turn into a request storm.
+    const wakeBackedOff = backedOffWaker({ stepMs: BOOT_STAGGER_STEP_MS, maxMs: BOOT_STAGGER_MAX_MS });
+    window.addEventListener('online', () => wakeBackedOff([...runners, versionPoll]));
     cancels.push(startBeacon(() => cfg));
     // Ocean gate: keep the Surf card's add-picker verdict current for THIS
     // board's location, so the edit tray and the Settings widget list (both

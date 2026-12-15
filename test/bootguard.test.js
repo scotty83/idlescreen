@@ -7,6 +7,7 @@
 // reimplementation of its logic.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // Cwd-relative, not import.meta.url: under happy-dom import.meta.url is an http
@@ -267,5 +268,72 @@ describe('bootguard', () => {
     const st = JSON.parse(store.get('sgn.bootfail'));
     expect(st.n).toBe(1);
     expect(st.err).toContain('boom');
+  });
+});
+
+// The API preconnect rides in the guard because it is the earliest script the
+// page runs, and index.html cannot carry it (the host depends on the name that
+// served the page, and the CSP forbids inline script). The guard cannot import
+// env.js, so it repeats env.js's mapping; this holds the two together by
+// driving both, the real files, from the same address.
+describe('bootguard API preconnect', () => {
+  // Every name env.js routes, prod and beta, the legacy stacks that live on,
+  // and the hosts that fall through to the original worker.
+  const HOSTS = [
+    'idlescreen.app', 'beta.idlescreen.app', 'idlescreen.io', 'www.idlescreen.io',
+    'unsleep.app', 'beta.unsleep.app', 'unsleep.io', 'beta.unsleep.io',
+    'roomboard.app', 'beta.roomboard.app', 'localhost', 'signage.pages.dev',
+  ];
+  const home = window.location.href;
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    window.happyDOM.setURL(home);
+  });
+
+  const apiHints = () => [...document.querySelectorAll('link[rel="preconnect"]')]
+    .filter((l) => l.getAttribute('href') !== 'https://api.open-meteo.com');
+
+  it('warms exactly the API origin env.js routes each host to', async () => {
+    const seen = new Set();
+    for (const host of HOSTS) {
+      window.happyDOM.setURL(`https://${host}/`);
+      vi.resetModules(); // env.js reads the host once, at module evaluation
+      const { WORKER_URL } = await import('../site/js/env.js');
+      loadGuard();
+      const hints = apiHints();
+      expect(hints, host).toHaveLength(1);
+      expect(hints[0].getAttribute('href'), host).toBe(new URL(WORKER_URL).origin);
+      // CORS fetches reuse the anonymous-mode pool, so the hint must be in it.
+      expect(hints[0].hasAttribute('crossorigin'), host).toBe(true);
+      seen.add(hints[0].getAttribute('href'));
+    }
+    // The host list reaches every branch of the mapping, not just the fallback.
+    expect([...seen].sort()).toEqual(['https://api.idlescreen.app', 'https://api.roomboard.app', 'https://api.unsleep.app']);
+  });
+
+  it('never lets a failure to add the hint cost the guard', () => {
+    const make = document.createElement.bind(document);
+    const spy = vi.spyOn(document, 'createElement').mockImplementation((tag, ...rest) => {
+      if (String(tag).toLowerCase() === 'link') throw new Error('no links here');
+      return make(tag, ...rest);
+    });
+    try {
+      const { reloads } = loadGuard();
+      expect(apiHints()).toHaveLength(0);
+      vi.advanceTimersByTime(10_000); // the module graph never ran: the guard still acts
+      expect(notice()).not.toBeNull();
+      vi.advanceTimersByTime(3000);
+      expect(reloads.n).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('leaves the fixed hint for the API out of index.html', () => {
+    // A hardcoded one is the bug: it warmed api.roomboard.app on every name.
+    const html = readFileSync(resolve(process.cwd(), 'site/index.html'), 'utf8');
+    expect(html).not.toMatch(/<link[^>]+rel="preconnect"[^>]+api\.(roomboard|idlescreen|unsleep)\.app/);
+    expect(html).toMatch(/<link rel="preconnect" href="https:\/\/api\.open-meteo\.com" crossorigin>/);
   });
 });

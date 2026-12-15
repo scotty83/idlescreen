@@ -13,12 +13,26 @@
 // against the local calendar rather than a fixed period (see dailyRefresh). When
 // it is a function the backoff multiply steps aside; the function owns timing.
 //
+// A fixed-period backoff is bounded twice: 8x the interval, and in time, by
+// BACKOFF_CEILING_MS or the interval itself, whichever is longer. The multiplier
+// alone held a 10-minute card stale for ~80 minutes after a Wi-Fi drop and a
+// 30-minute card for ~4 hours, long after the network was back. A short card
+// still slows down through an outage (a 60 s card reaches 8 minutes); a card
+// whose own period is already past the ceiling simply retries on that period.
+// A retry's jitter falls below its delay rather than around it, so the ceiling
+// holds while a fleet that failed together still spreads its retries.
+//
 // The return value is the cancel function, as it always was, so every caller
 // that only ever wanted to stop a schedule still holds exactly that. It also
 // carries `runSoon(delayMs)`, which brings the next run forward to delayMs from
 // now and lets the cadence carry on from there. The runtime uses it when the
 // screensaver lifts (main.js resumeCards): a card that sat out the screensaver
-// should not wait out the rest of its period to show current data.
+// should not wait out the rest of its period to show current data. And it
+// carries `backedOff()`, true while the last run failed, which is how the
+// runtime picks the schedules worth waking when the network returns
+// (backedOffWaker below).
+export const BACKOFF_CEILING_MS = 10 * 60 * 1000;
+
 export function schedule(fn, intervalMs, { jitter = 0.15, startDelayMs = 0 } = {}) {
   let cancelled = false;
   let timer = null;
@@ -44,10 +58,16 @@ export function schedule(fn, intervalMs, { jitter = 0.15, startDelayMs = 0 } = {
     }
     running = false;
     if (!cancelled) {
-      const base = typeof intervalMs === 'function'
-        ? intervalMs({ failed, attempt: backoff })
-        : intervalMs * backoff;
-      timer = setTimeout(run, jittered(base));
+      let delay;
+      if (typeof intervalMs === 'function') {
+        delay = jittered(intervalMs({ failed, attempt: backoff }));
+      } else if (failed) {
+        const retry = Math.min(intervalMs * backoff, Math.max(intervalMs, BACKOFF_CEILING_MS));
+        delay = Math.round(retry - Math.random() * 2 * retry * jitter);
+      } else {
+        delay = jittered(intervalMs);
+      }
+      timer = setTimeout(run, delay);
     }
   };
 
@@ -59,12 +79,40 @@ export function schedule(fn, intervalMs, { jitter = 0.15, startDelayMs = 0 } = {
   // A no-op while a run is in flight: that run is already doing the work and
   // schedules its own successor when it settles, so replacing the timer here
   // would start a second chain beside it and double the cadence for good.
+  // Answers whether it brought a run forward, so a caller counting wakes
+  // (backedOffWaker) does not count one that did nothing.
   cancel.runSoon = (delayMs = 0) => {
-    if (cancelled || running) return;
+    if (cancelled || running) return false;
     clearTimeout(timer);
     timer = setTimeout(run, Math.max(0, delayMs) || 0);
+    return true;
   };
+  cancel.backedOff = () => backoff > 1;
   return cancel;
+}
+
+// The network is back (the window `online` event): every schedule whose last
+// run failed is brought forward rather than left to sit out its backoff, dealt
+// the boot stagger's slots so the wake is not ~20 requests in one tick. Returns
+// a function to call with the schedules on each event; it acts at most once per
+// `minGapMs`, so a flapping connection that fires `online` every few seconds
+// cannot turn into a request storm. A wake that finds nothing backed off does
+// not spend the window: the cards may only fail a moment after the event.
+export function backedOffWaker({ stepMs, maxMs, minGapMs = 60 * 1000, now = () => Date.now() }) {
+  let lastWake = -Infinity;
+  return (schedules) => {
+    const t = now();
+    if (t - lastWake < minGapMs) return 0;
+    let slot = 0;
+    for (const s of schedules) {
+      // A schedule mid-retry declines (runSoon is a no-op while a run is in
+      // flight) and must not spend the window: if that retry fails, the next
+      // `online` event has to be free to wake it.
+      if (s?.backedOff?.() && s.runSoon(Math.min(slot * stepMs, maxMs))) slot++;
+    }
+    if (slot) lastWake = t;
+    return slot;
+  };
 }
 
 // Milliseconds from `now` to the next LOCAL midnight. Local, not UTC: the daily

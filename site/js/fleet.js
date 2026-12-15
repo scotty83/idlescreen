@@ -55,7 +55,8 @@ export function deviceId(storage) {
 }
 
 // Widget-level health (Tier 2, backlog item 9): exceptions only. The runtime
-// reports each widget's refresh outcome (error / worker-stale / recovered)
+// reports each widget's refresh outcome (error / worker-stale / render, a
+// payload that would not draw / recovered)
 // and the hourly beacon carries the UNHEALTHY set as compact id=state pairs
 // ("lirr=stale,njt=error"), so a widget silently broken across the fleet
 // shows up in roomboard-stats instead of waiting for a colleague to mention
