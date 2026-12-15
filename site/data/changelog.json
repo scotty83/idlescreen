@@ -5,6 +5,10 @@
       {
         "lead": "Train, bus and feed fixes",
         "text": "Train and bus cards now count down every minute and drop departures that have left. A card with nothing current to show says so instead of showing old data. Also fixes for NJ Transit, Amtrak and Air & Sky."
+      },
+      {
+        "lead": "Train times and screensavers",
+        "text": "Amtrak and PATH times are more accurate, and Amtrak trains stay listed until they leave. If a photo album can't load, the screensaver switches to Art or the clock instead of going dark."
       }
     ]
   },
