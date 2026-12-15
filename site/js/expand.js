@@ -17,6 +17,7 @@ import { isOverlayOpen, registerSurface, whileShown } from './surfaces.js';
 import { markExpandable } from './card.js';
 import { swipeAction, attachGesture, pressRecord } from './gesture.js';
 import { reportTap } from './fleet.js';
+import { followFocus } from './keyboard.js';
 
 // Mandatory auto-close. Long enough to read a full ticker wall, short enough
 // that an abandoned board is canonical again before anyone else walks up.
@@ -96,6 +97,11 @@ function overlayEl() {
   host.id = 'expand-view';
   host.className = 'expand';
   host.hidden = true;
+  // A dialog to assistive tech, named by whichever title the open view carries
+  // (the card's own, handed over by the card's build). Attributes only.
+  host.setAttribute('role', 'dialog');
+  host.setAttribute('aria-modal', 'true');
+  host.setAttribute('aria-labelledby', 'expand-view-title');
   // Press-not-drag, on the board's one gesture record (gesture.js): the click
   // is judged by its own coordinates against the gesture origin, so a swipe
   // that scrolled a long list can't be mistaken for the tap that closes, and
@@ -120,7 +126,7 @@ function overlayEl() {
 }
 
 // Built once by overlayEl() and thereafter toggled, so `hidden` is the signal.
-registerSurface('expand view', '#expand-view', whileShown);
+registerSurface('expand view', '#expand-view', whileShown, { layer: 44, close: closeExpand });
 
 export function isExpandOpen() {
   const host = document.querySelector('#expand-view');
@@ -185,7 +191,7 @@ export function openExpand({ title = '', note = '', stamp = '', bodyHtml = '', h
   host.classList.toggle('is-stale', Boolean(stamp));
   host.innerHTML = `
     <div class="expand__head">
-      <span class="expand__title">${escapeHtml(title)}</span>
+      <span class="expand__title" id="expand-view-title">${escapeHtml(title)}</span>
       ${note ? `<span class="expand__note">${escapeHtml(note)}</span>` : ''}
       ${stamp ? `<span class="expand__stamp">${escapeHtml(stamp)}</span>` : ''}
     </div>
@@ -344,16 +350,26 @@ export function initExpand(host) {
   });
   // An expandable card carries role="button" + tabindex, and a non-<button>
   // never gets a synthesised click from the keyboard — so Enter/Space become
-  // one here. Cheap because it hands off to the click path above rather than
-  // duplicating any of its guards: the press record is cleared first, since a
-  // keypress has no gesture and must not inherit the last finger's.
+  // one here. Cheap because it hands off to the click path rather than
+  // duplicating any guard: the press record is cleared first, since a keypress
+  // has no gesture and must not inherit the last finger's.
+  //
+  // Every card MARKED expandable answers, not only the ones with a source here.
+  // The image cards (art, photos, APOD, chart) open through their own click
+  // listener on the card (imageshow.js), so they were focusable buttons that
+  // did nothing; card.click() is the tap path for both kinds, and each tap
+  // reaches exactly one destination by the guards that already hold for touch.
+  // Only the card itself: a control inside a card owns its own keys.
   host.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
-    const card = e.target?.closest?.('.card.is-expandable');
-    const source = card && sources.get(card);
-    if (!source?.build) return;
+    const card = e.target;
+    if (!card?.matches?.('.card.is-expandable')) return;
     e.preventDefault(); // Space must not scroll the page under the board
+    // What a finger could not reach, a key may not open: nothing under edit
+    // mode or Settings, and nothing under a view that is already up.
+    if (isEditing() || isOverlayOpen()) return;
     press.clear();
     card.click();
+    followFocus(card, { keyboard: true });
   });
 }

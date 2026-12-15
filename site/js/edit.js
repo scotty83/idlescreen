@@ -86,7 +86,7 @@ export function openEditMode(cfg, { root, onDone, onCancel, cellSize } = {}) {
   const trayOpen = new Set();
 
   root.innerHTML = `
-    <div class="editor">
+    <div class="editor" role="dialog" aria-modal="true" aria-label="Edit layout">
       <div class="editor__stage">
         <div class="editor__cells">${'<div class="editor__cell"></div>'.repeat(GRID.cols * GRID.rows)}</div>
         <div class="editor__blocks"></div>

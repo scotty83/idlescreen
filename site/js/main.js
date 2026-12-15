@@ -16,6 +16,7 @@ import { initScreensaver, setMode, isAmbient } from './screensaver.js';
 import { startBeacon } from './fleet.js';
 import { initTextViewer } from './textviewer.js';
 import { initExpand } from './expand.js';
+import { initKeyboard, followFocus } from './keyboard.js';
 import { CLOCK_SOURCES } from './clockfaces.js';
 import { icon } from './icons.js';
 import { ensureOceanProbe } from './surf-gate.js';
@@ -335,9 +336,10 @@ function showWelcome() {
     $('#grid').hidden = false;
     startRuntime();
   });
-  welcome.querySelector('[data-action="enter-code"]').addEventListener('click', async () => {
+  welcome.querySelector('[data-action="enter-code"]').addEventListener('click', async (e) => {
     const settings = await import('./settings/settings.js');
     settings.openSettings(cfg ?? normalizeConfig({}), { focus: 'code' });
+    followFocus(e.currentTarget ?? welcome.querySelector('[data-action="enter-code"]')); // keyboard only, as on the gear
   });
 }
 
@@ -417,6 +419,9 @@ async function boot() {
   // Whole-card tap opens a card's hidden items full screen (markets today).
   // Delegated on the grid, so it survives every widget re-render.
   initExpand($('#grid'));
+  // Escape, and focus that follows a keyboard user into a view and back out.
+  // Inert on a board: nothing in it acts until a real key is pressed.
+  initKeyboard(document);
   const encodedCfg = fragmentConfig(location.hash);
   // Diagnostics surface: only what a person poking at a console (or the two
   // read-only lines in Settings) wants to see — how this board was configured
@@ -494,6 +499,7 @@ initScreensaver({
 $('#gear').addEventListener('click', async () => {
   const settings = await import('./settings/settings.js');
   settings.openSettings(cfg ?? normalizeConfig({}), {});
+  followFocus($('#gear')); // a no-op unless a key, not a finger, pressed it
 });
 
 $('#edit').addEventListener('click', async () => {
@@ -506,6 +512,7 @@ $('#edit').addEventListener('click', async () => {
       cfg = await applyConfig({ ...cfg, layout });
     },
   });
+  followFocus($('#edit')); // a no-op unless a key, not a finger, pressed it
 });
 
 // Signal to bootguard.js (a classic script loaded ahead of this module) that the

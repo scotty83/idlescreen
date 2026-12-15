@@ -44,6 +44,8 @@ const $ = (sel) => document.querySelector(sel);
 // and a tap that somehow leaked through should not open a card behind the
 // screensaver anyway. #ambient ships hidden in index.html and setMode is the
 // one writer, so `hidden` is the same live signal the overlays give.
+// No `close`: ambient is the display mode, not a view someone opened, so Escape
+// leaves it alone exactly as it leaves the dashboard alone.
 registerSurface('ambient', '#ambient', whileShown);
 
 let ambient = false; // the published mode: what isAmbient() answers

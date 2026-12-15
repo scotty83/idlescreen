@@ -45,7 +45,7 @@ const DISMISS_MS = 20 * 1000;
 let timer = null;
 
 // Built once by viewerEl() and thereafter toggled, so `hidden` is the signal.
-registerSurface('text viewer', '#text-viewer', whileShown);
+registerSurface('text viewer', '#text-viewer', whileShown, { layer: 46, close: closeTextViewer });
 
 // Shared overlay element: created once, wired to close on any tap.
 function viewerEl() {
@@ -54,6 +54,9 @@ function viewerEl() {
     viewer = document.createElement('div');
     viewer.id = 'text-viewer';
     viewer.className = 'text-viewer';
+    // A dialog to assistive tech, named per open (show). Attributes only.
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-modal', 'true');
     viewer.addEventListener('click', closeTextViewer);
     document.body.appendChild(viewer);
   }
@@ -65,8 +68,12 @@ function viewerEl() {
 // spot at every glass height and costs the panel's height budget nothing.
 const HINT = '<p class="text-viewer__hint">Tap anywhere to close</p>';
 
-function show(viewer, html) {
+// `name` is the dialog's accessible name: the card's title for the reader, the
+// headline for a story (which is opened from a row and has no card title of
+// its own to hand over).
+function show(viewer, html, name) {
   viewer.innerHTML = html;
+  viewer.setAttribute('aria-label', name || 'Full text');
   viewer.hidden = false;
   clearTimeout(timer);
   timer = setTimeout(closeTextViewer, DISMISS_MS);
@@ -85,7 +92,7 @@ export function openTextViewer(title, text, { html = false } = {}) {
       ${title ? `<h2 class="text-viewer__title">${escapeHtml(title)}</h2>` : ''}
       <p class="text-viewer__body">${html ? text : escapeHtml(text)}</p>
     </div>
-    ${HINT}`);
+    ${HINT}`, title);
 }
 
 const hostOf = (url) => {
@@ -159,7 +166,7 @@ export function openStoryViewer({ title, source, age, desc, link }) {
         </div>
       </div>` : ''}
     </div>
-    ${HINT}`);
+    ${HINT}`, title);
   // Fit before the QR chunk resolves: the QR's box is a fixed 232px whether or
   // not the code has painted into it, so the reservation is the same either way.
   fitStoryDesc(viewer);

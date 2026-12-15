@@ -20,7 +20,13 @@ export const meta = { id: 'iptv', title: 'Live Video', refreshMs: 60 * 1000, whi
 // also the one that was invisible to the tap guards for its whole life, because
 // their allow-list only knew the three overlays with ids. The class IS the
 // signal; the element under it never goes anywhere.
-registerSurface('iptv full screen', '.iptv--full');
+//
+// Closing it is a click on whatever the user would tap: the corner button in
+// camera mode (the iframe swallows taps), the video wrap itself otherwise.
+registerSurface('iptv full screen', '.iptv--full', undefined, {
+  layer: 47,
+  close: (wrap) => (wrap.querySelector('.iptv__expand') ?? wrap).click(),
+});
 
 // UniFi Protect "share livestream" pages (monitor.ui.com/<id>) embed cleanly
 // (no frame-ancestors as of 2026-07); they play via UI's WebRTC relay, so

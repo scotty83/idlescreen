@@ -34,17 +34,33 @@ export const whileShown = (el) => !el.hidden;
 // For those, matching the selector at all IS being up.
 const whileMatched = () => true;
 
-// name -> { selector, up }. A Map, so the register is enumerable: a test can
-// read the whole inventory back out and pin it, which is most of the point of
-// having one place to read it from.
+// name -> { selector, up, layer, close }. A Map, so the register is enumerable:
+// a test can read the whole inventory back out and pin it, which is most of the
+// point of having one place to read it from.
 const surfaces = new Map();
 
 // A surface signs the register. `up` decides whether an element that MATCHES
 // the selector is currently taking the screen; the default is that matching is
 // enough. Signing twice under one name is a rewrite, not a duplicate, so a
 // module pulled in by two test files is harmless.
-export function registerSurface(name, selector, up = whileMatched) {
-  surfaces.set(name, { selector, up });
+//
+// `layer` and `close` are what Escape needs (keyboard.js), and they are signed
+// here for the same reason `up` is: the surface is the only thing that knows.
+// `layer` restates the surface's z-index in main.css, so "which one is on top"
+// is a comparison rather than a layout read; test/keyboard.test.js holds each
+// number to its stylesheet. `close(el)` takes the surface down by the same path
+// its own tap does. A surface with no `close` (ambient, which is a MODE rather
+// than a view) is never closed from the keyboard.
+//
+// `up` stays the THIRD argument, a plain function, exactly as it was before
+// `layer` and `close` existed, and those two ride a fourth. A deploy reaches
+// boards one file at a time, so for a few minutes a board can run this file
+// beside the previous screensaver.js (or the reverse). With the predicate in an
+// options object, the old caller's function was read as empty options and the
+// always-mounted #ambient counted as an open overlay: every card tap refused.
+export function registerSurface(name, selector, up = whileMatched, { layer = 0, close = null } = {}) {
+  if (typeof up !== 'function') up = whileMatched;
+  surfaces.set(name, { selector, up, layer, close });
 }
 
 // The whole inventory, for the test that pins it. Sorted by name, so the order
@@ -66,4 +82,20 @@ export function isOverlayOpen(doc = document) {
     for (const el of doc.querySelectorAll(selector)) if (up(el)) return true;
   }
   return false;
+}
+
+// The surface on top right now, or null: the highest layer among those that
+// are up. `isUp` re-asks the surface's own question about this one element, so
+// whoever holds the answer can tell later that it has gone away. On a tie (the
+// screensaver preview and the display test share 60, and Settings can only show
+// one of them at a time) the first one found wins.
+export function topSurface(doc = document) {
+  let top = null;
+  for (const [name, { selector, up, layer, close }] of surfaces) {
+    for (const el of doc.querySelectorAll(selector)) {
+      if (!up(el) || (top && top.layer >= layer)) continue;
+      top = { name, el, layer, close, isUp: () => el.isConnected && up(el) };
+    }
+  }
+  return top;
 }

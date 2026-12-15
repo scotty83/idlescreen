@@ -382,7 +382,18 @@ function renderViewerCaption(viewer, item, img = null) {
 }
 
 // Built once below and thereafter toggled, so `hidden` is the signal.
-registerSurface('art viewer', '#art-viewer', whileShown);
+registerSurface('art viewer', '#art-viewer', whileShown, { layer: 45, close: closeImageViewer });
+
+// The viewer's one way down, whether a tap or Escape (keyboard.js) asked.
+export function closeImageViewer() {
+  const viewer = document.querySelector('#art-viewer');
+  if (viewer) viewer.hidden = true;
+  clearInterval(stripTimer);
+  stripUnsub?.();
+  stripUnsub = null;
+  viewerList = null; // release the album; reopen passes a fresh list
+  ++viewerNav; // a swipe still decoding when the viewer closes is void
+}
 
 // Full-screen viewer: tap the dashboard card to open, tap anywhere to close,
 // swipe left/right to browse the supplied photo list.  Shows the ambient info
@@ -403,6 +414,10 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
     viewer = document.createElement('div');
     viewer.id = 'art-viewer';
     viewer.className = 'art-viewer';
+    // A dialog to assistive tech, named per open below. Attributes only:
+    // nothing about the glass or the gesture changes.
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-modal', 'true');
     // Close on tap, navigate on swipe.  The trailing click is classified by
     // its own coordinates against the gesture origin — no suppression state,
     // so a swipe that never produces a click can't swallow the next tap.
@@ -415,19 +430,13 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
     attachGesture(viewer, {
       onNext: () => step(viewer, 1),
       onPrev: () => step(viewer, -1),
-      onTap: () => {
-        viewer.hidden = true;
-        clearInterval(stripTimer);
-        stripUnsub?.();
-        stripUnsub = null;
-        viewerList = null; // release the album; reopen passes a fresh list
-        ++viewerNav; // a swipe still decoding when the viewer closes is void
-      },
+      onTap: closeImageViewer,
     });
     document.body.appendChild(viewer);
   }
   // Per-open, not per-element: the shared viewer is reused by every image card.
   viewer.classList.toggle('art-viewer--fill', fit === 'cover');
+  viewer.setAttribute('aria-label', field(current.title) || 'Image');
   viewerFit = fit;
   viewer.innerHTML = `
     <img class="art-viewer__img" src="${escapeHtml(current.img)}" alt="${escapeHtml(current.title ?? '')}">

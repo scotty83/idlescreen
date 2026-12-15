@@ -72,6 +72,23 @@
 /* The hidden attribute must always win, even over rules that set display. */
 [hidden] { display: none !important; }
 
+/* Keyboard focus: the guide page's ring (info.css), one treatment for every
+   control the board has. :focus-visible ONLY, never :focus: the engine shows
+   it for keyboard focus and never for a tap or a click, so a board, which has
+   no keyboard, can never draw it. The views keyboard.js focuses carry
+   tabindex="-1" and are not listed, so a full-screen view never wears a frame.
+   !important because a focused control must outrank every resting outline,
+   the selected tiles' accent outline and the pills' outline:none among them;
+   the state it applies in is one touch never reaches. */
+a:focus-visible,
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="switch"]:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: 3px solid var(--accent) !important;
+  outline-offset: 2px !important;
+}
+
 /* RoomOS keeps a "Tap here to start" bar along the bottom of the screen in
    signage mode. The long-held belief was that it OVERLAID the bottom
    --roomos-bar px of our viewport (a FAB at bottom:14px came back ~45% covered,

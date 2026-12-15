@@ -193,8 +193,9 @@ export function setCardNote(el, text) {
 
 // Reads the widget's own name off the card for an aria-label. First text node
 // only: a title may carry an appended .card__asof span (same idiom as the text
-// viewer's title read).
-function cardName(card) {
+// viewer's title read). Exported for keyboard.js, which names the view a card
+// opens after the card.
+export function cardName(card) {
   return card.querySelector?.('.card__title')?.childNodes[0]?.textContent?.trim() ?? '';
 }
 

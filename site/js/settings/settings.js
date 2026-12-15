@@ -36,9 +36,11 @@ import { stripData, stripHtml } from '../ambient.js';
 import { registerSurface } from '../surfaces.js';
 
 // The two full-screen surfaces Settings puts up. Both are built on demand and
-// removed on the tap that dismisses them, so matching at all is being up.
-registerSurface('screensaver preview', '.ss-preview');
-registerSurface('display test', '.displaytest');
+// removed on the tap that dismisses them, so matching at all is being up, and
+// removing them is the whole of closing them.
+const removeSurface = (el) => el.remove();
+registerSurface('screensaver preview', '.ss-preview', undefined, { layer: 60, close: removeSurface });
+registerSurface('display test', '.displaytest', undefined, { layer: 60, close: removeSurface });
 
 let state = null; // { cfg, root, section, stack }
 
@@ -59,7 +61,7 @@ export async function openSettings(cfg, { focus } = {}) {
   // again by anything, i.e. it always read false.)
   state.clean = JSON.stringify(state.cfg);
   state.root.innerHTML = `
-    <div class="settings" role="dialog" aria-label="Settings">
+    <div class="settings" role="dialog" aria-modal="true" aria-label="Settings">
       <aside class="settings__rail">
         <h1 class="settings__brand">Settings</h1>
         <nav class="settings__nav"></nav>
@@ -396,6 +398,27 @@ async function enterEditMode() {
   await saveAndClose();
 }
 
+/* ---------- shared: the switch ---------- */
+
+// Every on/off switch in Settings, and the only copy of its markup. The label
+// is the row's own visible text, tied to the switch by aria-labelledby, so a
+// screen reader announces "Hour markers, switch, on" instead of an unnamed
+// switch sitting beside some text. role/aria-checked ride along, and they stay
+// true for the same reason the knob does: every switch's click re-renders its
+// pane from config. `attr` is the data hook the pane binds that click to;
+// `label` is trusted markup (callers escape feed text, as they always have).
+// Nothing visual changes: same classes, same order, same row.
+let switchSeq = 0;
+function switchRow(label, { on, attr, row = 'row', disabled = false }) {
+  const id = `switch-label-${++switchSeq}`;
+  return `<div class="${row}">
+    <button class="toggle ${on ? 'is-on' : ''}" ${attr} role="switch" aria-checked="${Boolean(on)}" aria-labelledby="${id}"${disabled ? ' disabled' : ''}>
+      <span class="toggle__knob"></span>
+    </button>
+    <span class="row__label" id="${id}">${label}</span>
+  </div>`;
+}
+
 /* ---------- shared: service-alerts toggle ---------- */
 
 // Full-width tap-row for pick-a-value settings: label left, value + chevron
@@ -410,12 +433,7 @@ function navRow(label, value, attr) {
 
 function alertsToggleHtml(group) {
   const on = state.cfg[group].alerts;
-  return `<div class="row">
-    <button class="toggle ${on ? 'is-on' : ''}" data-alerts="${group}" role="switch" aria-checked="${on}">
-      <span class="toggle__knob"></span>
-    </button>
-    <span class="row__label">Show service alerts</span>
-  </div>`;
+  return switchRow('Show service alerts', { on, attr: `data-alerts="${group}"` });
 }
 
 function bindAlertsToggle(rerender) {
@@ -446,12 +464,7 @@ function renderArt() {
     <p class="pane__hint">None selected means every collection shows.</p>
     <div class="rows">${ART_CATS.map(([id, label]) => {
       const on = state.cfg.art.cats.includes(id);
-      return `<div class="row">
-        <button class="toggle ${on ? 'is-on' : ''}" data-cat="${id}" role="switch" aria-checked="${on}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">${label}</span>
-      </div>`;
+      return switchRow(label, { on, attr: `data-cat="${id}"` });
     }).join('')}</div>`;
   pane().querySelectorAll('[data-every]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -1173,12 +1186,7 @@ async function renderNews() {
       <p class="pane__label">${g}</p>
       <div class="rows">${NEWS_SOURCES.filter((s) => s[4] === g).map(([id, label]) => {
         const on = state.cfg.news.sources.includes(id);
-        return `<div class="row">
-          <button class="toggle ${on ? 'is-on' : ''}" data-src="${id}" role="switch" aria-checked="${on}">
-            <span class="toggle__knob"></span>
-          </button>
-          <span class="row__label">${label}</span>
-        </div>`;
+        return switchRow(label, { on, attr: `data-src="${id}"` });
       }).join('')}</div>`).join('')}`;
   pane().querySelectorAll('[data-src]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -1197,12 +1205,7 @@ async function renderMarketsNews() {
     <p class="pane__hint">Pick your finance sources — newest stories across all of them, merged.</p>
     <div class="rows">${MARKET_SOURCES.map(([id, label]) => {
       const on = state.cfg.marketsnews.sources.includes(id);
-      return `<div class="row">
-        <button class="toggle ${on ? 'is-on' : ''}" data-src="${id}" role="switch" aria-checked="${on}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">${label}</span>
-      </div>`;
+      return switchRow(label, { on, attr: `data-src="${id}"` });
     }).join('')}</div>`;
   pane().querySelectorAll('[data-src]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -1232,24 +1235,14 @@ async function renderSportsNews() {
     <p class="pane__hint">Pick your sports sources: newest stories across all of them, merged.</p>
     <div class="rows">${SPORTS_SOURCES.map(([id, label]) => {
       const src = t.sources.includes(id);
-      return `<div class="row">
-        <button class="toggle ${src ? 'is-on' : ''}" data-src="${id}" role="switch" aria-checked="${src}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">${label}</span>
-      </div>`;
+      return switchRow(label, { on: src, attr: `data-src="${id}"` });
     }).join('')}</div>
     <p class="pane__hint">${sportsHint}</p>
     <div class="chips">${SPORTS.map(([id, label]) => {
       const picked = t.sports.includes(id);
       return `<button class="chip ${picked && !on ? 'chip--on' : ''}" data-sport="${id}" ${on ? 'disabled' : ''}>${label}</button>`;
     }).join('')}</div>
-    <div class="row row--control">
-      <button class="toggle ${on ? 'is-on' : ''}" data-only-teams role="switch" aria-checked="${on}" ${hasTeams ? '' : 'disabled'}>
-        <span class="toggle__knob"></span>
-      </button>
-      <span class="row__label">Only my teams${hasTeams ? '' : ' <small>(pick teams in My Teams first)</small>'}</span>
-    </div>
+    ${switchRow(`Only my teams${hasTeams ? '' : ' <small>(pick teams in My Teams first)</small>'}`, { on, attr: 'data-only-teams', row: 'row row--control', disabled: !hasTeams })}
     <p class="pane__hint">On, the card fetches your teams' leagues and keeps only stories that name one of your teams. Matching is on the words in the headline and its summary, so a story that calls a team by a nickname alone can slip past.</p>`;
   pane().querySelectorAll('[data-src]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -1281,28 +1274,13 @@ async function renderChart() {
   pane().innerHTML = `
     <h2 class="pane__title">Chart of the Day</h2>
     <p class="pane__hint">A daily Statista infographic. Every topic is on to start; the card cycles through whichever are on at each refresh. With none on, it shows the newest chart across every topic.</p>
-    <div class="row row--control">
-      <button class="toggle ${allOn ? 'is-on' : ''}" data-topic-all role="switch" aria-checked="${allOn}">
-        <span class="toggle__knob"></span>
-      </button>
-      <span class="row__label">Select all</span>
-    </div>
+    ${switchRow('Select all', { on: allOn, attr: 'data-topic-all', row: 'row row--control' })}
     <div class="rows rows--grid">${CHART_TOPICS.map(([label, slug]) => {
       const on = c.topics.includes(slug);
-      return `<div class="row">
-        <button class="toggle ${on ? 'is-on' : ''}" data-topic="${escapeHtml(slug)}" role="switch" aria-checked="${on}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">${escapeHtml(label)}</span>
-      </div>`;
+      return switchRow(escapeHtml(label), { on, attr: `data-topic="${escapeHtml(slug)}"` });
     }).join('')}</div>
     <div class="pane__section">
-      <div class="row">
-        <button class="toggle ${c.excludePolitics ? 'is-on' : ''}" data-chart-politics role="switch" aria-checked="${c.excludePolitics}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">Hide political charts</span>
-      </div>
+      ${switchRow('Hide political charts', { on: c.excludePolitics, attr: 'data-chart-politics' })}
     </div>`;
   pane().querySelector('[data-topic-all]').addEventListener('click', () => {
     state.cfg.chart.topics = allOn ? [] : [...allSlugs];
@@ -1397,24 +1375,9 @@ async function renderScreensaver() {
         <button class="btn btn--ghost ss-prev" data-ss-prev="${id}">Preview</button>
       </div>
       ${CLOCK_IDS.includes(id) && ss.source === id ? `
-      ${id === 'worldclocks' ? `<div class="row row--control ss-suboption">
-        <button class="toggle ${ss.markers ? 'is-on' : ''}" data-ss-markers role="switch" aria-checked="${ss.markers}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">Hour markers</span>
-      </div>` : ''}
-      <div class="row row--control ss-suboption">
-        <button class="toggle ${ss.backdrop ? 'is-on' : ''}" data-ss-backdrop role="switch" aria-checked="${ss.backdrop}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">Backdrop image <small>· a daily photo behind the clock</small></span>
-      </div>` : ''}`).join('')}</div>
-    <div class="row row--control ss-striprow">
-      <button class="toggle ${ss.strip ? 'is-on' : ''}" data-ss-strip role="switch" aria-checked="${ss.strip}">
-        <span class="toggle__knob"></span>
-      </button>
-      <span class="row__label">Show the info strip (weather + next trains) along the bottom</span>
-    </div>
+      ${id === 'worldclocks' ? switchRow('Hour markers', { on: ss.markers, attr: 'data-ss-markers', row: 'row row--control ss-suboption' }) : ''}
+      ${switchRow('Backdrop image <small>· a daily photo behind the clock</small>', { on: ss.backdrop, attr: 'data-ss-backdrop', row: 'row row--control ss-suboption' })}` : ''}`).join('')}</div>
+    ${switchRow('Show the info strip (weather + next trains) along the bottom', { on: ss.strip, attr: 'data-ss-strip', row: 'row row--control ss-striprow' })}
     <p class="pane__hint">If a photo source loses its album, the board falls back to the Art slideshow, so the screen never goes empty. Press Save to apply.</p>`;
   pane().querySelectorAll('[data-ss-src]').forEach((row) =>
     row.addEventListener('click', () => {
@@ -1490,12 +1453,7 @@ async function renderServices() {
     <p class="pane__hint">Pick the cloud services to watch — each shows Operational or its current incident. Tap a degraded service on the card for the full picture.</p>
     <div class="rows">${SERVICE_CHOICES.map(([id, label]) => {
       const on = state.cfg.services.list.includes(id);
-      return `<div class="row">
-        <button class="toggle ${on ? 'is-on' : ''}" data-svc="${id}" role="switch" aria-checked="${on}">
-          <span class="toggle__knob"></span>
-        </button>
-        <span class="row__label">${label}</span>
-      </div>`;
+      return switchRow(label, { on, attr: `data-svc="${id}"` });
     }).join('')}</div>`;
   pane().querySelectorAll('[data-svc]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -2007,19 +1965,9 @@ function renderDiag() {
       <span>User agent</span><b class="kv__small">${escapeHtml(navigator.userAgent)}</b>
       <span>Cisco fonts</span><b>${escapeHtml(probeCiscoFonts())}</b>
     </div>
-    <div class="row">
-      <button class="toggle ${state.cfg.beacon ? 'is-on' : ''}" data-beacon role="switch" aria-checked="${state.cfg.beacon}">
-        <span class="toggle__knob"></span>
-      </button>
-      <span class="row__label">Anonymous usage ping</span>
-    </div>
+    ${switchRow('Anonymous usage ping', { on: state.cfg.beacon, attr: 'data-beacon' })}
     <p class="pane__hint">Once an hour the board sends a random device id, its widget list, display mode, version, and timezone; nothing personal. Helps the operator count active boards.</p>
-    <div class="row">
-      <button class="toggle ${state.cfg.nerdMode ? 'is-on' : ''}" data-nerd role="switch" aria-checked="${state.cfg.nerdMode}">
-        <span class="toggle__knob"></span>
-      </button>
-      <span class="row__label">Nerd mode</span>
-    </div>
+    ${switchRow('Nerd mode', { on: state.cfg.nerdMode, attr: 'data-nerd' })}
     <p class="pane__hint">Shows advanced cards in the widget pickers that need self-hosted gear behind them (live video streams, camera gateways). Off keeps the pickers simple.</p>
     <p class="pane__label">Display</p>
     <div class="btnrow">
