@@ -1283,9 +1283,10 @@ describe('/sports/team TTL by game state', () => {
     it('holds a final only until ten minutes before a doubleheader\'s game two', async () => {
       const gameTwo = Date.now() + 25 * 60_000;
       const { res } = await summary(team(game('post', Date.now() - 3 * 3600_000, 'Final')), { body: { events: [game('pre', gameTwo)] } });
-      // Minute precision moves game two up to 59s earlier, never later.
+      // Minute precision moves game two up to 59s earlier, never later, and the
+      // TTL is whole seconds, so a run late in a minute can land on 14:00 exactly.
       expect(maxAge(res)).toBeLessThanOrEqual(15 * 60);
-      expect(maxAge(res)).toBeGreaterThan(14 * 60);
+      expect(maxAge(res)).toBeGreaterThanOrEqual(14 * 60);
     });
 
     it('never gives an idle row the long TTL when its schedule could not be read', async () => {
