@@ -13,13 +13,25 @@ const clean = (s) => String(s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' 
 
 // Pure: Amtraker /v3/trains payload -> NYP departure digest. `nowMs` injected
 // for deterministic tests. Tolerant of a missing/empty feed (returns []).
+//
+// The feed keys trains by NUMBER, and each value is an array of every instance
+// of that number currently running: yesterday's late 171 still rolling south
+// while today's 171 has yet to leave Boston. The array's order says nothing
+// about which instance matters here, so every one is read and the stop rules
+// below decide (the instance that already left NYP, or that ends there, is
+// skipped like any other). When two instances are both still to depart NYP,
+// the board shows two rows with the same number at their own times.
 export function mapAmtrak(trainsJson, nowMs) {
   const nowSec = Math.floor(nowMs / 1000);
   const departures = [];
   const alertSet = new Set();
+  // One row per running instance: keyed on the feed's instance id (trainID,
+  // "2154-14"), so an instance the feed happens to list twice prints once and
+  // two real instances predicted for the same minute both print. Number + NYP
+  // departure second stands in when the id is missing.
+  const seen = new Set();
   const trains = trainsJson && typeof trainsJson === 'object' ? Object.values(trainsJson) : [];
-  for (const entry of trains) {
-    const t = Array.isArray(entry) ? entry[0] : entry;
+  for (const t of trains.flatMap((entry) => (Array.isArray(entry) ? entry : [entry]))) {
     const stops = Array.isArray(t?.stations) ? t.stations : [];
     const idx = stops.findIndex((s) => s?.code === NYP);
     if (idx === -1 || idx >= stops.length - 1) continue; // not served, or terminates at NYP
@@ -27,6 +39,10 @@ export function mapAmtrak(trainsJson, nowMs) {
     if (nyp.status === 'Departed') continue;
     const dep = sec(nyp.dep ?? nyp.schDep);
     if (dep === null || dep < nowSec) continue;
+    const num = String(t.trainNum ?? '');
+    const key = t.trainID ? `id:${t.trainID}` : `${num}@${dep}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const downstream = stops.slice(idx + 1)
       .map((s) => [s?.code, sec(s?.arr ?? s?.schArr)])
       .filter(([c, a]) => typeof c === 'string' && Number.isFinite(a));
@@ -36,7 +52,7 @@ export function mapAmtrak(trainsJson, nowMs) {
       dest: clean(t.destName) || t.destCode || '',
       destCode: t.destCode || '',
       route: clean(t.routeName),
-      num: String(t.trainNum ?? ''),
+      num,
       status: clean(nyp.depCmnt),
       platform: nyp.platform ? String(nyp.platform) : null,
       stops: downstream,
