@@ -130,7 +130,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   mode: 'dashboard',
   schedule: Object.freeze(DEFAULT_SCHEDULE.map((w) => Object.freeze({ ...w }))),
   beacon: true, // anonymous hourly usage ping (see fleet.js); Diagnostics toggle
-  clock24: false, // 24-hour time for the topbar Clock, World Clock + Weather's hour labels (departures keep fmtTime's 12h)
+  clock24: false, // 24-hour time for the topbar Clock, World Clock, Weather's hour labels + the sunrise/sunset times (departures keep fmtTime's 12h)
 });
 
 const MODES = ['scheduled', 'dashboard', 'ambient'];
@@ -507,6 +507,52 @@ async function pipe(bytes, transform) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+// Ceiling on what a setup code or #cfg= link may inflate to. Deflate packs up
+// to ~1000:1, so a crafted code of a few KB could otherwise inflate to many MB
+// and freeze a weak board or a phone in JSON.parse. Measured 2026-12-14: the
+// defaults encode to ~0.7 KB, and a generous config (every list at its
+// normalize cap, labels at their caps, a 600-character stream URL) inflates to
+// 6.6 KB. 256 KB is ~40x that.
+export const MAX_INFLATED_BYTES = 256 * 1024;
+// Compressed input is fed to the decompressor in slices this size. Inflation
+// runs one input chunk at a time as the output is read, so the slice bounds
+// how far past the ceiling one step can overshoot (~1 MB at the worst ratio)
+// before the check below sees it.
+const INFLATE_SLICE = 1024;
+
+// Decode path only (encoding stays unbounded): inflate deflate-raw bytes,
+// reading the output incrementally and throwing once it passes the ceiling.
+// Every decode caller already treats a throw as a bad code or link.
+async function inflate(bytes, max = MAX_INFLATED_BYTES) {
+  let off = 0;
+  const source = new ReadableStream({
+    pull(ctrl) {
+      if (off >= bytes.length) ctrl.close();
+      else ctrl.enqueue(bytes.subarray(off, (off += INFLATE_SLICE)));
+    },
+  }, { highWaterMark: 0 });
+  const reader = source.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      reader.cancel().catch(() => {});
+      throw new Error(`config: inflates past ${max} bytes`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
 export async function encodeConfig(cfg) {
   // Keep the wire format minimal: `widgets` is derived from layout, and
   // follow lists equal to the starter defaults re-derive on decode (only
@@ -557,12 +603,16 @@ export async function encodeConfig(cfg) {
   return bytesToBase64url(await pipe(bytes, new CompressionStream('deflate-raw')));
 }
 
-export async function decodeConfig(encoded) {
+// `max` is the inflate ceiling. It guards strings that arrive from outside (a
+// #cfg link, a setup code). The board's own saved config is read without it
+// (store.js loadConfig): saveConfig has no matching ceiling, and a config the
+// board stored must never be one it then refuses to load.
+export async function decodeConfig(encoded, { max = MAX_INFLATED_BYTES } = {}) {
   if (typeof encoded !== 'string' || encoded.length === 0) {
     throw new Error('empty config string');
   }
   const compressed = base64urlToBytes(encoded);
-  const bytes = await pipe(compressed, new DecompressionStream('deflate-raw'));
+  const bytes = await inflate(compressed, max);
   return normalizeConfig(JSON.parse(new TextDecoder().decode(bytes)));
 }
 
@@ -703,7 +753,7 @@ export async function encodeVideoCode({ url, label } = {}) {
 export async function decodeCode(encoded) {
   if (typeof encoded === 'string' && encoded.startsWith(PHOTOS_CODE_MARK)) {
     const compressed = base64urlToBytes(encoded.slice(PHOTOS_CODE_MARK.length));
-    const bytes = await pipe(compressed, new DecompressionStream('deflate-raw'));
+    const bytes = await inflate(compressed);
     const p = JSON.parse(new TextDecoder().decode(bytes));
     const patch = {};
     if (isIcloudToken(p.icloud)) patch.icloud = p.icloud;
@@ -712,7 +762,7 @@ export async function decodeCode(encoded) {
   }
   if (typeof encoded === 'string' && encoded.startsWith(VIDEO_CODE_MARK)) {
     const compressed = base64urlToBytes(encoded.slice(VIDEO_CODE_MARK.length));
-    const bytes = await pipe(compressed, new DecompressionStream('deflate-raw'));
+    const bytes = await inflate(compressed);
     const p = JSON.parse(new TextDecoder().decode(bytes));
     const patch = {};
     if (isStreamUrl(p.url)) patch.url = p.url.trim();

@@ -16,6 +16,7 @@ import {
   WIDGET_GROUPS,
   encodeVideoCode,
   RETIRED_AFTER,
+  MAX_INFLATED_BYTES,
 } from '../site/js/config.js';
 import { CHART_TOPICS } from '../site/js/widgets/chart-topics.js';
 
@@ -238,6 +239,59 @@ describe('encode/decode round trip', () => {
     await expect(decodeConfig('!!!not-base64url!!!')).rejects.toThrow();
     await expect(decodeConfig('AAAA')).rejects.toThrow();
     await expect(decodeConfig('')).rejects.toThrow();
+  });
+});
+
+describe('decode size ceiling (MAX_INFLATED_BYTES)', () => {
+  // Build a code the way encodeConfig does (deflate-raw, base64url) around an
+  // arbitrary JSON text, so a deflate bomb can be shaped as a VALID config: the
+  // old unbounded decode accepted it and normalizeConfig just trimmed the name.
+  const deflateB64url = async (text) => {
+    const stream = new Blob([new TextEncoder().encode(text)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    let s = '';
+    for (const b of buf) s += String.fromCharCode(b);
+    return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  };
+  const padded = (bytes) => `{"v":3,"name":"${'0'.repeat(bytes)}"}`;
+
+  it('is at least 256 KB', () => {
+    expect(MAX_INFLATED_BYTES).toBeGreaterThanOrEqual(256 * 1024);
+  });
+
+  it('rejects a #cfg= link that inflates past the ceiling', async () => {
+    const bomb = await deflateB64url(padded(4 * 1024 * 1024)); // 4 MB from a few KB
+    expect(bomb.length).toBeLessThan(16 * 1024);
+    await expect(decodeConfig(bomb)).rejects.toThrow(/inflates past/);
+  });
+
+  it('rejects photos and video codes that inflate past the ceiling', async () => {
+    const bomb = await deflateB64url(`{"icloud":"${'0'.repeat(4 * 1024 * 1024)}"}`);
+    await expect(decodeCode(`~P~${bomb}`)).rejects.toThrow(/inflates past/);
+    await expect(decodeCode(`~V~${bomb}`)).rejects.toThrow(/inflates past/);
+  });
+
+  it('lifts the ceiling for a caller that asks (the board reading its own storage)', async () => {
+    const big = await deflateB64url(padded(MAX_INFLATED_BYTES + 4096));
+    await expect(decodeConfig(big)).rejects.toThrow(/inflates past/);
+    await expect(decodeConfig(big, { max: Infinity })).resolves.toMatchObject({ v: expect.any(Number) });
+  });
+
+  it('still decodes a payload just under the ceiling', async () => {
+    const near = await deflateB64url(padded(MAX_INFLATED_BYTES - 64));
+    expect((await decodeConfig(near)).name).toBe('0'.repeat(24));
+  });
+
+  it('round-trips a generously configured board far below the ceiling', async () => {
+    const cfg = normalizeConfig({
+      name: 'N'.repeat(24),
+      markets: { symbols: Array.from({ length: 20 }, (_, i) => `SYM${i}`) },
+      worldclock: { cities: Array.from({ length: 10 }, (_, i) => ({ label: `City ${i}`, zone: 'Europe/London' })) },
+      iptv: { url: `https://${'u'.repeat(600)}.test/live.m3u8`, label: 'L'.repeat(40) },
+    });
+    const dec = await decodeConfig(await encodeConfig(cfg));
+    expect(dec.markets.symbols).toEqual(cfg.markets.symbols);
+    expect(dec.iptv).toEqual(cfg.iptv);
   });
 });
 

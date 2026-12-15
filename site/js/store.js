@@ -22,7 +22,8 @@ export async function loadConfig() {
   try {
     const raw = storage().getItem(CFG_KEY);
     if (!raw) return null;
-    return await decodeConfig(raw);
+    // No inflate ceiling on the board's own storage (config.js decodeConfig).
+    return await decodeConfig(raw, { max: Infinity });
   } catch {
     return null;
   }

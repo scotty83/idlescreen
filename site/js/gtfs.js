@@ -13,16 +13,25 @@
 //   StopTimeUpdate: arrival=2, departure=3, stop_id=4
 //   StopTimeEvent: time=2
 
-function readVarint(buf, pos) {
+// Bounds: every read stays inside the enclosing message's [start, end), and a
+// varint is at most 10 bytes (a full 64-bit value). A truncated or corrupt feed
+// throws instead of reading past the buffer (undefined bytes decode as 0 and
+// the scan never advances) or chasing a length that lands outside its parent.
+// Every caller already treats a throw as a failed fetch: LIRR and Metro-North
+// in the board's scheduler, the ferry route in the worker's cached().
+const MAX_VARINT_BYTES = 10;
+
+function readVarint(buf, pos, end) {
   let result = 0n;
   let shift = 0n;
-  while (true) {
+  for (let n = 0; n < MAX_VARINT_BYTES; n++) {
+    if (pos.i >= end) throw new Error('gtfs: varint runs past the end of its message');
     const byte = buf[pos.i++];
     result |= BigInt(byte & 0x7f) << shift;
-    if ((byte & 0x80) === 0) break;
+    if ((byte & 0x80) === 0) return result;
     shift += 7n;
   }
-  return result;
+  throw new Error('gtfs: varint longer than 10 bytes');
 }
 
 // Iterates fields of a message in buf[start, end); calls onField(fieldNo,
@@ -30,20 +39,25 @@ function readVarint(buf, pos) {
 // length-delimited fields. Skips fixed32/fixed64 and unknown fields.
 function scanMessage(buf, start, end, onField) {
   const pos = { i: start };
+  const skip = (n) => {
+    if (pos.i + n > end) throw new Error('gtfs: fixed-width field runs past the end of its message');
+    pos.i += n;
+  };
   while (pos.i < end) {
-    const tag = Number(readVarint(buf, pos));
+    const tag = Number(readVarint(buf, pos, end));
     const fieldNo = tag >>> 3;
     const wireType = tag & 0x7;
     if (wireType === 0) {
-      onField(fieldNo, readVarint(buf, pos));
+      onField(fieldNo, readVarint(buf, pos, end));
     } else if (wireType === 2) {
-      const len = Number(readVarint(buf, pos));
+      const len = Number(readVarint(buf, pos, end));
+      if (len < 0 || pos.i + len > end) throw new Error('gtfs: field length runs past the end of its message');
       onField(fieldNo, [pos.i, pos.i + len]);
       pos.i += len;
     } else if (wireType === 5) {
-      pos.i += 4;
+      skip(4);
     } else if (wireType === 1) {
-      pos.i += 8;
+      skip(8);
     } else {
       throw new Error(`unsupported wire type ${wireType}`);
     }
