@@ -14,8 +14,10 @@ export const BSKY_API = 'https://public.api.bsky.app/xrpc';
 
 export function mapPosts(perAccount, nowMs) {
   // Rows already carry `title` (the headline text) + optional link/desc, so they
-  // drop straight into mergeNews (newest-first, deduped on normalized title).
-  return { nowMs, items: mergeNews(perAccount, nowMs) };
+  // drop straight into mergeNews: newest-first, and only an exact repeat of a
+  // title (normalized) collapses. The news cards' cross-outlet same-story merge
+  // is off here; the docs promise followed authors are never filtered.
+  return { nowMs, items: mergeNews(perAccount, nowMs, undefined, { sameStoryMerge: false }) };
 }
 
 export async function fetchBskyRows(acct, net) {

@@ -290,6 +290,28 @@ describe('mapPosts', () => {
     expect(vm.items[0]).toMatchObject({ link: 'https://ex.com/p', desc: 'summary' });
     expect(vm.nowMs).toBe(2100e3);
   });
+  it('keeps two authors on the same topic (no cross-outlet same-story merge)', () => {
+    // The trade trio that collapses to one row on the news cards: here they are
+    // three followed authors, so all three posts stay.
+    const now = Date.parse('2026-07-31T13:00:00Z');
+    const perAccount = [
+      [{ title: 'Twins add A.J. Minter as Mets begin sell-off: MLB Trade Grades', t: now - 600e3, source: 'A' }],
+      [{ title: 'Mets trade reliever A.J. Minter to Twins for prospects', t: now - 3600e3, source: 'B' }],
+      [{ title: 'A.J. Minter heads to Minnesota as Mets, Twins strike trade', t: now - 7200e3, source: 'C' }],
+    ];
+    expect(mapPosts(perAccount, now).items.map((i) => i.source)).toEqual(['A', 'B', 'C']);
+    // The news path over the same rows still merges them (unchanged behavior).
+    expect(mergeNews(perAccount, now)).toHaveLength(1);
+  });
+  it('still collapses an exact repeat of the same post', () => {
+    const now = Date.parse('2026-07-31T13:00:00Z');
+    const vm = mapPosts([
+      [{ title: 'The Hidden Cost of Meetings', t: now - 600e3, source: 'ACX', link: 'https://ex.com/a' }],
+      [{ title: 'The hidden cost of meetings!', t: now - 900e3, source: 'ACX', link: 'https://ex.com/a' }],
+    ], now);
+    expect(vm.items).toHaveLength(1);
+    expect(vm.items[0].t).toBe(now - 600e3); // newest copy wins
+  });
 });
 
 describe('fetchBskyRows', () => {

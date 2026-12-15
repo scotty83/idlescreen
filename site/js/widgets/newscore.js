@@ -105,7 +105,11 @@ export function sameStory(aTokens, bTokens) {
 // fuzzy matching needs a clock.
 const SAME_CYCLE_MS = 18 * 3600e3;
 
-export function mergeNews(perSource, nowMs, max = 30) {
+// `sameStoryMerge: false` keeps the exact-title dedupe but skips the
+// cross-outlet near-duplicate pass. The followed-account cards (Substack,
+// Bluesky) pass it: those are authors someone chose, and two of them writing on
+// the same topic the same day are two posts, not one story told twice.
+export function mergeNews(perSource, nowMs, max = 30, { sameStoryMerge = true } = {}) {
   // Overlapping feeds (e.g. NYT Top Stories + NYT New York) carry the same
   // story; dedupe by normalized title after the newest-first sort so the
   // freshest copy wins and rows are never wasted on repeats.
@@ -122,6 +126,7 @@ export function mergeNews(perSource, nowMs, max = 30) {
       if (!key) return true;
       if (seen.has(key)) return false;
       seen.add(key);
+      if (!sameStoryMerge) return true;
       // Near-duplicate pass (Sean, 2026-07-31): the list is newest-first, so
       // the survivor of each cluster is the freshest telling and later (older)
       // retellings collapse into it. Runs before any capacity trim, so freed
