@@ -1,12 +1,14 @@
 /**
  * @vitest-environment happy-dom
  */
+import { createPhotoWidget } from '../site/js/widgets/photos-core.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   createSlideshow, swipeFadeThrough, SWIPE_OUT_MS, captionPlacement,
   CAPTION_LEFT, CAPTION_BOTTOM, CAPTION_BAR_BOTTOM, CAPTION_BAR_MIN,
+  SLIDESHOW_RETRY_MS, AMBIENT_LOAD_TIMEOUT_MS, loadImageWithin,
 } from '../site/js/imageshow.js';
 import { stripData, stripHtml, setStripSourceStale, isStripSourceStale, onStripStaleChange } from '../site/js/ambient.js';
 import { ambientSource } from '../site/js/modes.js';
@@ -469,6 +471,179 @@ describe('createSlideshow stop() safety', () => {
 });
 const Slideshow = { _pending: [] };
 
+describe('createSlideshow and a picture that will not load', () => {
+  // A dead link (an expired signed URL, a file gone from the folder) used to be
+  // shown anyway: show() put its dead background on the glass and the screen
+  // sat black for a whole interval. Now the picture already up stays, another
+  // item is tried after a pause, and the interval resumes once one lands.
+  const LONG = 10 * 60 * 1000; // an interval well apart from the retry pauses
+  let loads;
+  let dead;
+  let stalled;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    loads = [];
+    dead = () => false;
+    stalled = () => false;
+    vi.stubGlobal('Image', class {
+      set src(v) {
+        loads.push(v);
+        if (stalled(v)) return; // the request never answers
+        const ok = !dead(v);
+        queueMicrotask(() => (ok ? this.onload?.() : this.onerror?.()));
+      }
+    });
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  const activeBg = (host) => host.querySelector('.slide[data-active]')?.style.backgroundImage ?? '';
+
+  it('keeps the picture up when the next one fails, tries another soon, then resumes the interval', async () => {
+    const host = document.createElement('div');
+    const errors = [];
+    const show = createSlideshow(MANIFEST, host, { intervalMs: LONG, random: () => 0, onImageError: (item) => errors.push(item.img) });
+    show.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = activeBg(host);
+    expect(first).toContain(loads[0]);
+
+    dead = (v) => v !== loads[0] && loads.length === 2; // only the next picture is dead
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(loads).toHaveLength(2);
+    expect(errors).toEqual([loads[1]]); // the caller still hears about it (manifest renewal)
+    expect(activeBg(host)).toBe(first); // no black slide: the picture stays
+
+    // Not a tight loop: nothing more until the retry pause is up.
+    await vi.advanceTimersByTimeAsync(SLIDESHOW_RETRY_MS - 1);
+    expect(loads).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(loads).toHaveLength(3);
+    expect(loads[2]).not.toBe(loads[1]); // another item, not the dead one again
+    expect(activeBg(host)).toContain(loads[2]);
+
+    // Landed, so the normal interval is back: no retry-paced advance.
+    await vi.advanceTimersByTimeAsync(SLIDESHOW_RETRY_MS);
+    expect(loads).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(LONG - SLIDESHOW_RETRY_MS);
+    expect(loads).toHaveLength(4);
+    show.stop();
+  });
+
+  it('a swipe onto a dead picture rises again on the one it dimmed', async () => {
+    const host = document.createElement('div');
+    const show = createSlideshow(MANIFEST, host, { intervalMs: LONG, random: () => 0 });
+    show.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = activeBg(host);
+    const caption = host.querySelector('.slide-caption').textContent;
+
+    dead = (v) => v !== loads[0];
+    show.step(1);
+    expect(host.style.opacity).toBe('0');
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+    expect(activeBg(host)).toBe(first);
+    expect(host.querySelector('.slide-caption').textContent).toBe(caption);
+    expect(host.style.opacity).toBe(''); // back up, on the same picture
+
+    dead = () => false;
+    await vi.advanceTimersByTimeAsync(SLIDESHOW_RETRY_MS);
+    expect(activeBg(host)).not.toBe(first); // the retry moved on to a live one
+    show.stop();
+  });
+
+  it('backs off through a manifest gone dead, rather than streaming requests at it', async () => {
+    const host = document.createElement('div');
+    const show = createSlideshow(MANIFEST, host, { intervalMs: 30 * 60 * 1000, random: () => 0 });
+    show.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = activeBg(host);
+    dead = (v) => v !== loads[0] || loads.length > 1;
+
+    await vi.advanceTimersByTimeAsync(30 * 60 * 1000); // the first dead advance
+    const before = loads.length;
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    // 15 s, 30 s, 1, 2, 4, 8, 16 min, then capped at the 30-minute interval.
+    expect(loads.length - before).toBeLessThanOrEqual(9);
+    expect(activeBg(host)).toBe(first);
+    show.stop();
+  });
+
+  it('opens on the picture in hand, at once, without loading it again', async () => {
+    const host = document.createElement('div');
+    const img = { naturalWidth: 0, naturalHeight: 0 };
+    const show = createSlideshow(MANIFEST, host, { intervalMs: LONG, random: () => 0, first: { item: MANIFEST[2], img } });
+    show.start();
+    expect(activeBg(host)).toContain('c.jpg'); // synchronously, before any microtask
+    expect(loads).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(LONG); // and the deck carries on from there
+    expect(loads).toHaveLength(1);
+    expect(loads[0]).not.toBe('c.jpg');
+    show.stop();
+  });
+
+  it('takes over a stopped engine\'s layers when asked to, dissolving from its picture', async () => {
+    const host = document.createElement('div');
+    const old = createSlideshow(MANIFEST, host, { intervalMs: LONG, random: () => 0 });
+    old.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const layers = [...host.querySelectorAll('.slide')];
+    const oldBg = activeBg(host);
+    old.stop();
+
+    const manifest = [{ img: 'y.jpg', title: 'Y' }];
+    const next = createSlideshow(manifest, host, { intervalMs: LONG, adopt: true, first: { item: manifest[0], img: null } });
+    expect([...host.querySelectorAll('.slide')]).toEqual(layers); // the same two layers
+    expect(activeBg(host)).toBe(oldBg); // nothing cleared before the new picture is up
+    next.start();
+    expect(activeBg(host)).toContain('y.jpg');
+    expect(layers.find((l) => !l.hasAttribute('data-active')).style.backgroundImage).toBe(oldBg); // fading out, not cut
+    next.stop();
+  });
+
+  it('a load that never answers counts as a miss at the deadline, and the swipe stage comes back up', async () => {
+    const host = document.createElement('div');
+    const show = createSlideshow(MANIFEST, host, { intervalMs: LONG, random: () => 0 });
+    show.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = activeBg(host);
+    stalled = (v) => v !== loads[0];
+
+    show.step(1);
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+    expect(host.style.opacity).toBe('0'); // still waiting on the decode
+    await vi.advanceTimersByTimeAsync(AMBIENT_LOAD_TIMEOUT_MS);
+    expect(host.style.opacity).toBe(''); // back up, on the picture it had
+    expect(activeBg(host)).toBe(first);
+    const before = loads.length;
+    await vi.advanceTimersByTimeAsync(SLIDESHOW_RETRY_MS); // and the retry is armed
+    expect(loads.length).toBe(before + 1);
+    show.stop();
+  });
+
+  it('stopping an engine mid-swipe puts the stage back up', async () => {
+    const host = document.createElement('div');
+    const show = createSlideshow(MANIFEST, host, { intervalMs: LONG, random: () => 0 });
+    show.start();
+    await vi.advanceTimersByTimeAsync(0);
+    stalled = () => true;
+    show.step(1);
+    expect(host.style.opacity).toBe('0');
+    show.stop();
+    expect(host.style.opacity).toBe('');
+    await vi.advanceTimersByTimeAsync(AMBIENT_LOAD_TIMEOUT_MS + 1000); // the dead fade's end touches nothing
+    expect(host.style.opacity).toBe('');
+  });
+
+  it('loadImageWithin gives up at its deadline', async () => {
+    stalled = () => true;
+    const results = [];
+    loadImageWithin(new Image(), 'slow.jpg', 1000).then((ok) => results.push(ok));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(results).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(results).toEqual([false]);
+  });
+});
+
 describe('photos screensaver cold-boot — manifest resolution', () => {
   // Regression for the cold-start race in startSlideshow (photos source).
   // Before the fix, photoManifest() returned [] on cold boot (widget fetches
@@ -529,6 +704,24 @@ describe('photos screensaver cold-boot — manifest resolution', () => {
 
     expect(fetchDataMock).toHaveBeenCalledWith(cfg, net);
     expect(manifest[0].img).toBe('https://example.com/renewed.jpg');
+  });
+
+  // The nightly reload draws yesterday's saved album before anything is fetched.
+  it('refetches an album that was only restored from the saved cache at boot', async () => {
+    const saved = { photos: [{ img: 'https://example.com/expired.jpg', ar: 1.5, title: '' }] };
+    const net = { fetchJSON: vi.fn().mockResolvedValue({ photos: [{ url: 'https://example.com/renewed.jpg', ar: 1.5 }] }) };
+    const cfg = { gdrivephotos: { album: 'folder' } };
+    const widget = createPhotoWidget({ id: 'gdrivephotos', cfgKey: 'gdrivephotos', endpoint: '/gdrive/album?folder=' });
+    const el = document.createElement('div');
+
+    widget.render(el, saved, cfg, { stale: true });
+    expect((await resolvePhotosManifest(cfg, net, widget))[0].img).toBe('https://example.com/renewed.jpg');
+
+    // Fetched and drawn fresh, the list is trusted again.
+    net.fetchJSON.mockClear();
+    widget.render(el, saved, cfg, { stale: false });
+    await resolvePhotosManifest(cfg, net, widget);
+    expect(net.fetchJSON).not.toHaveBeenCalled();
   });
 
   it('keeps the last good list when a stale-triggered refetch comes back empty', async () => {

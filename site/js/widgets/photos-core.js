@@ -50,9 +50,13 @@ export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest
     settingLabel: (cfg) => (!curated && cfg?.[cfgKey]?.album ? `your ${albumWord}` : ''),
   };
 
-  function render(el, vm, cfg) {
+  function render(el, vm, cfg, { stale = Boolean(vm?.stale) } = {}) {
     sessionList = vm.photos ?? [];
-    if (sessionList.length) sessionAt = Date.now(); // a fresh, non-empty render
+    // Only a list that was just fetched counts as fresh. The boot restore draws
+    // the saved album first, whose signed links may have died overnight; dated
+    // now, it would be handed to the screensaver as good for 20 minutes, and a
+    // renewal asked for after a dead picture would get the same dead links.
+    if (sessionList.length) sessionAt = stale ? 0 : Date.now();
     if (!sessionList.length) {
       // Curated sources have nothing for the user to set up, so a setup prompt
       // would be wrong — show a neutral placeholder instead.

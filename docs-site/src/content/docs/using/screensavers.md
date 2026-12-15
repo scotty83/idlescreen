@@ -40,7 +40,15 @@ There is no "Off" here: a board that should never show a screensaver sets
 
 ## Fallback behavior
 
-If a photo album becomes unreachable, the screensaver falls back to Art, and
-failing that to the Big clock. The screen never goes blank.
+If a photo album or Landscapes cannot be reached, or none of its photos will
+load, the screensaver falls back to Art, and failing that to the Big clock.
+If no picture has loaded within ten seconds, the Big clock shows while the
+screensaver keeps trying. It tries the album again every five minutes and
+switches back once a photo from it loads. A photo that fails to load during a
+slideshow is skipped, and the one on screen stays up. The screen never goes
+blank.
+
+If the day's backdrop photo will not load, the clock shows without one and
+tries again five minutes later.
 
 Clocks repaint once per minute, aligned to the minute boundary.

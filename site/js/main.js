@@ -8,12 +8,12 @@ import { cardFor, setCardConfigSource } from './card.js';
 import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, repaintCard, tickCards, settingOf } from './cardrun.js';
 import { blockZoomGestures } from './zoomguard.js';
 import { schedule, dailyRefresh, backedOffWaker } from './scheduler.js';
-import { resolveMode, ambientSource } from './modes.js';
+import { resolveMode } from './modes.js';
 import { chooseBootConfig, fragmentConfig } from './boot.js';
 import { stripData, stripHtml, onStripStaleChange } from './ambient.js';
 import { stripCaches } from './stripcaches.js';
 import { ambientWork, resumeFetchDelays } from './runplan.js';
-import { initScreensaver, setMode, isAmbient } from './screensaver.js';
+import { initScreensaver, setMode, isAmbient, shownSource } from './screensaver.js';
 import { startBeacon } from './fleet.js';
 import { initTextViewer } from './textviewer.js';
 import { initExpand } from './expand.js';
@@ -244,8 +244,9 @@ function renderStrip() {
       )
     : stripData(caches, cfg);
   // The clock-face screensavers already show the time large; drop it from the
-  // strip so it isn't printed twice.
-  const showTime = !CLOCK_SOURCES.has(ambientSource(cfg));
+  // strip so it isn't printed twice. Asked of what is on the glass, not of the
+  // config: a Big clock standing in for a dead album is a clock face too.
+  const showTime = !CLOCK_SOURCES.has(shownSource());
   $('#strip').innerHTML = stripHtml(data, new Date(), { showTime });
 }
 
@@ -517,6 +518,9 @@ async function boot() {
 initScreensaver({
   photos: ambientPhotos,
   backdrops: () => fetchBackdropList(net),
+  // A fallback takes the screen (or hands it back) between the minute ticks,
+  // and the strip's time has to follow it there and then.
+  onShownChange: () => renderStrip(),
 });
 
 $('#gear').addEventListener('click', async () => {

@@ -164,6 +164,28 @@ export function loadImage(img, src) {
   });
 }
 
+// loadImage with a deadline, for the ambient screen only. A request that never
+// answers (a stalled connection, a server that accepts and goes quiet) would
+// otherwise never count as a miss: no retry, a swipe left dark, a recovery
+// that waits for ever. Past the deadline it counts as a failure, and the
+// request is let go. The cards, the viewer and F1 keep plain loadImage: a card
+// keeps its own face while it waits, and nothing there is left dark by a wait.
+// Thirty seconds, because a full-size museum original runs to several MB and a
+// board's Wi-Fi can be slow; a picture this late is better treated as dead.
+export const AMBIENT_LOAD_TIMEOUT_MS = 30 * 1000;
+export function loadImageWithin(img, src, ms = AMBIENT_LOAD_TIMEOUT_MS) {
+  let timer = null;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      img.removeAttribute?.('src'); // abandon the download
+      resolve(false);
+    }, ms);
+  });
+  return Promise.race([loadImage(img, src), late]).finally(() => clearTimeout(timer));
+}
+
 // ---------- in-card image surface (art, photos, landscapes, APOD) ----------
 
 // Cross-fade duration for a card swap.  The ambient screensaver dissolves over
@@ -492,9 +514,18 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
 // it when the network is slow rather than ever showing a half-ready photo.
 // Reduced motion swaps plainly. Auto rotations everywhere keep their slow
 // dissolves; this is only ever a gesture's answer.
+//
+// One fade per element at a time: a newer swipe on the same element, or
+// cancelSwipeFade, takes it over, and the older one's completion then touches
+// nothing. Every caller already drops a superseded swap by its own guard, so
+// what this adds is that a stale completion can no longer lift the stage in
+// the middle of the newer one's dark beat.
 export const SWIPE_OUT_MS = 350;
+const fades = new WeakMap(); // element -> the fade it is in, while one is pending
 export function swipeFadeThrough(el, ready, apply) {
   if (reducedMotion()) { Promise.resolve(ready).then(apply); return; }
+  const fade = {};
+  fades.set(el, fade);
   // Release the mount animation (backdrop-in) before touching opacity: a
   // FILLED keyframe animation outranks inline styles in the cascade, which
   // made the first cut of this fade a silent no-op on every device (the swipe
@@ -506,12 +537,26 @@ export function swipeFadeThrough(el, ready, apply) {
   el.style.opacity = '0';
   const dark = new Promise((r) => setTimeout(r, SWIPE_OUT_MS + 30));
   Promise.all([ready, dark]).then(() => {
+    if (fades.get(el) !== fade) return;
+    fades.delete(el);
     apply();
     void el.offsetWidth; // flush the dark frame, so the rise starts from 0
     el.style.transition = 'opacity 600ms ease-out'; // the unhurried half, like backdrop-in
     el.style.opacity = '';
     setTimeout(() => { el.style.transition = ''; }, 650);
   });
+}
+
+// The surface a fade was dimming is being stopped or replaced (the slideshow
+// engine, the clock backdrop), so the fade will never finish its job: put the
+// element back up now. Without this, a swipe whose decode never answered left
+// the stage at opacity 0, and it stayed dark across leaving and re-entering
+// ambient, because the next engine reuses the same host.
+export function cancelSwipeFade(el) {
+  if (!el || !fades.has(el)) return;
+  fades.delete(el);
+  el.style.transition = '';
+  el.style.opacity = '';
 }
 
 function step(viewer, dir) {
@@ -580,15 +625,34 @@ function fadeMs(el) {
 // the frame that draws the layer at opacity 0 has certainly been painted.
 const RELEASE_MARGIN_MS = 250;
 
+// A picture that will not load is never put on the glass (see missed()
+// below): the one already up stays, and the retries back off from
+// SLIDESHOW_RETRY_MS, doubling to the normal interval, so a manifest that has
+// gone dead costs a handful of requests an hour rather than a stream of them.
+export const SLIDESHOW_RETRY_MS = 15 * 1000;
+
 // Ambient slideshow engine: two stacked layers, crossfade via [data-active].
 // deps.now/random are injectable for tests. onImageError fires when a photo
 // fails to load (an expired signed URL), so the caller can renew the manifest.
-export function createSlideshow(manifest, host, { intervalMs = 75000, random = Math.random, fit = 'contain', onImageError = null } = {}) {
+//
+// `first` ({ item, img }, an item of `manifest` and its already decoded Image)
+// is the picture the engine opens on, shown the moment start() is called. The
+// screensaver only ever builds an engine with a picture in hand, so it never
+// stands a new engine up in front of a dark screen. `adopt` takes over the two
+// layers a stopped engine left on `host` instead of rebuilding them, so a
+// slideshow replaced in place (Art giving the screen back to an album)
+// dissolves from the old picture to the new one rather than through black.
+// Every load has the ambient deadline (loadImageWithin).
+export function createSlideshow(manifest, host, { intervalMs = 75000, random = Math.random, fit = 'contain', onImageError = null, first = null, adopt = false, loadTimeoutMs = AMBIENT_LOAD_TIMEOUT_MS } = {}) {
   let order = shuffle([...manifest.keys()], random);
+  // The picture in hand leads the deck; the rest keep their shuffle.
+  const firstAt = first ? manifest.indexOf(first.item) : -1;
+  if (firstAt >= 0) order = [firstAt, ...order.filter((i) => i !== firstAt)];
   let pos = 0;
   let timer = null;
   let active = 0;
   let stopped = false;
+  let misses = 0; // pictures in a row that failed to load
   // Transition generation, bumped by advance, step and stop. Every preload
   // captures the generation live at the gesture; only the completion whose
   // generation is still current may show its item and schedule the next timer.
@@ -599,10 +663,16 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
   let gen = 0;
   let releaseTimer = null; // the pending let-go of the layer that last faded out
 
-  host.innerHTML = `
+  const kept = adopt ? [...host.children].filter((el) => el.classList.contains('slide')) : [];
+  const keptCaption = adopt ? [...host.children].find((el) => el.classList.contains('slide-caption')) : null;
+  if (kept.length === 2 && keptCaption) {
+    active = kept[1].hasAttribute('data-active') ? 1 : 0;
+  } else {
+    host.innerHTML = `
     <div class="slide" data-layer="0"></div>
     <div class="slide" data-layer="1"></div>
     <div class="slide-caption"></div>`;
+  }
   const layers = [...host.querySelectorAll('.slide')];
   const caption = host.querySelector('.slide-caption');
 
@@ -664,17 +734,38 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
   }
 
   // Decode before the crossfade starts, so the incoming layer is a finished
-  // picture the moment it becomes visible (a broken URL resolves too; the
-  // background-image will retry). A failed decode (`ok === false`) is usually an
-  // expired signed URL — tell the caller so it can renew the manifest before the
-  // next advance hits another dead link. The decoded Image goes to `done` too:
-  // its natural size is what places the caption.
+  // picture the moment it becomes visible. A failed decode (`ok === false`) is
+  // usually an expired signed URL, so the caller is told and can renew the
+  // manifest before the next try hits another dead link. The decoded Image goes
+  // to `done` too: its natural size is what places the caption.
   function preload(item, done) {
     const img = new Image();
-    loadImage(img, item.img).then((ok) => {
-      if (!ok) onImageError?.(item);
+    const mine = gen;
+    loadImageWithin(img, item.img, loadTimeoutMs).then((ok) => {
+      // Only the live transition reports: a request that times out after its
+      // engine was replaced would otherwise renew the new one's manifest.
+      if (!ok && !stopped && mine === gen) onImageError?.(item);
       done(ok, img);
     });
+  }
+
+  // The picture just tried did not load. Showing it anyway used to put a black
+  // slide on the glass for a whole interval; instead the one already up stays,
+  // and another item is tried after a pause (SLIDESHOW_RETRY_MS, doubling).
+  // `pos` has already moved past the dead item, so the retry is a different
+  // picture. The retry rides the one `timer`, so stop() and a swipe cancel it
+  // like any scheduled advance.
+  function missed() {
+    misses += 1;
+    clearTimeout(timer);
+    timer = setTimeout(() => advance(), Math.min(intervalMs, SLIDESHOW_RETRY_MS * 2 ** (misses - 1)));
+  }
+
+  // A picture made it: the misses streak is over and the normal interval resumes.
+  function landed() {
+    misses = 0;
+    clearTimeout(timer);
+    timer = setTimeout(() => advance(), intervalMs);
   }
 
   function advance() {
@@ -688,9 +779,9 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
       // outdated completion that showed its item and scheduled its own timer
       // would leave a second rotation chain running alongside the winner.
       if (stopped || mine !== gen) return;
+      if (!ok) { missed(); return; }
       show(item, false, img);
-      clearTimeout(timer);
-      timer = setTimeout(() => advance(), intervalMs);
+      landed();
     });
   }
 
@@ -698,12 +789,24 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
     start() {
       if (!manifest.length) return;
       stopped = false;
+      if (firstAt >= 0 && pos === 0) {
+        // Already decoded, so it goes up now, with no preload and no wait.
+        const item = itemAt(pos);
+        pos += 1;
+        show(item, false, first.img);
+        first = null; // its bitmap is the layer's now; holding it would keep a second one
+        landed();
+        return;
+      }
       advance();
     },
     stop() {
       stopped = true;
       gen++; // supersede any preload still in flight
       clearTimeout(timer);
+      // A swipe still dimming the stage will never finish: put it back up, or
+      // the next engine on this host opens on a stage left at opacity 0.
+      cancelSwipeFade(host);
       // A pending let-go is left to run: the stage is going away, and the
       // picture it releases is one nobody is looking at.
     },
@@ -726,14 +829,17 @@ export function createSlideshow(manifest, host, { intervalMs = 75000, random = M
         pos += 1;
       }
       let decoded = null;
-      const ready = new Promise((res) => preload(item, (ok, img) => { decoded = img; res(ok); }));
+      let loaded = false;
+      const ready = new Promise((res) => preload(item, (ok, img) => { decoded = img; loaded = ok; res(ok); }));
       swipeFadeThrough(host, ready, () => {
         // A second swipe (or an auto advance) that started after this one owns
         // the chain now; only the latest gesture shows and re-arms the timer.
         if (stopped || mine !== gen) return;
+        // A swipe onto a dead picture flips nothing: the stage rises again on
+        // the picture it dimmed, and the retry takes it from there.
+        if (!loaded) { missed(); return; }
         show(item, true, decoded);
-        clearTimeout(timer);
-        timer = setTimeout(() => advance(), intervalMs);
+        landed();
       });
     },
     current() {
