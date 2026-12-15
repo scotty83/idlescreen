@@ -34,7 +34,7 @@
   "type": "module",
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
-    "gtfs-realtime-bindings": "^3.0.0",
+    "gtfs-realtime-bindings": "^2.2.0",
     "happy-dom": "^21.0.4",
     "jsxapi": "^6.0.0",
     "qrcode-generator": "^2.0.4",
