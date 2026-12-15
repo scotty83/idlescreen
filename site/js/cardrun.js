@@ -87,6 +87,16 @@ export function drawCard(card, mod, vm, cfg, ctx = {}) {
 
 const isMarkedStale = (card) => card.classList.contains('is-stale');
 
+// Is a redraw of what the card already has a draw of old data? Marked stale,
+// yes. And a countdown card (meta.tick) whose last fetch is more than two
+// refresh periods back, whatever its mark says: the mark is only as recent as
+// the last run, and a card that sat out the screensaver (or a board that slept)
+// had none. The mark itself stays the next fetch's to set. Asked by every
+// redraw that is not a fetch (repaintCard, tickCard), so the return's draw and
+// the minute ticks after it agree until that fetch settles.
+const holdsOldData = ({ card, mod, fetchedAt }) => isMarkedStale(card)
+  || (Boolean(mod.meta.tick) && Date.now() - fetchedAt > 2 * mod.meta.refreshMs);
+
 // Draw an entry, remembering it as the card's good payload when it draws. When
 // it does not, the renderer has already written part of the body, so the last
 // good payload goes back on: a card a run left half-drawn reads as broken, one
@@ -246,17 +256,16 @@ export function fetchSettled(runner, vm, work) {
 // The freshness mark is already right (the runs behind the screensaver kept it
 // current), so the draw is told the mark the card has. A countdown card that
 // did NOT run behind the screensaver is the exception: its mark is from before,
-// and hours may have passed. Its draw is told the data is old until the fetch
-// that follows the return settles, so it shows only what it can recount. A
-// card with nothing to paint keeps its status body as it stands: still
-// waiting, or failed as of its last attempt.
+// and hours may have passed. Its draws are told the data is old until the fetch
+// that follows the return settles (holdsOldData), so it shows only what it can
+// recount. A card with nothing to paint keeps its status body as it stands:
+// still waiting, or failed as of its last attempt.
 export function repaintCard(runner) {
   const entry = runner.held?.data != null ? runner.held : loadCache(runner.mod.meta.id, runner.fp);
   runner.withheld = false;
   runner.held = null;
   if (!entry?.data) return false;
-  const lapsed = Boolean(runner.mod.meta.tick) && Date.now() - runner.fetchedAt > 2 * runner.mod.meta.refreshMs;
-  if (!paint(runner, entry, isMarkedStale(runner.card) || lapsed)) {
+  if (!paint(runner, entry, holdsOldData(runner))) {
     if (runner.good) saveCache(runner.mod.meta.id, runner.good.data, runner.good.t, runner.fp);
     renderFailed(runner);
   }
@@ -272,7 +281,7 @@ export function repaintCard(runner) {
 // alone. Answers whether it drew.
 export function tickCard(runner) {
   if (!runner.mod.meta.tick || !runner.good || cardStatus(runner.card)) return false;
-  return runner.draw(runner.good.data, { stale: isMarkedStale(runner.card) });
+  return runner.draw(runner.good.data, { stale: holdsOldData(runner) });
 }
 
 // Every card's tick, unless the screensaver is up: the cards are hidden then,

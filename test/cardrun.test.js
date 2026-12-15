@@ -633,6 +633,30 @@ describe('cardrun', () => {
       expect(stale(card)).toBe(false); // the mark is the fetch's to set
     });
 
+    it('keeps it old on the minute ticks after that, until the fetch settles', () => {
+      const { card, runner, body } = setup({ widget: ticker });
+      fetchSettled(runner, { rows: [] }, 'render');
+      runner.withheld = true;
+      runner.fetchedAt = Date.now() - 8 * 3600 * 1000;
+      repaintCard(runner);
+      tickCard(runner);
+      tickCard(runner);
+      expect(body.textContent).toBe('old');
+      expect(stale(card)).toBe(false);
+      fetchSettled(runner, { rows: [] }, 'render');
+      expect(body.textContent).toBe('fresh');
+      tickCard(runner);
+      expect(body.textContent).toBe('fresh');
+    });
+
+    it('goes on ticking as fresh while a fetch is merely a little late', () => {
+      const { runner, body } = setup({ widget: ticker });
+      fetchSettled(runner, { rows: [] }, 'render');
+      runner.fetchedAt = Date.now() - 90_000;
+      tickCard(runner);
+      expect(body.textContent).toBe('fresh');
+    });
+
     it('repaints one fetched moments ago as fresh', () => {
       const { runner, body } = setup({ widget: ticker });
       fetchSettled(runner, { rows: [] }, 'render');
