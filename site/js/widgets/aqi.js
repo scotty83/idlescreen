@@ -5,18 +5,16 @@
 import { escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
 import { cardSize, sizeTier } from '../capacity.js';
+import { timeLabel } from './weather.js';
 
 export const meta = { id: 'aqi', title: 'Air & Sky', refreshMs: 60 * 60 * 1000 };
 
-const timeOnly = (iso) => {
-  if (!iso) return '—';
-  const h = Number(iso.slice(11, 13));
-  const m = iso.slice(14, 16);
-  const hr = h % 12 === 0 ? 12 : h % 12;
-  return `${hr}:${m} ${h < 12 ? 'AM' : 'PM'}`;
-};
+// Sunrise and sunset are clock readings, so they follow the board's 12/24-hour
+// preference (cfg.clock24) through the same formatter as Weather's tap view.
+const timeOnly = (iso, clock24) => (iso ? timeLabel(iso, clock24) : '—');
 
-export function render(el, vm, _cfg) {
+export function render(el, vm, cfg) {
+  const clock24 = Boolean(cfg?.clock24);
   // Two labeled stat blocks side by side (AQI and UV), then the sun/moon
   // rows. Tall cards label each reading with a head ("AIR QUALITY"); shallow
   // cards can't afford head rows, so the label rides inline instead.
@@ -38,8 +36,8 @@ export function render(el, vm, _cfg) {
         ${stat(aqiBand, 'Air quality', vm.aqi, `${shallow ? 'AQI · ' : ''}${escapeHtml(vm.category)}`)}
         ${vm.uv != null ? stat(uvBand, 'UV index', vm.uv, `${shallow ? 'UV · ' : ''}${uvLabel(vm.uv)}`) : ''}
       </div>
-      <div class="sky__row">${icon('sun', 'icon--sm')}<span>Sunrise ${timeOnly(vm.sunrise)}</span></div>
-      <div class="sky__row">${icon('sun', 'icon--sm')}<span>Sunset ${timeOnly(vm.sunset)}</span></div>
+      <div class="sky__row">${icon('sun', 'icon--sm')}<span>Sunrise ${timeOnly(vm.sunrise, clock24)}</span></div>
+      <div class="sky__row">${icon('sun', 'icon--sm')}<span>Sunset ${timeOnly(vm.sunset, clock24)}</span></div>
       <div class="sky__row">${icon('moon', 'icon--sm')}<span>${escapeHtml(vm.moonPhase.name)}</span></div>
     </div>`;
 }

@@ -1523,6 +1523,27 @@ describe('weather render honors cfg.loc.units', () => {
   });
 });
 
+describe('aqi render honors cfg.clock24 for sunrise and sunset', () => {
+  // The demo VM: sunrise 05:28, sunset 20:30, as Open-Meteo's local iso strings.
+  const sunText = (cfg) => {
+    const el = document.createElement('div');
+    aqi.render(el, DEMO_VMS.aqi, cfg);
+    return [...el.querySelectorAll('.sky__row span')].map((s) => s.textContent);
+  };
+  it('prints 24-hour times when clock24 is set', () => {
+    expect(sunText({ clock24: true })).toEqual(expect.arrayContaining(['Sunrise 05:28', 'Sunset 20:30']));
+  });
+  it('keeps 12-hour times by default', () => {
+    expect(sunText({})).toEqual(expect.arrayContaining(['Sunrise 5:28 AM', 'Sunset 8:30 PM']));
+    expect(sunText(undefined)).toEqual(expect.arrayContaining(['Sunrise 5:28 AM', 'Sunset 8:30 PM']));
+  });
+  it('prints a dash when a sun time is missing', () => {
+    const el = document.createElement('div');
+    aqi.render(el, { ...DEMO_VMS.aqi, sunrise: null }, { clock24: true });
+    expect(el.textContent).toContain('Sunrise —');
+  });
+});
+
 describe('f1 render', () => {
   it('renders next race, podium, and both standings from the demo VM', () => {
     const el = document.createElement('div');
