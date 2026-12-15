@@ -9,7 +9,7 @@ import { fetchMtaAlerts } from './alerts.js';
 import { fetchBusStops, parseLegs } from './bus.js';
 import { fetchNewsFeed, newsFeedUrl } from './news.js';
 import { fetchTeamSummary, teamFreshS, LEAGUE_PATHS as SPORTS_LEAGUES } from './sports.js';
-import { fetchPathRealtime } from './path.js';
+import { fetchPathRealtime, WEDGED_S } from './path.js';
 import { fetchFerryDepartures } from './ferry.js';
 import { fetchSubstackPosts, SUBSTACK_TTL_S } from './posts.js';
 import { fetchIcloudAlbum } from './icloud.js';
@@ -218,8 +218,9 @@ const NOT_FOUND = 'not_found';
 // test entirely and called the feed ok, so the one feed that had lost the plot
 // was also the one exempt from being caught. The stamp belongs here instead, at
 // the single place that knows a fetch just happened. A fetcher whose updatedAt
-// MEANS something (the ferry feed's own header clock, the NJT timetable's fetch
-// time) keeps it: the spread order below fills in only what was left unsaid.
+// MEANS something (the ferry feed's own header clock, the PATH feed's newest
+// message, the NJT timetable's fetch time) keeps it, and so does one that sets
+// its own `stale`: the spread order below fills in only what was left unsaid.
 const stamped = (digest) =>
   (digest && typeof digest === 'object' && !Array.isArray(digest)
     ? { updatedAt: Math.floor(Date.now() / 1000), stale: false, ...digest }
@@ -756,10 +757,15 @@ const handlers = {
     }
 
     if (path === '/path/realtime' && request.method === 'GET') {
-      // 90s ≈ 1.5x the card's 60s poll. Trains ride as projected epochs the card
-      // counts down against its own clock (see path.js), so an older digest still
-      // reads the right minutes; what ages is only the upstream's estimate.
-      return cached(url.origin, 'path', 90, () => fetchPathRealtime());
+      // 90s ≈ 1.5x the card's 60s poll. Trains ride as epochs projected from
+      // each message's own lastUpdated (see path.js), which the card counts
+      // down against its own clock, so an older digest still reads the right
+      // minutes; what ages is only the upstream's estimate. The digest carries
+      // the feed's clock as updatedAt, and stale when that clock has stopped.
+      // An entry never outlives the moment its feed counts as stopped, or a hit
+      // would go on answering "fresh" past it.
+      const ttl = (d) => (d.stale ? 90 : Math.min(90, d.updatedAt + WEDGED_S + 1 - Date.now() / 1000));
+      return cached(url.origin, 'path', ttl, () => fetchPathRealtime());
     }
 
     if (path === '/ferry/departures' && request.method === 'GET') {

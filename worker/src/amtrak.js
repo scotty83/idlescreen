@@ -11,6 +11,29 @@ const NYP = 'NYP';
 const sec = (iso) => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? Math.floor(t / 1000) : null; };
 const clean = (s) => String(s ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
+// The NYP departure of a train that has not left yet. For a train still on its
+// way in, Amtraker sets `dep` to its ARRIVAL estimate and ignores the dwell:
+// live 2026-12-15, train 86 read arr 12:20, dep 12:20, schDep 12:37, so the
+// board showed it leaving 17 minutes early and took it off before it left. A
+// through train does not leave NYP before its schedule, so the later of the
+// two is the departure; a late train's estimate (56: dep 12:31, schDep 11:33)
+// is already the later one and stands. Everything downstream (the past-train
+// drop, the dedupe key, the sort) reads this value.
+function nypDeparture(nyp) {
+  const dep = sec(nyp.dep);
+  const sch = sec(nyp.schDep);
+  if (dep === null) return sch;
+  return sch === null ? dep : Math.max(dep, sch);
+}
+
+// The digest's departures are every upcoming one, up to this bound. The row
+// cap the board shows is applied by the card AFTER its destination filter
+// (site/js/widgets/amtrak.js): capping here first left a destination served
+// only by later trains with fewer rows than the board had room for. Amtraker
+// lists only trains already running, so a full day's board is a few dozen
+// departures; the bound only keeps a malformed feed from bloating the digest.
+const MAX_DEPARTURES = 100;
+
 // Pure: Amtraker /v3/trains payload -> NYP departure digest. `nowMs` injected
 // for deterministic tests. Tolerant of a missing/empty feed (returns []).
 //
@@ -37,7 +60,7 @@ export function mapAmtrak(trainsJson, nowMs) {
     if (idx === -1 || idx >= stops.length - 1) continue; // not served, or terminates at NYP
     const nyp = stops[idx];
     if (nyp.status === 'Departed') continue;
-    const dep = sec(nyp.dep ?? nyp.schDep);
+    const dep = nypDeparture(nyp);
     if (dep === null || dep < nowSec) continue;
     const num = String(t.trainNum ?? '');
     const key = t.trainID ? `id:${t.trainID}` : `${num}@${dep}`;
@@ -65,7 +88,7 @@ export function mapAmtrak(trainsJson, nowMs) {
   departures.sort((a, b) => a.t - b.t);
   return {
     station: NYP,
-    departures: departures.slice(0, 25),
+    departures: departures.slice(0, MAX_DEPARTURES),
     alerts: [...alertSet].slice(0, 3).map((header) => ({ header })),
   };
 }

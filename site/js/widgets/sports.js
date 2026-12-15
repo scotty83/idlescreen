@@ -105,10 +105,10 @@ export async function fetchData(cfg, net) {
       net.fetchJSON(`${WORKER_URL}/sports/team?lg=${encodeURIComponent(lg)}&id=${encodeURIComponent(id)}`),
     ),
   );
-  const list = settled
-    .filter((s) => s.status === 'fulfilled')
-    .map((s) => s.value?.row)
-    .filter(Boolean);
+  const answers = settled
+    .filter((s) => s.status === 'fulfilled' && s.value?.row)
+    .map((s) => s.value);
+  const list = answers.map((a) => a.row);
   // Total upstream failure (every team fetch rejected): throw so the scheduler
   // backs off and the last good cache keeps rendering, instead of overwriting
   // it with an empty payload and a false "pick your teams" state.
@@ -117,5 +117,17 @@ export async function fetchData(cfg, net) {
   }
   // Live games float to the top; otherwise keep the user's order.
   list.sort((a, b) => Number(b.state === 'in') - Number(a.state === 'in'));
-  return { rows: list };
+  const vm = { rows: list };
+  // During an ESPN outage the worker answers with the team's last good row, up
+  // to a day old and flagged stale. Each team is its own answer, so one stale
+  // row makes the card stale, dated by the oldest of them: the runtime then
+  // dims it and stamps that "as of", as for any other worker-served fallback,
+  // instead of a day-old score passing for this afternoon's.
+  const stale = answers.filter((a) => a.stale);
+  if (stale.length) {
+    vm.stale = true;
+    const ages = stale.map((a) => a.updatedAt).filter(Number.isFinite);
+    if (ages.length) vm.updatedAt = Math.min(...ages);
+  }
+  return vm;
 }

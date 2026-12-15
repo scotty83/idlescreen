@@ -30,6 +30,35 @@ export function cardAlerts(alerts, departures, stopIds) {
     .slice(0, 2);
 }
 
+// How old a worker-served stale alerts digest may be and still go on a card.
+// The fallback can be a day old, and a resolved delay sitting above live
+// trains reads as current; a short outage of the alerts feed is not worth
+// clearing a banner that is very likely still true.
+export const STALE_ALERTS_MAX_S = 30 * 60;
+
+// The alerts in an /alerts/<system> digest that are still worth showing. A
+// fresh digest's are; a stale one's only while its updatedAt is under
+// STALE_ALERTS_MAX_S old, and never when it has no updatedAt to judge by. The
+// card itself is not marked stale for this: its trains come from a different
+// feed and are as current as they are.
+export function currentAlerts(digest, nowSec = Math.floor(Date.now() / 1000)) {
+  if (!digest?.stale) return digest?.alerts ?? [];
+  const at = digest.updatedAt;
+  return Number.isFinite(at) && nowSec - at <= STALE_ALERTS_MAX_S ? digest.alerts ?? [] : [];
+}
+
+// The banners a rail card may draw now. currentAlerts judged the digest when it
+// was fetched, but a card is redrawn every minute, and restored at boot, from a
+// payload whose next fetch may never come, so the same half hour is asked again
+// at each draw, of the digest's own time (vm.alertsAt). A payload without one is
+// the demo's, or a cache saved before this field: old data (`stale`) shows no
+// banner nobody can date.
+export function bannerAlerts(vm, nowSec, stale = false) {
+  const alerts = vm?.alerts ?? [];
+  if (!Number.isFinite(vm?.alertsAt)) return stale ? [] : alerts;
+  return nowSec - vm.alertsAt > STALE_ALERTS_MAX_S ? [] : alerts;
+}
+
 // ---------- route tokens inside alert prose ----------
 
 // The MTA writes its alerts with bracketed route tokens mid-sentence: "In

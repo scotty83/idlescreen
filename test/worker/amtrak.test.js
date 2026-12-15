@@ -3,8 +3,10 @@ import { mapAmtrak } from '../../worker/src/amtrak.js';
 import trains from './fixtures/amtrak-trains.json';
 
 // Fixed instant for the captured fixture: 2026-07-14 11:05 ET. At this moment
-// trains 233 (11:20), 2154 (11:27) and 171 (12:24) still depart NYP; 172 (11:00)
+// trains 233 (11:20), 2154 (11:40) and 171 (12:40) still depart NYP; 172 (11:00)
 // and 43 (10:52) have passed, 2151 is status "Departed", and 802 terminates at NYP.
+// 2154 and 171 are through trains still on their way in, so the feed's `dep`
+// for them is the arrival estimate (11:27, 12:24); they leave on schedule.
 const NOW = Date.parse('2026-07-14T11:05:00-04:00');
 const NOW_SEC = Math.floor(NOW / 1000);
 
@@ -84,7 +86,7 @@ describe('mapAmtrak', () => {
       const vm2 = mapAmtrak({ ...trains, 2154: [yesterday, today] }, NOW);
       expect(vm2.departures.map((d) => d.num)).toEqual(['233', '2154', '171']);
       const row = vm2.departures.find((d) => d.num === '2154');
-      expect(row.t).toBe(Math.floor(Date.parse(nypDep(today).dep) / 1000));
+      expect(row.t).toBe(Math.floor(Date.parse(nypDep(today).schDep) / 1000));
     });
 
     it('collects alerts only from the instance that made a row', () => {
@@ -137,6 +139,78 @@ describe('mapAmtrak', () => {
       expect(trains['802'].length).toBeGreaterThan(1);
       expect(mapAmtrak({ 802: trains['802'] }, NOW).departures).toEqual([]);
     });
+  });
+
+  // Amtraker gives a train still Enroute to NYP a `dep` equal to its arrival
+  // estimate, with no dwell. Live 2026-12-15: train 86 arr 12:20, dep 12:20,
+  // schDep 12:37; train 56 (late) dep 12:31, schDep 11:33.
+  describe('the NYP departure time', () => {
+    const at = (hm) => `2026-07-14T${hm}:00-04:00`;
+    const epoch = (hm) => Math.floor(Date.parse(at(hm)) / 1000);
+    const train = (num, nyp, extra = {}) => ({
+      routeName: 'Northeast Regional', trainNum: num, trainID: `${num}-14`, destName: 'Washington', destCode: 'WAS',
+      stations: [
+        { code: 'BOS', status: 'Departed', schDep: at('07:00'), dep: at('07:00') },
+        { code: 'NYP', status: 'Enroute', ...nyp },
+        { code: 'WAS', status: 'Enroute', schArr: at('15:30'), arr: at('15:30') },
+      ],
+      ...extra,
+    });
+    const through = (num, arr, sch) => train(num, { arr: at(arr), dep: at(arr), schArr: at(arr), schDep: at(sch) });
+
+    it('is the schedule for a through train whose estimate is only its arrival', () => {
+      const [row] = mapAmtrak({ 86: [through('86', '12:20', '12:37')] }, NOW).departures;
+      expect(row.t).toBe(epoch('12:37'));
+      expect(row.sch).toBe(epoch('12:37'));
+    });
+
+    it('is the estimate for a late train', () => {
+      const late = train('56', { arr: at('12:31'), dep: at('12:31'), schDep: at('11:33'), depCmnt: '58 Minutes Late' });
+      const [row] = mapAmtrak({ 56: [late] }, NOW).departures;
+      expect(row.t).toBe(epoch('12:31'));
+      expect(row.sch).toBe(epoch('11:33'));
+    });
+
+    it('keeps a train arriving before now that has not yet left', () => {
+      // In at 11:00, out at 11:15: the arrival estimate is past, the departure is not.
+      const vm2 = mapAmtrak({ 86: [through('86', '11:00', '11:15')] }, NOW);
+      expect(vm2.departures.map((d) => [d.num, d.t])).toEqual([['86', epoch('11:15')]]);
+    });
+
+    it('falls back to whichever time the feed gives', () => {
+      const schOnly = train('86', { schDep: at('12:37') });
+      const depOnly = train('88', { dep: at('12:45') });
+      expect(mapAmtrak({ 86: [schOnly], 88: [depOnly] }, NOW).departures.map((d) => d.t))
+        .toEqual([epoch('12:37'), epoch('12:45')]);
+    });
+
+    it('orders the board by the departure, not the arrival estimate', () => {
+      // 86 arrives first but dwells past 88's departure.
+      const vm2 = mapAmtrak({ 86: [through('86', '12:00', '12:30')], 88: [through('88', '12:20', '12:20')] }, NOW);
+      expect(vm2.departures.map((d) => d.num)).toEqual(['88', '86']);
+    });
+
+    it('dedupes an id-less instance on its departure, not its arrival estimate', () => {
+      // The same run listed twice with arrival estimates a minute apart: one
+      // departure, so one row.
+      const a = { ...through('86', '12:20', '12:37'), trainID: undefined };
+      const b = { ...through('86', '12:21', '12:37'), trainID: undefined };
+      expect(mapAmtrak({ 86: [a, b] }, NOW).departures).toHaveLength(1);
+    });
+  });
+
+  it('sends every upcoming departure, past the 25 the card shows, up to a bound', () => {
+    // The card caps at 25 AFTER its destination filter (site/js/widgets/amtrak.js).
+    const many = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => {
+      const num = String(1000 + i);
+      const dep = `2026-07-14T${String(12 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00-04:00`;
+      return [num, [{ trainNum: num, trainID: `${num}-14`, destName: 'Boston', destCode: 'BOS', stations: [
+        { code: 'NYP', status: 'Enroute', dep, schDep: dep },
+        { code: 'BOS', schArr: '2026-07-14T23:00:00-04:00' },
+      ] }]];
+    }));
+    expect(mapAmtrak(many(40), NOW).departures).toHaveLength(40);
+    expect(mapAmtrak(many(150), NOW).departures).toHaveLength(100);
   });
 
   it('tolerates an empty or malformed feed', () => {

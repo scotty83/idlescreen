@@ -28,6 +28,15 @@ export const meta = {
   settingLabel: (cfg) => stationsCache?.find((s) => s.id === cfg?.amtrak?.dest)?.name ?? '',
 };
 
+// The most trains the board lists, card and tap view alike. The worker sends
+// every upcoming NYP departure; the cap is taken here, after the stops-at
+// filter and after departed trains are dropped, so a destination served only
+// by later trains still fills the board (capped first, upstream, it got only
+// whatever stopped there among the first 25 of all trains).
+// It is what the tap view can show: two columns of ten rows fill the
+// full-screen body, and an eleventh would be clipped, top and bottom.
+export const MAX_ROWS = 20;
+
 const statusClass = (s) => (/cancel/i.test(s) ? 'is-bad' : /(late|delay)/i.test(s) ? 'is-warn' : '');
 // "On time" is the one status that is not news. Narrow cards drop it (main.css
 // .card--amtrak.t-narrow .train__ontime), so a 3-wide row reads
@@ -94,7 +103,7 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
 
   // Departed trains left out, the rest counted from their own time.
   const clock = countFrom(vm, nowMs);
-  const rowsAt = (nowSec) => liveDepartures(deps, { nowSec, stale }).map(row);
+  const rowsAt = (nowSec) => liveDepartures(deps, { nowSec, stale }).slice(0, MAX_ROWS).map(row);
   const rows = rowsAt(clock.nowSec);
 
   // Banners are not pre-charged a row (see the lirr note): the measured fit

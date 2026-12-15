@@ -10,7 +10,7 @@ import { escapeHtml, fmtMin, fmtTime, setupPrompt } from '../util.js';
 import { setCardNote } from '../card.js';
 import { lineChip, metaLine } from '../lines.js';
 import { WORKER_URL } from '../env.js';
-import { cardAlerts, renderAlertRows } from '../transit-alerts.js';
+import { bannerAlerts, cardAlerts, currentAlerts, renderAlertRows } from '../transit-alerts.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
 import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
@@ -50,7 +50,9 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
   const note = [vm.destName ? `stops at ${vm.destName}` : null, vm.viaTraintime ? 'via TrainTime' : null]
     .filter(Boolean).join(' · ');
   setCardNote(el, note || null);
-  el.classList.toggle('has-alerts', Boolean(vm.alerts?.length));
+  const clock = countFrom(vm, nowMs);
+  const alerts = bannerAlerts(vm, clock.nowSec, stale);
+  el.classList.toggle('has-alerts', Boolean(alerts.length));
   // Rows disambiguate their terminal only when both are on the board.
   const tagged = cfg?.lirr?.origin === 'both';
   const row = (d) => `<div class="train train--rail">
@@ -66,7 +68,6 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
             ${d.track ? `<span class="train__track">Track ${escapeHtml(d.track)}</span>` : ''}
           </div>`;
   // Minutes from each train's own time, departed trains left out (countdown.js).
-  const clock = countFrom(vm, nowMs);
   const rowsAt = (nowSec) => liveDepartures(vm.departures, { nowSec, stale }).map(row);
   const rows = rowsAt(clock.nowSec);
   // Banners are not pre-charged a row: a 72px banner charged as a 61px row
@@ -77,13 +78,13 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
     items: rows,
     min: 1,
     draw: (n) => {
-      el.innerHTML = renderAlertRows(vm.alerts?.map((a) => ({ ...a, routes: [] })) ?? []) + '<div class="trains">' + (rows.length
+      el.innerHTML = renderAlertRows(alerts.map((a) => ({ ...a, routes: [] }))) + '<div class="trains">' + (rows.length
         ? rows.slice(0, n).join('')
         : emptyLine(stale)) + '</div>';
     },
   });
   wireTrainExpand(el, {
-    title: meta.title, note, rows, alerts: vm.alerts ?? [],
+    title: meta.title, note, rows, alerts,
     openRows: () => rowsAt(openSec(clock)), empty: emptyText(stale),
   });
 }
@@ -277,7 +278,9 @@ export async function fetchData(cfg, net) {
     try {
       const digest = await net.fetchJSON(`${WORKER_URL}/alerts/lirr`);
       const myStops = [...activeOrigins(cfg.lirr.origin).map((k) => ORIGINS[k].stopId), cfg.lirr.dest].filter(Boolean);
-      vm.alerts = cardAlerts(digest.alerts, vm.departures, myStops);
+      // A stale digest past half an hour shows no banner (currentAlerts).
+      vm.alertsAt = digest.updatedAt;
+      vm.alerts = cardAlerts(currentAlerts(digest, nowSec), vm.departures, myStops);
     } catch {
       vm.alerts = [];
     }

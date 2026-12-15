@@ -312,6 +312,31 @@ describe('rail +N on the other boards', () => {
     });
   }
 
+  it('Amtrak: caps the board at 20 after the stops-at filter, not before', () => {
+    // The worker sends every upcoming departure. The first 30 here never stop
+    // at PHL and five PHL trains have already left, so a cap taken before the
+    // filter (the worker's, until 2026-12-15) would leave fewer than 20.
+    const now = Math.floor(Date.now() / 1000);
+    const dep = (i, { t, stops }) => ({
+      t, dest: `Station ${i}`, route: 'Northeast Regional', num: String(100 + i), platform: null, status: '', stops,
+    });
+    const departures = [
+      ...Array.from({ length: 5 }, (_, i) => dep(i, { t: now - 60 * (i + 1), stops: [['PHL', now + 3600]] })),
+      ...Array.from({ length: 30 }, (_, i) => dep(10 + i, { t: now + 60 * (i + 1), stops: [['BOS', now + 4 * 3600]] })),
+      ...Array.from({ length: 30 }, (_, i) => dep(50 + i, { t: now + 3600 + 60 * i, stops: [['PHL', now + 3 * 3600 + 60 * i]] })),
+    ];
+    const vm = { departures, destName: 'Philadelphia' };
+    const { card } = mountBoard(amtrak, { rect: { w: 3, h: 2 }, vm, cfg: { amtrak: { dest: 'PHL' } } });
+    const shown = card.querySelectorAll('.train').length;
+    expect(card.querySelector('.card__more').textContent).toBe(`+${20 - shown}`);
+    card.querySelector('.card__body').click();
+    const rows = [...overlay().querySelectorAll('.train')];
+    expect(rows).toHaveLength(20);
+    // The first 20 PHL trains still to leave, in order.
+    expect(rows[0].textContent).toContain('Northeast Regional 150');
+    expect(rows[19].textContent).toContain('Northeast Regional 169');
+  });
+
   it('Ferry: badge and full board', () => {
     const vm = { landingName: 'Wall St/Pier 11', departures: Array.from({ length: 5 }, (_, i) => ({
       t: ahead(10 + i * 10), min: 10 + i * 10, dest: `Landing ${i}`, route: null,

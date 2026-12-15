@@ -370,3 +370,16 @@ describe('review fixes, 2026-12-15', () => {
     expect(fp(['MSFT'])).not.toBe(fp(['AAPL', 'MSFT']));
   });
 });
+
+describe('rail banners expire between fetches', () => {
+  it.each([['LIRR', lirr.render], ['Metro-North', mnr.render]])('%s redraws without the banner when the feed stays down', (_n, render) => {
+    const now = 1_800_000_000;
+    const el = document.createElement('div');
+    const vm = { departures: [{ t: now + 7200, dest: 'X', branch: '1' }], alerts: [{ header: 'Delays' }], alertsAt: now };
+    render(el, vm, {}, { nowMs: now * 1000 });
+    expect(el.querySelectorAll('.talert')).toHaveLength(1);
+    render(el, vm, {}, { nowMs: (now + 3600) * 1000, stale: true });
+    expect(el.querySelectorAll('.talert')).toHaveLength(0);
+    expect(el.classList.contains('has-alerts')).toBe(false);
+  });
+});

@@ -1965,16 +1965,70 @@ describe('/path/realtime', () => {
       },
     ],
   };
+  // The messages' own clock, and a fetch 90 s after it: live, lastUpdated runs
+  // 70 to 100 s behind the moment the worker reads the feed.
+  const STAMP = Math.floor(Date.parse('2026-07-03T20:04:57-04:00') / 1000);
+  const FETCHED = STAMP + 90;
+  const msg = (secondsToArrival, lastUpdated, headSign = 'Newark') =>
+    ({ secondsToArrival: String(secondsToArrival), lastUpdated, headSign, lineColor: 'D93A30' });
+  const feed = (...messages) => ({ results: [{ consideredStation: 'WTC', destinations: [{ label: 'ToNJ', messages }] }] });
   beforeEach(() => clearCache('path'));
 
   it('maps the feed into a per-station, per-direction digest with projected epochs', () => {
-    const digest = mapRidePath(RIDEPATH, 1000);
+    const digest = mapRidePath(RIDEPATH, FETCHED);
     const st = digest.stations['33S'];
     expect(st.ToNY).toEqual([]);
     expect(st.ToNJ).toHaveLength(2);
-    // Sorted by projected time: the 45 s Hoboken train first.
-    expect(st.ToNJ[0]).toEqual({ t: 1045, headSign: 'Hoboken', lineColors: ['4D92FB', 'FF9900'] });
-    expect(st.ToNJ[1]).toEqual({ t: 1120, headSign: 'Journal Square', lineColors: ['FF9900'] });
+    // Sorted by projected time: the 45 s Hoboken train first. Counted from the
+    // messages' lastUpdated, not from the fetch 90 s later.
+    expect(st.ToNJ[0]).toEqual({ t: STAMP + 45, headSign: 'Hoboken', lineColors: ['4D92FB', 'FF9900'] });
+    expect(st.ToNJ[1]).toEqual({ t: STAMP + 120, headSign: 'Journal Square', lineColors: ['FF9900'] });
+  });
+
+  it('reads the live stamp format, microseconds and offset included', () => {
+    const iso = '2026-12-15T10:36:57.833035-05:00';
+    const at = Math.floor(Date.parse('2026-12-15T10:36:57-05:00') / 1000);
+    const digest = mapRidePath(feed(msg(182, iso)), at + 90);
+    expect(digest.stations.WTC.ToNJ[0].t).toBe(at + 182);
+    expect(digest.updatedAt).toBe(at);
+  });
+
+  it('counts from the fetch when a stamp is missing or unreadable, never from one in the future', () => {
+    const digest = mapRidePath(feed(
+      msg(60, undefined, 'missing'),
+      msg(120, 'not a time', 'garbled'),
+      msg(180, '2026-07-03T20:30:00-04:00', 'future'), // ahead of the fetch: a skewed upstream clock
+    ), FETCHED);
+    expect(digest.stations.WTC.ToNJ.map((r) => [r.headSign, r.t])).toEqual([
+      ['missing', FETCHED + 60],
+      ['garbled', FETCHED + 120],
+      ['future', FETCHED + 180],
+    ]);
+    // The future stamp is clamped, so the feed's clock reads as now, not ahead.
+    expect(digest.updatedAt).toBe(FETCHED);
+  });
+
+  it("stamps the digest with the feed's newest lastUpdated", () => {
+    const digest = mapRidePath(feed(
+      msg(60, '2026-07-03T20:04:37-04:00'),
+      msg(120, '2026-07-03T20:04:57-04:00'),
+      msg(180, '2026-07-03T20:04:52-04:00'),
+    ), FETCHED);
+    expect(digest.updatedAt).toBe(STAMP);
+    expect(digest.stale).toBe(false);
+  });
+
+  it('flags the digest stale once its newest message is more than 15 minutes old', () => {
+    expect(mapRidePath(feed(msg(60, '2026-07-03T20:04:57-04:00')), STAMP + 15 * 60).stale).toBe(false);
+    const wedged = mapRidePath(feed(msg(60, '2026-07-03T20:04:57-04:00')), STAMP + 15 * 60 + 1);
+    expect(wedged.stale).toBe(true);
+    expect(wedged.updatedAt).toBe(STAMP);
+  });
+
+  it('leaves the envelope to stamp a feed with no usable stamp at all', () => {
+    const digest = mapRidePath(feed(msg(60, undefined)), FETCHED);
+    expect(digest).not.toHaveProperty('updatedAt');
+    expect(digest).not.toHaveProperty('stale');
   });
 
   it('drops malformed rows and bad colors instead of failing', () => {
@@ -1991,9 +2045,28 @@ describe('/path/realtime', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.stations['33S'].ToNJ).toHaveLength(2);
+    // The feed's clock survives the envelope rather than being restamped to the
+    // fetch, and a July stamp read today is a wedged feed.
+    expect(body.updatedAt).toBe(STAMP);
+    expect(body.stale).toBe(true);
     const before = calls.length;
     await call('/path/realtime'); // Cache API hit inside the 90 s TTL
     expect(calls.length).toBe(before);
+  });
+
+  it('caches a digest no longer than its feed still counts as fresh', async () => {
+    await clearCache('path');
+    const age = 15 * 60 - 30; // 30 s short of a stopped feed
+    const lastUpdated = new Date(Date.now() - age * 1000).toISOString();
+    stubFetch([{ match: /ridepath\.json/, body: { results: [{ consideredStation: 'WTC', destinations: [{ label: 'ToNJ', messages: [
+      { secondsToArrival: '60', headSign: 'Newark', lineColor: 'D93A30', lastUpdated },
+    ] }] }] } }]);
+    const res = await call('/path/realtime');
+    expect((await res.json()).stale).toBe(false);
+    const ttl = Number(/max-age=(\d+)/.exec(res.headers.get('cache-control'))[1]);
+    expect(ttl).toBeGreaterThanOrEqual(28);
+    expect(ttl).toBeLessThanOrEqual(31);
+    await clearCache('path');
   });
 });
 

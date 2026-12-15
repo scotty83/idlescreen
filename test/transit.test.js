@@ -8,7 +8,7 @@ import { LINE_COLORS, lineChip, metaLine } from '../site/js/lines.js';
 import { NJT_LINES } from '../site/js/config.js';
 import { mapPath, PATH_STATIONS } from '../site/js/widgets/path.js';
 import { mapFerry } from '../site/js/widgets/ferry.js';
-import { cardAlerts } from '../site/js/transit-alerts.js';
+import { bannerAlerts, cardAlerts, currentAlerts, STALE_ALERTS_MAX_S } from '../site/js/transit-alerts.js';
 import { fmtMin } from '../site/js/util.js';
 
 async function decodedFixture(name) {
@@ -110,6 +110,73 @@ describe('cardAlerts (relevance filter for rail alert banners)', () => {
   it('handles a missing digest', () => {
     expect(cardAlerts(undefined, departures, myStops)).toEqual([]);
   });
+});
+
+// /alerts/lirr and /alerts/mnr fall back to the last good digest (up to 24h
+// old, stale: true) when the MTA feed fails, and a delay that has since
+// cleared then sat above live trains all day.
+describe('bannerAlerts (asked again at every draw)', () => {
+  const alerts = [{ header: 'Delays' }];
+  it('drops a banner once its digest is past the half hour, however the payload got here', () => {
+    expect(bannerAlerts({ alerts, alertsAt: 10_000 }, 10_000 + STALE_ALERTS_MAX_S)).toBe(alerts);
+    expect(bannerAlerts({ alerts, alertsAt: 10_000 }, 10_001 + STALE_ALERTS_MAX_S)).toEqual([]);
+  });
+  it('keeps the alerts of a payload that does not say when they were read', () => {
+    expect(bannerAlerts({ alerts }, 10_000)).toBe(alerts);
+    expect(bannerAlerts({ alerts }, 10_000, true)).toEqual([]); // restored from a cache older than the field
+    expect(bannerAlerts({}, 10_000)).toEqual([]);
+  });
+});
+
+describe('currentAlerts (stale alert digests)', () => {
+  const NOW = 1_800_000_000;
+  const alerts = [{ routes: [], stops: [], header: 'Expect delays systemwide.' }];
+
+  it("keeps a fresh digest's alerts", () => {
+    expect(currentAlerts({ alerts, stale: false, updatedAt: NOW - 86400 }, NOW)).toBe(alerts);
+    expect(currentAlerts({ alerts }, NOW)).toBe(alerts); // an older worker, no envelope
+  });
+  it('keeps a stale digest through a short blip', () => {
+    expect(STALE_ALERTS_MAX_S).toBe(30 * 60);
+    expect(currentAlerts({ alerts, stale: true, updatedAt: NOW - 5 * 60 }, NOW)).toBe(alerts);
+    expect(currentAlerts({ alerts, stale: true, updatedAt: NOW - STALE_ALERTS_MAX_S }, NOW)).toBe(alerts);
+  });
+  it('drops a stale digest past half an hour, or with no age to judge', () => {
+    expect(currentAlerts({ alerts, stale: true, updatedAt: NOW - STALE_ALERTS_MAX_S - 1 }, NOW)).toEqual([]);
+    expect(currentAlerts({ alerts, stale: true, updatedAt: NOW - 86400 }, NOW)).toEqual([]);
+    expect(currentAlerts({ alerts, stale: true }, NOW)).toEqual([]);
+  });
+  it('handles a missing digest', () => {
+    expect(currentAlerts(undefined, NOW)).toEqual([]);
+    expect(currentAlerts({ stale: false }, NOW)).toEqual([]);
+  });
+
+  // Through the cards' own fetch. The recorded feeds are historical, so every
+  // train has gone and cardAlerts would pass a systemwide alert straight on.
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const netWith = (pb, digest) => ({
+    fetchBuffer: async () => new Uint8Array(pb),
+    fetchJSON: async (u) => {
+      if (String(u).includes('stations')) return [];
+      if (String(u).includes('/alerts/')) return digest;
+      throw new Error('offline'); // TrainTime
+    },
+  });
+  for (const [id, cfgOf] of [
+    ['lirr', () => ({ lirr: { dest: '183', origin: 'penn', alerts: true } })],
+    ['mnr', () => ({ mnr: { dest: '43', alerts: true } })],
+  ]) {
+    it(`${id}: shows no banner from a day-old stale digest, keeps one from a short blip`, async () => {
+      const { fetchData } = await import(`../site/js/widgets/${id}.js`);
+      const pb = await readFile(new URL(`./fixtures/${id}.pb`, import.meta.url));
+      const old = await fetchData(cfgOf(), netWith(pb, { alerts, stale: true, updatedAt: nowSec() - 86400 }));
+      expect(old.alerts).toEqual([]);
+      const blip = await fetchData(cfgOf(), netWith(pb, { alerts, stale: true, updatedAt: nowSec() - 5 * 60 }));
+      expect(blip.alerts.map((a) => a.header)).toEqual(['Expect delays systemwide.']);
+      const fresh = await fetchData(cfgOf(), netWith(pb, { alerts, stale: false, updatedAt: nowSec() }));
+      expect(fresh.alerts).toHaveLength(1);
+    });
+  }
 });
 
 describe('trainNumFromTripId', () => {
@@ -290,6 +357,18 @@ describe('mapPath', () => {
   it('handles unknown stations and missing digests as empty sections', () => {
     expect(mapPath({}, { station: 'WTC', dir: 'both' }, 0).sections.every((s) => s.rows.length === 0)).toBe(true);
     expect(Object.keys(PATH_STATIONS)).toHaveLength(13);
+  });
+  it("carries a wedged feed's stale flag and clock to the card", async () => {
+    // The worker projects from each message's own lastUpdated and flags the
+    // digest stale past 15 minutes (worker/src/path.js); trains projected
+    // from a clock that old have left, and the card drops them.
+    const { fetchData } = await import('../site/js/widgets/path.js');
+    const at = Math.floor(Date.now() / 1000) - 20 * 60;
+    const wedged = { updatedAt: at, stale: true, stations: { '33S': { ToNY: [], ToNJ: [{ t: at + 300, headSign: 'Hoboken', lineColors: [] }] } } };
+    const vm = await fetchData({ path: { station: '33S', dir: 'ToNJ' } }, { fetchJSON: async () => wedged });
+    expect(vm.stale).toBe(true);
+    expect(vm.updatedAt).toBe(at);
+    expect(vm.sections[0].rows).toEqual([]);
   });
 });
 

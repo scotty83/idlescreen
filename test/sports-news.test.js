@@ -363,5 +363,50 @@ describe('sports fetchData total-failure resilience', () => {
     const net = { fetchJSON: async () => ({ row: { abbr: 'NYM', state: 'pre', line: 'x' } }) };
     const vm = await sports.fetchData({ sports: { teams: [{ lg: 'mlb', id: '21' }] } }, net);
     expect(vm.rows).toHaveLength(1);
+    expect(vm.stale).toBeUndefined();
+    expect(vm.updatedAt).toBeUndefined();
+  });
+});
+
+// The worker's outage answer for a team is its last good row (up to a day
+// old) with stale: true and the row's own updatedAt. The card must carry that
+// through, or the runtime shows a day-old score undimmed.
+describe('sports fetchData carries the worker stale fallback', () => {
+  const teams = [{ lg: 'mlb', id: 'nym' }, { lg: 'nba', id: 'ny' }, { lg: 'nhl', id: 'nyr' }];
+  const answers = {
+    nym: { row: { abbr: 'NYM', state: 'post', line: 'W 5-3' }, stale: false, updatedAt: 9000 },
+    ny: { row: { abbr: 'NY', state: 'pre', line: '7:30 PM' }, stale: true, updatedAt: 5000 },
+    nyr: { row: { abbr: 'NYR', state: 'pre', line: '7:00 PM' }, stale: true, updatedAt: 3000 },
+  };
+  const netFor = (pick) => ({ fetchJSON: async (url) => pick(answers[new URL(url).searchParams.get('id')]) });
+
+  it('marks the card stale, dated by the oldest stale answer', async () => {
+    const sports = await import('../site/js/widgets/sports.js');
+    const vm = await sports.fetchData({ sports: { teams } }, netFor((a) => a));
+    expect(vm.rows).toHaveLength(3);
+    expect(vm.stale).toBe(true);
+    expect(vm.updatedAt).toBe(3000);
+  });
+
+  it('stays fresh when every answer is fresh', async () => {
+    const sports = await import('../site/js/widgets/sports.js');
+    const vm = await sports.fetchData({ sports: { teams } }, netFor((a) => ({ ...a, stale: false })));
+    expect(vm.stale).toBeUndefined();
+    expect(vm.updatedAt).toBeUndefined();
+  });
+
+  it('only counts answers whose rows it used', async () => {
+    // A stale answer without a row draws nothing, so it says nothing about the card.
+    const sports = await import('../site/js/widgets/sports.js');
+    const vm = await sports.fetchData({ sports: { teams } }, netFor((a) => (a.stale ? { ...a, row: null } : a)));
+    expect(vm.rows).toHaveLength(1);
+    expect(vm.stale).toBeUndefined();
+  });
+
+  it('is stale without a stamp when the stale answer carries none', async () => {
+    const sports = await import('../site/js/widgets/sports.js');
+    const vm = await sports.fetchData({ sports: { teams: [teams[1]] } }, netFor((a) => ({ ...a, updatedAt: undefined })));
+    expect(vm.stale).toBe(true);
+    expect(vm.updatedAt).toBeUndefined();
   });
 });
