@@ -11,8 +11,20 @@ import { WORKER_URL } from '../env.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
 import { metaLine } from '../lines.js';
+import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
 
-export const meta = { id: 'ferry', title: 'NYC Ferry', refreshMs: 60 * 1000 };
+export const meta = {
+  id: 'ferry', title: 'NYC Ferry', refreshMs: 60 * 1000,
+  // Countdowns are derived at render (countdown.js); the runtime redraws the
+  // last payload every minute to move them.
+  tick: true,
+  // The landing is the one thing mapFerry selects on.
+  cacheInputs: (cfg) => ({ landing: cfg?.ferry?.landing ?? '' }),
+  noun: 'departures',
+  // The landing as Settings lists it, once the first fetch has loaded the
+  // static stops.
+  settingLabel: (cfg) => dataCache?.stops?.find((s) => s.id === cfg?.ferry?.landing)?.name ?? '',
+};
 
 export function mapFerry(digest, data, landing, nowSec) {
   const stopName = (id) => data?.stops?.find((s) => s.id === id)?.name ?? '';
@@ -27,6 +39,7 @@ export function mapFerry(digest, data, landing, nowSec) {
     const known = data?.trips?.[trip.tripId];
     const route = known ? data?.routes?.[known[0]] : null;
     departures.push({
+      // The fetch-time reading. The card counts from `t` (countdown.js).
       min: Math.max(1, Math.round((t - nowSec) / 60)),
       t,
       dest: known?.[1] || stopName(onward[onward.length - 1].stopId) || 'Ferry',
@@ -37,7 +50,7 @@ export function mapFerry(digest, data, landing, nowSec) {
   return { landing, landingName: stopName(landing), departures: departures.slice(0, 12) };
 }
 
-export function render(el, vm, _cfg) {
+export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   setCardNote(el, vm.landingName || null);
   const row = (d) => {
     const chip = d.route && /^[0-9A-Fa-f]{6}$/.test(d.route.color)
@@ -51,7 +64,10 @@ export function render(el, vm, _cfg) {
             </div>
           </div>`;
   };
-  const rows = (vm.departures ?? []).map(row);
+  // Minutes from each sailing's own time, departed ones left out (countdown.js).
+  const clock = countFrom(vm, nowMs);
+  const rowsAt = (nowSec) => liveDepartures(vm.departures, { nowSec, stale }).map(row);
+  const rows = rowsAt(clock.nowSec);
   // No alert banners here, but the same contract as the rail boards: the
   // estimate slices, and fitTrainRows sheds what the browser cannot hold.
   fitList(el, {
@@ -61,13 +77,18 @@ export function render(el, vm, _cfg) {
     draw: (n) => {
       el.innerHTML = '<div class="trains">' + (rows.length
         ? rows.slice(0, n).join('')
-        : '<div class="empty">No departures</div>') + '</div>';
+        : emptyLine(stale)) + '</div>';
     },
   });
-  wireTrainExpand(el, { title: meta.title, note: vm.landingName || '', rows });
+  wireTrainExpand(el, {
+    title: meta.title, note: vm.landingName || '', rows,
+    openRows: () => rowsAt(openSec(clock)), empty: emptyText(stale),
+  });
 }
 
 let dataCache = null;
+// The landing list is what names the card's setting (meta.settingLabel).
+export const settingReady = (net) => ferryData(net);
 async function ferryData(net) {
   if (!dataCache) {
     try {

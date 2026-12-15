@@ -6,13 +6,21 @@ import { escapeHtml, clockTimeOpts, zoneFormat } from '../util.js';
 import { fitList } from '../capacity.js';
 import { setExpandSource } from '../expand.js';
 import { clockFaceHtml } from '../clockfaces.js';
+import { settingName } from '../card.js';
 
 // whileAmbient: behind the screensaver the runtime draws no cards and fetches
 // for almost none (runplan.js). This one keeps computing, undrawn, because its
 // payload is the times themselves: the dashboard's return repaints from the
 // newest payload, and one held from before the screensaver would read hours
 // wrong until the next refresh. Pure Intl math, so it costs no request.
-export const meta = { id: 'worldclock', title: 'World Clock', refreshMs: 30 * 1000, whileAmbient: 'fetch' };
+export const meta = {
+  id: 'worldclock', title: 'World Clock', refreshMs: 30 * 1000, whileAmbient: 'fetch',
+  // The zones are what the "fetch" computes; the 12/24-hour format and the
+  // city names are presentation, and the fetch is local and instant anyway.
+  cacheInputs: (cfg) => ({ zones: (cfg?.worldclock?.cities ?? []).map((c) => c.zone) }),
+  noun: 'world times',
+  settingLabel: (cfg) => settingName((cfg?.worldclock?.cities ?? []).map((c) => c.label), 'cities'),
+};
 
 export const OFFICES = [
   ['New York', 'America/New_York'],

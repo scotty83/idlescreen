@@ -12,7 +12,8 @@ import * as landscapes from '../site/js/widgets/landscapes.js';
 import * as apod from '../site/js/widgets/apod.js';
 import * as chart from '../site/js/widgets/chart.js';
 import { setStripSourceStale } from '../site/js/ambient.js';
-import { saveCache } from '../site/js/store.js';
+import { saveCache, widgetFingerprint } from '../site/js/store.js';
+import * as weather from '../site/js/widgets/weather.js';
 import { installLocalStorage } from './stubs/localstorage.js';
 
 const CFG = { name: 'Sean' };
@@ -666,9 +667,13 @@ describe('openImageViewer: strip staleness and caption placement', () => {
     setStripSourceStale('weather', false);
   });
 
+  // The viewer's config, and a forecast saved for exactly its location.
+  const HERE = { widgets: ['weather'], loc: { lat: 40.75, lon: -73.99, label: 'Here' } };
+  const saveForecast = (cfg) => saveCache('weather', { now: { temp: 84, label: 'Mostly clear' } }, undefined, widgetFingerprint(weather, cfg));
+
   it('drops a stale source from the viewer strip the moment it flips, and brings it back', () => {
-    saveCache('weather', { now: { temp: 84, label: 'Mostly clear' } });
-    openImageViewer({ img: 'https://x.test/w.jpg', title: 'W' }, { widgets: ['weather'] });
+    saveForecast(HERE);
+    openImageViewer({ img: 'https://x.test/w.jpg', title: 'W' }, HERE);
     const strip = document.querySelector('#art-viewer .strip');
     expect(strip.textContent).toContain('84°');
     setStripSourceStale('weather', true); // no 30 s wait: the flip redraws
@@ -676,6 +681,12 @@ describe('openImageViewer: strip staleness and caption placement', () => {
     expect(strip.querySelector('.strip__time')).not.toBeNull(); // the clock stays
     setStripSourceStale('weather', false);
     expect(strip.textContent).toContain('84°');
+  });
+
+  it('leaves out a forecast saved for a different location', () => {
+    saveForecast({ ...HERE, loc: { lat: 51.5, lon: -0.12, label: 'Before the move' } });
+    openImageViewer({ img: 'https://x.test/w.jpg', title: 'W' }, HERE);
+    expect(document.querySelector('#art-viewer .strip').textContent).not.toContain('84°');
   });
 
   it('holds the default spot until the opening photo loads, then moves into the bar', () => {

@@ -3,8 +3,16 @@
 
 import { renderHeadlines } from './newscore.js';
 import { fetchSubstackRows, fetchAll } from './posts.js';
+import { settingName } from '../card.js';
 
-export const meta = { id: 'substack', title: 'Substack', refreshMs: 30 * 60 * 1000 };
+export const meta = {
+  id: 'substack', title: 'Substack', refreshMs: 30 * 60 * 1000,
+  // The label too: each saved row carries its publication's label as it was
+  // when fetched (posts.js), so a relabelled one is a different payload.
+  cacheInputs: (cfg) => ({ pubs: (cfg?.substack?.pubs ?? []).map((p) => ({ id: p.id, label: p.label })) }),
+  noun: 'posts',
+  settingLabel: (cfg) => settingName((cfg?.substack?.pubs ?? []).map((p) => p.label), 'publications'),
+};
 
 export function render(el, vm, _cfg) {
   renderHeadlines(el, vm, { widgetId: 'substack', title: meta.title, emptyHint: 'Add publications in Settings → Substack' });

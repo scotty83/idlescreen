@@ -62,8 +62,9 @@ describe('parity: the rail departures board', () => {
     return { split, style: split ? ` style="--board-rows:${Math.ceil(n / 2)}"` : '' };
   };
 
+  // Ahead of the clock: the board leaves out trains that have gone (countdown.js).
   const dep = (i) => ({
-    t: 1000 + i * 600, min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
+    t: Math.floor(Date.now() / 1000) + (10 + i * 10) * 60, min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
     branch: 'Babylon', routeId: '1', trainNum: String(100 + i), track: null, origin: 'penn',
   });
   const vm = (n) => ({ departures: Array.from({ length: n }, (_, i) => dep(i)), destName: 'Rockville Centre' });

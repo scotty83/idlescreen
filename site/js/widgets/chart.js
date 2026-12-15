@@ -6,8 +6,17 @@
 
 import { WORKER_URL } from '../env.js';
 import { clearImageCard, openImageViewer, renderImageCard } from '../imageshow.js';
+import { settingName } from '../card.js';
+import { CHART_TOPICS } from './chart-topics.js';
 
-export const meta = { id: 'chart', title: 'Chart of the Day', refreshMs: 30 * 60 * 1000 };
+export const meta = {
+  id: 'chart', title: 'Chart of the Day', refreshMs: 30 * 60 * 1000,
+  // The topics pick what the worker sends; hiding politics is a choice made
+  // among them at render (pickChart), so it stays out.
+  cacheInputs: (cfg) => ({ topics: cfg?.chart?.topics ?? [] }),
+  noun: 'the chart',
+  settingLabel: (cfg) => settingName((cfg?.chart?.topics ?? []).map((slug) => CHART_TOPICS.find(([, s]) => s === slug)?.[0]), 'topics'),
+};
 
 // Built-in politics/Trump terms, gated by cfg.chart.excludePolitics. Matched
 // against title+desc case-insensitively (see pickChart). Kept conservative so

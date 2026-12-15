@@ -9,7 +9,14 @@ import { setExpandSource } from '../expand.js';
 import { ledgerBody } from '../ledger.js';
 import { TFL_LINES } from '../tfl-lines.js';
 
-export const meta = { id: 'tfl', title: 'TfL Status', refreshMs: 2 * 60 * 1000 };
+export const meta = {
+  id: 'tfl', title: 'TfL Status', refreshMs: 2 * 60 * 1000,
+  // One network-wide status for every board; the followed lines are picked
+  // out at render.
+  cacheInputs: null,
+  noun: 'line status',
+  settingLabel: () => '',
+};
 const LINE_META = new Map(TFL_LINES.map((l) => [l.id, l]));
 
 // Every configured line as a ledger item, disrupted lines first — the same

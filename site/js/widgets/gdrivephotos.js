@@ -11,6 +11,7 @@ const widget = createPhotoWidget({
   endpoint: '/gdrive/album?folder=',
   emptyAction: 'add a Google Drive folder',
   emptyDest: 'GDrive Photos',
+  albumWord: 'folder', // a Drive folder, as its Settings pane says
 });
 
 export const meta = widget.meta;

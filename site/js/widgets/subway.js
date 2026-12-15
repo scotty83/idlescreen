@@ -9,7 +9,14 @@ import { WORKER_URL } from '../env.js';
 import { fitList } from '../capacity.js';
 import { setExpandSource, OVERLAY_BODY_H } from '../expand.js';
 
-export const meta = { id: 'subway', title: 'Subway Status', refreshMs: 2 * 60 * 1000 };
+export const meta = {
+  id: 'subway', title: 'Subway Status', refreshMs: 2 * 60 * 1000,
+  // The followed lines are filtered at fetch (mapSubwayStatus), so they are
+  // what the payload is.
+  cacheInputs: (cfg) => ({ lines: cfg?.subway?.lines ?? [] }),
+  noun: 'line status',
+  settingLabel: (cfg) => (cfg?.subway?.lines?.length ? 'your lines' : ''),
+};
 
 // Kept for the settings line chips.
 export const SUBWAY_LINES = ['1', '2', '3', '4', '5', '6', '7', 'A', 'C', 'E', 'B', 'D', 'F', 'M', 'G', 'J', 'Z', 'L', 'N', 'Q', 'R', 'W', 'S', 'SI'];

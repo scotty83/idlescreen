@@ -2,8 +2,16 @@
 
 import { renderHeadlines } from './newscore.js';
 import { fetchBskyRows, fetchAll } from './posts.js';
+import { settingName } from '../card.js';
 
-export const meta = { id: 'bsky', title: 'Bluesky', refreshMs: 10 * 60 * 1000 };
+export const meta = {
+  id: 'bsky', title: 'Bluesky', refreshMs: 10 * 60 * 1000,
+  // The label too: each saved row carries its account's label as it was when
+  // fetched (posts.js), so a relabelled one is a different payload.
+  cacheInputs: (cfg) => ({ handles: (cfg?.bsky?.handles ?? []).map((h) => ({ id: h.id, label: h.label })) }),
+  noun: 'posts',
+  settingLabel: (cfg) => settingName((cfg?.bsky?.handles ?? []).map((h) => h.label), 'accounts'),
+};
 
 export function render(el, vm, _cfg) {
   renderHeadlines(el, vm, { widgetId: 'bsky', title: meta.title, emptyHint: 'Add accounts in Settings → Bluesky' });

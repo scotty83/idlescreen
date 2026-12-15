@@ -7,7 +7,14 @@ import { escapeHtml } from '../util.js';
 import { openImageViewer, renderImageCard } from '../imageshow.js';
 export { createSlideshow } from '../imageshow.js';
 
-export const meta = { id: 'art', title: 'Art', refreshMs: 60 * 1000 };
+export const meta = {
+  id: 'art', title: 'Art', refreshMs: 60 * 1000,
+  // The categories filter what can be shown; `every` is the rotation, which
+  // stays out for the reason photos-core gives.
+  cacheInputs: (cfg) => ({ cats: cfg?.art?.cats ?? [] }),
+  noun: 'artwork',
+  settingLabel: () => '',
+};
 
 // [] = all categories; unknown cat fields (older manifests) always pass.
 export function filterByCats(manifest, cats) {

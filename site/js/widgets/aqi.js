@@ -7,7 +7,13 @@ import { icon } from '../icons.js';
 import { cardSize, sizeTier } from '../capacity.js';
 import { timeLabel } from './weather.js';
 
-export const meta = { id: 'aqi', title: 'Air & Sky', refreshMs: 60 * 60 * 1000 };
+export const meta = {
+  id: 'aqi', title: 'Air & Sky', refreshMs: 60 * 60 * 1000,
+  // The location is the fetch; the clock format of the sun times is render's.
+  cacheInputs: (cfg) => ({ lat: cfg?.loc?.lat ?? null, lon: cfg?.loc?.lon ?? null }),
+  noun: 'air quality',
+  settingLabel: (cfg) => cfg?.loc?.label ?? '',
+};
 
 // Sunrise and sunset are clock readings, so they follow the board's 12/24-hour
 // preference (cfg.clock24) through the same formatter as Weather's tap view.

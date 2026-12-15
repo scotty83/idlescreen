@@ -13,7 +13,7 @@ import { isOverlayOpen, registerSurface, whileShown } from './surfaces.js';
 import { markExpandable } from './card.js';
 import { attachGesture } from './gesture.js';
 import { stripData, stripHtml, onStripStaleChange } from './ambient.js';
-import { loadCache } from './store.js';
+import { stripCaches } from './stripcaches.js';
 
 // Trimmed field read: whitespace-only is the same as absent for caption purposes
 // (an iCloud/GDrive "caption" of " " must not conjure a caption box).
@@ -451,10 +451,12 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
     // stripData reads the dashboard's shared stale state (ambient.js), so this
     // band drops a stale source exactly as the screensaver's does, and a flip
     // while the viewer is up redraws it at once.
+    // The caches are read through each source's fingerprint (stripcaches.js),
+    // so a station or location changed since the last fetch is left out rather
+    // than shown with the old one's data.
     const refreshStrip = () => {
-      const caches = {};
-      for (const id of ['weather', 'lirr', 'mnr', 'njt']) caches[id] = loadCache(id)?.data;
-      stripEl.innerHTML = stripHtml(stripData(caches, cfg ?? { widgets: [] }), new Date());
+      const stripCfg = cfg ?? { widgets: [] };
+      stripEl.innerHTML = stripHtml(stripData(stripCaches(stripCfg), stripCfg), new Date());
     };
     refreshStrip();
     stripTimer = setInterval(refreshStrip, 30 * 1000);

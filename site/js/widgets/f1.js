@@ -12,7 +12,12 @@ import { fitList } from '../capacity.js';
 import { setExpandSource } from '../expand.js';
 import { loadImage } from '../imageshow.js';
 
-export const meta = { id: 'f1', title: 'Formula 1', refreshMs: 30 * 60 * 1000 };
+export const meta = {
+  id: 'f1', title: 'Formula 1', refreshMs: 30 * 60 * 1000,
+  cacheInputs: null, // one season digest for every board
+  noun: 'race results',
+  settingLabel: () => '',
+};
 
 // constructorId -> [name, dot colour]. Approx current-grid liveries incl. the
 // 2026 entrants (Audi, Cadillac). NOTE: recheck once a season — colours and the

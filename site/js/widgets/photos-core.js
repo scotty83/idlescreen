@@ -22,10 +22,12 @@ export function mapPhotos(digest) {
 //   curated  — optional { title, folder, every } for a built-in curated source
 //              (e.g. Landscapes): a fixed folder needing no user setup, so it
 //              ignores cfgKey and shows a neutral empty state, not a setup prompt.
+//   albumWord — what the source is called while the card waits for it
+//              ("your album", "your folder"); defaults to 'album'.
 // title is "Photos" for the user photo widgets so the dashboard card stays clean
 // (their descriptive picker/edit label lives in WIDGET_LABELS); a curated widget
 // carries its own title (e.g. "Landscapes").
-export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest, curated }) {
+export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest, curated, albumWord = 'album' }) {
   let sessionList = []; // most recent fetch, for the viewer to browse
   let sessionAt = 0; // when sessionList was last filled — its freshness, for the
                      // ambient manifest to decide whether to trust it or refetch
@@ -41,6 +43,11 @@ export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest
     // `every` is presentation (the rotation cadence) and stays out. This is what
     // keeps a cache from album A from painting under album B (store.js F09).
     cacheInputs: (cfg) => ({ album: curated ? curated.folder : (cfg?.[cfgKey]?.album ?? '') }),
+    // The status body's words (card.js showCardStatus). A user's source is
+    // named the way its Settings pane names it, an album or a folder; a
+    // curated one has nothing of the user's to name.
+    noun: 'photos',
+    settingLabel: (cfg) => (!curated && cfg?.[cfgKey]?.album ? `your ${albumWord}` : ''),
   };
 
   function render(el, vm, cfg) {

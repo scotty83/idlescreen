@@ -13,7 +13,12 @@ import { mapTennisEvent, mapTennis } from '../espn-scores.js';
 
 export { mapTennisEvent, mapTennis }; // single shared mapper (site fallback + worker digest + tests)
 
-export const meta = { id: 'tennis', title: 'Tennis', refreshMs: 5 * 60 * 1000 };
+export const meta = {
+  id: 'tennis', title: 'Tennis', refreshMs: 5 * 60 * 1000,
+  cacheInputs: null, // both tours' scoreboards, the same for every board
+  noun: 'scores',
+  settingLabel: () => '',
+};
 
 // ---------- one match, two renderings ----------
 //

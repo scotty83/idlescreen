@@ -32,14 +32,19 @@ import { dealColumns, gridStyle } from './columns.js';
 const TRAINS_ONE_COLUMN = 6;
 
 // `rows` is the FULL departure list's markup, built by the caller's own row
-// template — the overlay shows exactly the rows the card would, uncapped. The
-// strings are captured per render, so the tap-time snapshot is this render's.
+// template — the overlay shows exactly the rows the card would, uncapped. It is
+// what the card drew from, so it is also what the badge counts against.
+// `openRows`, when given, rebuilds that markup at the moment the board OPENS
+// (countdown.js): the minutes are counted again from each departure's own time
+// and a train that has left since the card last drew is not on the board. The
+// board is then a snapshot of that moment. `empty` is the line shown if every
+// train has gone by then, in the card's own wording for the data's age.
 // `alerts` are the card's banner alerts: each banner becomes a subview that
 // reads THAT alert full screen (header plus the digest's long description),
 // while every other tap on the card opens the schedule. An empty `rows` (no
 // departures, or a setup prompt) registers no schedule, so that card surface
 // stays inert while any banner on it still reads.
-export function wireTrainExpand(el, { title, note = '', rows, alerts = [] }) {
+export function wireTrainExpand(el, { title, note = '', rows, alerts = [], openRows = null, empty = 'No departures' }) {
   fitTrainRows(el);
   const hidden = rows.length - (el.querySelectorAll?.('.train').length ?? 0);
   setMoreBadge(el, hidden);
@@ -65,17 +70,23 @@ export function wireTrainExpand(el, { title, note = '', rows, alerts = [] }) {
     el,
     rows.length
       ? () => {
+          const list = openRows ? openRows() : rows;
+          // Every train left between the card's last draw and the tap: the
+          // grand column carries the card's own quiet line instead.
+          if (!list.length) {
+            return { title, note, bodyHtml: `<div class="trains trains--board trains--board--grand"><div class="empty">${escapeHtml(empty)}</div></div>` };
+          }
           // The board sizes to its content (Sean's pick, mockup A): up to six
           // trains fill one grand centered column; beyond that the same rows
-          // split into two balanced centered columns a step smaller. rows is
-          // snapshot-at-open, so the shape is fixed for the overlay's life.
-          const { columns, rows: perColumn } = dealColumns(rows.length, { fitsOneColumn: TRAINS_ONE_COLUMN });
+          // split into two balanced centered columns a step smaller. The list
+          // is snapshot-at-open, so the shape is fixed for the overlay's life.
+          const { columns, rows: perColumn } = dealColumns(list.length, { fitsOneColumn: TRAINS_ONE_COLUMN });
           const split = columns > 1;
           const cls = `trains trains--board trains--board--${split ? 'split' : 'grand'}`;
           // The grand column is a flex stack and never reads the property, so
           // the unsplit board goes out without it, as it always has.
           const style = split ? gridStyle('--board-rows', perColumn) : '';
-          return { title, note, bodyHtml: `<div class="${cls}"${style}>${rows.join('')}</div>` };
+          return { title, note, bodyHtml: `<div class="${cls}"${style}>${list.join('')}</div>` };
         }
       : null,
     { subviews },

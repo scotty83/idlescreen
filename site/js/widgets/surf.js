@@ -21,7 +21,13 @@ import { cardSize } from '../capacity.js';
 import { compass, fmtTemp, fmtWind, hourLabel, timeLabel } from './weather.js';
 import { snapVector, windQuality, writeProbe, spotKey, coord, MAX_SNAP_KM } from '../surf-gate.js';
 
-export const meta = { id: 'surf', title: 'Surf', refreshMs: 30 * 60 * 1000 };
+export const meta = {
+  id: 'surf', title: 'Surf', refreshMs: 30 * 60 * 1000,
+  // The spot is the board's location; units convert at render (see below).
+  cacheInputs: (cfg) => ({ lat: cfg?.loc?.lat ?? null, lon: cfg?.loc?.lon ?? null }),
+  noun: 'the surf forecast',
+  settingLabel: (cfg) => cfg?.loc?.label ?? '',
+};
 
 // Optional-by-construction readings, exactly as in weather.js: a vm cached by
 // an older build, or a partial API response, prints a dash rather than "NaN".

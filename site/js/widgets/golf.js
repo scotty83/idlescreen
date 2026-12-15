@@ -13,7 +13,12 @@ import { mapGolf } from '../espn-scores.js';
 
 export { mapGolf }; // single shared mapper (site fallback + worker digest + tests)
 
-export const meta = { id: 'golf', title: 'Golf', refreshMs: 5 * 60 * 1000 };
+export const meta = {
+  id: 'golf', title: 'Golf', refreshMs: 5 * 60 * 1000,
+  cacheInputs: null, // this week's PGA leaderboard, the same for every board
+  noun: 'the leaderboard',
+  settingLabel: () => '',
+};
 
 const FEED_URL = 'https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard';
 

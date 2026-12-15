@@ -8,9 +8,11 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { installLocalStorage } from './stubs/localstorage.js';
-import { buildCard } from '../site/js/card.js';
-import { cardRunner, drawCard, restoreCard, fetchFailed, fetchSettled, repaintCard } from '../site/js/cardrun.js';
-import { saveCache, loadCache, forgetCacheWrites } from '../site/js/store.js';
+import { buildCard, cardStatus, setCardConfigSource } from '../site/js/card.js';
+import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, repaintCard, tickCard, tickCards, settingOf } from '../site/js/cardrun.js';
+import { saveCache, loadCache, forgetCacheWrites, cacheFingerprint } from '../site/js/store.js';
+import { initExpand, setExpandSource, isExpandOpen, closeExpand } from '../site/js/expand.js';
+import { renderImageCard } from '../site/js/imageshow.js';
 import { isStripSourceStale, setStripSourceStale } from '../site/js/ambient.js';
 import { healthVector, resetWidgetHealth } from '../site/js/fleet.js';
 import { schedule } from '../site/js/scheduler.js';
@@ -19,7 +21,7 @@ import { schedule } from '../site/js/scheduler.js';
 // renderer draws `text`, and on a payload of the wrong shape writes half a
 // card and throws, the way a renderer meeting an upstream change does.
 const mod = {
-  meta: { id: 'lirr', title: 'LIRR' },
+  meta: { id: 'lirr', title: 'LIRR', noun: 'departures' },
   render(body, vm) {
     if (!Array.isArray(vm.rows)) {
       body.innerHTML = '<p class="half">';
@@ -32,11 +34,11 @@ const GOOD = { rows: ['8:01', '8:15'], updatedAt: 1_700_000_000 };
 const NEWER = { rows: ['9:01'] };
 const BROKEN = { departures: ['9:01'] }; // the upstream renamed its field
 
-function setup() {
+function setup({ widget = mod, fp = null, setting = '' } = {}) {
   document.body.innerHTML = '';
-  const card = buildCard(mod);
+  const card = buildCard(widget);
   document.body.appendChild(card);
-  const runner = cardRunner({ mod, card, fp: null, draw: (vm) => drawCard(card, mod, vm, {}) });
+  const runner = cardRunner({ mod: widget, card, fp, setting, draw: (vm, ctx) => drawCard(card, widget, vm, {}, ctx) });
   return { card, runner, body: card.querySelector('.card__body') };
 }
 const cached = () => loadCache('lirr')?.data;
@@ -121,11 +123,12 @@ describe('cardrun', () => {
       expect(runner.fetchedAt).toBe(0);
     });
 
-    it('saves nothing when there was never a good payload, and leaves the card marked', () => {
+    it('saves nothing when there was never a good payload, and says it could not load', () => {
       const { card, runner } = setup();
       expect(fetchSettled(runner, BROKEN, 'render')).toBe(false);
       expect(cached()).toBeUndefined();
-      expect(stale(card)).toBe(true);
+      expect(cardStatus(card)).toBe('failed');
+      expect(card.querySelector('.half')).toBeNull(); // the half-drawn body is gone
       expect(healthVector()).toBe('lirr=render');
     });
 
@@ -193,11 +196,11 @@ describe('cardrun', () => {
       expect(healthVector()).toBe('');
     });
 
-    it('reports a saved payload that will not draw, since nothing else would', () => {
+    it('reports a saved payload that will not draw, since nothing else would, and says so on the card', () => {
       saveCache('lirr', BROKEN, GOOD.updatedAt);
       const { card, runner } = setup();
       restoreCard(runner);
-      expect(stale(card)).toBe(true);
+      expect(cardStatus(card)).toBe('failed');
       expect(healthVector()).toBe('lirr=render');
     });
 
@@ -262,6 +265,402 @@ describe('cardrun', () => {
       runner.withheld = true;
       expect(repaintCard(runner)).toBe(false);
       expect(runner.withheld).toBe(false);
+    });
+  });
+
+  describe('a card with nothing it can truthfully draw', () => {
+    // 8:12 AM local, the mockups' "now".
+    const AT_812 = new Date(2026, 11, 15, 8, 12, 0).getTime();
+    const status = (card) => ({
+      head: card.querySelector('.card__status-head')?.textContent ?? null,
+      note: card.querySelector('.card__status-note')?.textContent ?? null,
+      stamp: card.querySelector('.card__stamp').hidden ? null : card.querySelector('.card__stamp').textContent,
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      setCardConfigSource(null);
+    });
+
+    it('waits with no saved payload: what it is loading, and for which setting', () => {
+      const { card, runner } = setup({ setting: 'Great Neck' });
+      restoreCard(runner);
+      expect(cardStatus(card)).toBe('waiting');
+      expect(status(card)).toEqual({ head: 'Loading departures', note: 'For Great Neck', stamp: null });
+      expect(stale(card)).toBe(false); // nothing on it to discount
+      expect(healthVector()).toBe(''); // waiting reports nothing
+    });
+
+    it('asks a label given as a function each time, so one named only after a load still shows', () => {
+      let name = '';
+      const { card, runner } = setup({ setting: () => name });
+      restoreCard(runner);
+      expect(status(card).note).toBeNull();
+      name = 'Great Neck';
+      restoreCard(runner);
+      expect(status(card).note).toBe('For Great Neck');
+    });
+
+    it('drops the second line when the widget names no setting', () => {
+      const { card, runner } = setup();
+      restoreCard(runner);
+      expect(status(card)).toEqual({ head: 'Loading departures', note: null, stamp: null });
+    });
+
+    it('waits rather than painting a payload saved for a different setting', () => {
+      saveCache('lirr', GOOD, GOOD.updatedAt, cacheFingerprint({ station: 'Babylon' }));
+      const { card, runner, body } = setup({ fp: cacheFingerprint({ station: 'Great Neck' }), setting: 'Great Neck' });
+      restoreCard(runner);
+      expect(body.textContent).not.toContain('8:01');
+      expect(cardStatus(card)).toBe('waiting');
+      expect(status(card).note).toBe('For Great Neck');
+    });
+
+    it('waits on an entry saved before the widget fingerprinted its cache', () => {
+      saveCache('lirr', GOOD, GOOD.updatedAt); // no fp: an older build wrote it
+      const { card, runner, body } = setup({ fp: cacheFingerprint({ station: 'Great Neck' }) });
+      restoreCard(runner);
+      expect(body.textContent).not.toContain('8:01');
+      expect(cardStatus(card)).toBe('waiting');
+    });
+
+    it('says a failed first fetch could not load, stamps the corner, and moves the time on each failure', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(AT_812);
+      const { card, runner } = setup({ setting: 'Great Neck' });
+      restoreCard(runner);
+      fetchFailed(runner);
+      expect(cardStatus(card)).toBe('failed');
+      expect(status(card)).toEqual({ head: 'Couldn\u2019t load departures', note: 'Last tried 8:12 AM. Retrying.', stamp: 'not loaded' });
+      expect(healthVector()).toBe('lirr=error');
+      expect(isStripSourceStale('lirr')).toBe(true);
+
+      vi.setSystemTime(AT_812 + 2 * 60 * 1000);
+      fetchFailed(runner);
+      expect(status(card).note).toBe('Last tried 8:14 AM. Retrying.');
+    });
+
+    it('prints the time on the board\'s 24-hour clock when it keeps one', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 11, 15, 20, 12, 0).getTime());
+      setCardConfigSource(() => ({ clock24: true }));
+      const { card, runner } = setup();
+      fetchFailed(runner);
+      expect(status(card).note).toBe('Last tried 20:12. Retrying.');
+    });
+
+    it('gives way to the card the moment a payload draws', () => {
+      const { card, runner, body } = setup({ setting: 'Great Neck' });
+      restoreCard(runner);
+      fetchFailed(runner);
+      fetchSettled(runner, GOOD, 'render');
+      expect(cardStatus(card)).toBeNull();
+      expect(card.querySelector('.card__status')).toBeNull();
+      expect(body.textContent).toBe('8:01 8:15');
+      expect(card.querySelector('.card__stamp').hidden).toBe(true);
+      expect(stale(card)).toBe(false);
+      expect(healthVector()).toBe('');
+    });
+
+    it('leaves a card that has drawn exactly as it was on a failed fetch', () => {
+      const { card, runner, body } = setup();
+      fetchSettled(runner, GOOD, 'render');
+      fetchFailed(runner);
+      expect(cardStatus(card)).toBeNull();
+      expect(body.textContent).toBe('8:01 8:15');
+      expect(stale(card)).toBe(true);
+      expect(card.querySelector('.card__stamp').textContent).toMatch(/^as of /);
+    });
+
+    it('says it could not load a fetched payload that will not draw with nothing behind it', () => {
+      const { card, runner } = setup();
+      restoreCard(runner);
+      expect(fetchSettled(runner, BROKEN, 'render')).toBe(false);
+      expect(status(card).head).toBe('Couldn\u2019t load departures');
+      expect(status(card).stamp).toBe('not loaded');
+      expect(healthVector()).toBe('lirr=render');
+    });
+
+    it('opens nothing when tapped, whatever a renderer that threw had registered', () => {
+      document.body.innerHTML = '<main id="grid"></main>';
+      const grid = document.querySelector('#grid');
+      initExpand(grid);
+      const opener = {
+        meta: { id: 'markets', title: 'Markets', noun: 'quotes' },
+        render(body, vm) {
+          setExpandSource(body, () => ({ title: 'Markets', bodyHtml: '<p>every quote</p>' }));
+          if (!vm.ok) throw new TypeError('shape changed');
+          body.textContent = 'quotes';
+        },
+      };
+      const card = buildCard(opener);
+      grid.appendChild(card);
+      const runner = cardRunner({ mod: opener, card, fp: null, draw: (vm, ctx) => drawCard(card, opener, vm, {}, ctx) });
+      fetchSettled(runner, { ok: false }, 'render');
+      expect(cardStatus(card)).toBe('failed');
+      expect(card.classList.contains('is-expandable')).toBe(false);
+      expect(card.getAttribute('role')).toBeNull();
+      card.click();
+      expect(isExpandOpen()).toBe(false);
+      closeExpand();
+    });
+
+    it('opens no image viewer from an image card in a status state', () => {
+      const opened = vi.fn();
+      const pic = {
+        meta: { id: 'art', title: 'Art', noun: 'artwork' },
+        render(body, vm) {
+          renderImageCard(body, { src: 'https://x.test/a.jpg', onOpen: opened });
+          if (!vm.ok) throw new TypeError('shape changed');
+        },
+      };
+      const { card, runner } = setup({ widget: pic });
+      fetchSettled(runner, { ok: false }, 'render');
+      expect(cardStatus(card)).toBe('failed');
+      card.click();
+      expect(opened).not.toHaveBeenCalled();
+    });
+
+    it('comes back from the screensaver in the state it was in', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(AT_812);
+      const { card, runner } = setup({ setting: 'Great Neck' });
+      restoreCard(runner);
+      runner.withheld = true;
+      expect(repaintCard(runner)).toBe(false);
+      expect(status(card)).toEqual({ head: 'Loading departures', note: 'For Great Neck', stamp: null });
+
+      fetchFailed(runner);
+      runner.withheld = true;
+      expect(repaintCard(runner)).toBe(false);
+      expect(status(card)).toEqual({ head: 'Couldn\u2019t load departures', note: 'Last tried 8:12 AM. Retrying.', stamp: 'not loaded' });
+    });
+
+    it('draws what it fetched behind the screensaver on return, under the mark that fetch earned', () => {
+      const { card, runner, body } = setup();
+      restoreCard(runner);
+      fetchSettled(runner, { ...GOOD, stale: true }, 'fetch'); // held for the strip, undrawn
+      expect(cardStatus(card)).toBe('waiting');
+      expect(repaintCard(runner)).toBe(true);
+      expect(cardStatus(card)).toBeNull();
+      expect(body.textContent).toBe('8:01 8:15');
+      expect(stale(card)).toBe(true);
+      expect(card.querySelector('.card__stamp').textContent).toMatch(/^as of /);
+    });
+
+    it('treats a payload held behind the screensaver as something to keep when the next fetch fails', () => {
+      const { card, runner, body } = setup();
+      restoreCard(runner);
+      fetchSettled(runner, GOOD, 'fetch');
+      fetchFailed(runner);
+      expect(healthVector()).toBe('lirr=error');
+      repaintCard(runner);
+      expect(cardStatus(card)).toBeNull();
+      expect(body.textContent).toBe('8:01 8:15');
+      expect(stale(card)).toBe(true); // the failure's mark, not a fresh card
+    });
+  });
+
+  describe('the draw context', () => {
+    const seen = [];
+    const ticking = {
+      meta: { id: 'njt', title: 'NJ Transit', noun: 'departures', tick: true },
+      render(body, vm, _cfg, ctx) {
+        seen.push(ctx);
+        if (!Array.isArray(vm.rows)) throw new TypeError('vm.rows is not iterable');
+        body.textContent = vm.rows.join(' ');
+      },
+    };
+    beforeEach(() => { seen.length = 0; setStripSourceStale('njt', false); });
+    afterEach(() => vi.useRealTimers());
+    const last = () => seen[seen.length - 1];
+
+    it('hands every renderer { nowMs, stale }, the current time unless the caller names one', () => {
+      const { card } = setup({ widget: ticking });
+      const before = Date.now();
+      drawCard(card, ticking, GOOD, {});
+      expect(last().nowMs).toBeGreaterThanOrEqual(before);
+      expect(last().stale).toBe(false);
+      drawCard(card, ticking, GOOD, {}, { nowMs: 1_783_000_000_000, stale: true });
+      expect(last()).toEqual({ nowMs: 1_783_000_000_000, stale: true });
+    });
+
+    it('says stale exactly when the card carries the stale mark', () => {
+      saveCache('njt', GOOD, GOOD.updatedAt);
+      const { card, runner } = setup({ widget: ticking });
+      const agrees = () => expect(last().stale).toBe(stale(card));
+
+      restoreCard(runner); // a boot from cache
+      expect(last().stale).toBe(true);
+      agrees();
+      fetchSettled(runner, NEWER, 'render'); // fresh
+      expect(last().stale).toBe(false);
+      agrees();
+      fetchSettled(runner, { ...GOOD, stale: true }, 'render'); // the worker's stale fallback
+      expect(last().stale).toBe(true);
+      agrees();
+      fetchSettled(runner, NEWER, 'render');
+      fetchFailed(runner); // a failed refresh, then the minute tick
+      tickCard(runner);
+      expect(last().stale).toBe(true);
+      agrees();
+      fetchSettled(runner, BROKEN, 'render'); // the fallback redraw of the good payload
+      expect(last().stale).toBe(true);
+      agrees();
+      fetchSettled(runner, GOOD, 'fetch'); // behind the screensaver, then back
+      repaintCard(runner);
+      expect(last().stale).toBe(false);
+      agrees();
+    });
+  });
+
+  describe('the minute tick', () => {
+    const draws = [];
+    const ticking = {
+      meta: { id: 'njt', title: 'NJ Transit', noun: 'departures', tick: true },
+      render(body, vm, _cfg, ctx) {
+        draws.push(ctx.nowMs);
+        if (vm.explode) throw new Error('renderer broke');
+        body.textContent = `${vm.rows.join(' ')} @${ctx.nowMs}`;
+      },
+    };
+    beforeEach(() => { draws.length = 0; setStripSourceStale('njt', false); });
+    afterEach(() => vi.useRealTimers());
+
+    it('redraws a tick card from its good payload at the new minute, and touches nothing else', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(1_783_000_000_000);
+      const { card, runner, body } = setup({ widget: ticking });
+      fetchSettled(runner, GOOD, 'render');
+      const storage = window.localStorage;
+      const writes = vi.spyOn(storage, 'setItem');
+      const savedBefore = storage.getItem('sgn.cache.njt');
+      const fetchedAt = runner.fetchedAt;
+      fetchFailed(runner); // dimmed, reported, strip-stale: the tick must keep all of it
+      const runSoon = vi.fn();
+      runner.runSoon = runSoon;
+
+      vi.setSystemTime(1_783_000_060_000);
+      expect(tickCard(runner)).toBe(true);
+      expect(draws.at(-1)).toBe(1_783_000_060_000);
+      expect(body.textContent).toBe('8:01 8:15 @1783000060000');
+      expect(writes).not.toHaveBeenCalled();
+      expect(storage.getItem('sgn.cache.njt')).toBe(savedBefore);
+      expect(stale(card)).toBe(true);
+      expect(card.querySelector('.card__stamp').textContent).toMatch(/^as of /);
+      expect(healthVector()).toBe('njt=error');
+      expect(isStripSourceStale('njt')).toBe(true);
+      expect(runner.fetchedAt).toBe(fetchedAt);
+      expect(runSoon).not.toHaveBeenCalled();
+    });
+
+    it('leaves a card without meta.tick alone', () => {
+      const { runner } = setup();
+      fetchSettled(runner, GOOD, 'render');
+      expect(tickCard(runner)).toBe(false);
+    });
+
+    it('skips a card in a status state', () => {
+      const { card, runner } = setup({ widget: ticking });
+      restoreCard(runner);
+      expect(tickCard(runner)).toBe(false);
+      fetchFailed(runner);
+      expect(tickCards([runner])).toBe(0);
+      expect(cardStatus(card)).toBe('failed');
+      expect(draws).toEqual([]);
+    });
+
+    it('sits the screensaver out', () => {
+      const { runner } = setup({ widget: ticking });
+      fetchSettled(runner, GOOD, 'render');
+      draws.length = 0;
+      expect(tickCards([runner], { ambient: true })).toBe(0);
+      expect(draws).toEqual([]);
+      expect(tickCards([runner], { ambient: false })).toBe(1);
+    });
+
+    it('contains a renderer that throws, and the rest of the board still ticks', () => {
+      const a = setup({ widget: ticking });
+      fetchSettled(a.runner, GOOD, 'render');
+      a.runner.good = { data: { explode: true }, t: 0 };
+      const other = { ...ticking, meta: { ...ticking.meta, id: 'path' } };
+      const card = buildCard(other);
+      document.body.appendChild(card);
+      const b = cardRunner({ mod: other, card, fp: null, draw: (vm, ctx) => drawCard(card, other, vm, {}, ctx) });
+      fetchSettled(b, NEWER, 'render');
+      expect(() => tickCards([a.runner, b])).not.toThrow();
+      expect(card.querySelector('.card__body').textContent).toMatch(/^9:01 @/);
+      expect(healthVector()).toBe(''); // a tick reports nothing, even a failed one
+    });
+  });
+
+  describe('settingOf', () => {
+    it('reads the widget\'s own label, and never throws', () => {
+      expect(settingOf({ meta: { settingLabel: (cfg) => cfg.loc.label } }, { loc: { label: 'Chicago' } })).toBe('Chicago');
+      expect(settingOf({ meta: {} }, {})).toBe('');
+      expect(settingOf({ meta: { settingLabel: (cfg) => cfg.loc.label } }, {})).toBe('');
+    });
+  });
+  describe('review fixes, 2026-12-15', () => {
+    // A countdown card whose renderer shows what the draw was told.
+    const ticker = {
+      meta: { id: 'bus', title: 'Express Bus', noun: 'arrivals', tick: true, refreshMs: 60_000 },
+      render(body, vm, _cfg, { stale }) { body.textContent = stale ? 'old' : 'fresh'; },
+    };
+
+    it('redraws a countdown card the moment a fetch failure turns its data old', () => {
+      const { runner, body } = setup({ widget: ticker });
+      fetchSettled(runner, { rows: [] }, 'render');
+      expect(body.textContent).toBe('fresh');
+      fetchFailed(runner);
+      expect(body.textContent).toBe('old');
+    });
+
+    it('does not redraw a card hidden behind the screensaver on a failure', () => {
+      const { runner, body } = setup({ widget: ticker });
+      fetchSettled(runner, { rows: [] }, 'render');
+      runner.withheld = true;
+      fetchFailed(runner);
+      expect(body.textContent).toBe('fresh');
+    });
+
+    it('repaints a countdown card that sat out a long screensaver as old data', () => {
+      const { card, runner, body } = setup({ widget: ticker });
+      fetchSettled(runner, { rows: [] }, 'render');
+      runner.withheld = true;
+      runner.fetchedAt = Date.now() - 8 * 3600 * 1000;
+      expect(repaintCard(runner)).toBe(true);
+      expect(body.textContent).toBe('old');
+      expect(stale(card)).toBe(false); // the mark is the fetch's to set
+    });
+
+    it('repaints one fetched moments ago as fresh', () => {
+      const { runner, body } = setup({ widget: ticker });
+      fetchSettled(runner, { rows: [] }, 'render');
+      runner.withheld = true;
+      repaintCard(runner);
+      expect(body.textContent).toBe('fresh');
+    });
+
+    it('names a waiting card once the widget can name its setting', async () => {
+      let name = '';
+      const widget = { ...mod, settingReady: async () => { name = 'Great Neck'; } };
+      const { card, runner, body } = setup({ widget, fp: 'x', setting: () => name });
+      restoreCard(runner);
+      expect(body.textContent).not.toContain('Great Neck');
+      nameSetting(runner, {});
+      await new Promise((r) => setTimeout(r, 0));
+      expect(cardStatus(card)).toBe('waiting');
+      expect(body.textContent).toContain('For Great Neck');
+    });
+
+    it('leaves a card that has drawn alone, and survives a list that will not load', async () => {
+      const widget = { ...mod, settingReady: async () => { throw new Error('offline'); } };
+      const { runner, body } = setup({ widget, fp: 'x' });
+      restoreCard(runner);
+      nameSetting(runner, {});
+      fetchSettled(runner, GOOD, 'render');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(body.textContent).toBe('8:01 8:15');
     });
   });
 });

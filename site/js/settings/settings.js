@@ -33,6 +33,7 @@ import { BSKY_API } from '../widgets/posts.js';
 import { OFFICES, zoneLabel, zonesByRegion } from '../widgets/worldclock.js';
 import { symbolKnown } from '../widgets/markets.js';
 import { stripData, stripHtml } from '../ambient.js';
+import { stripCaches } from '../stripcaches.js';
 import { registerSurface } from '../surfaces.js';
 
 // The two full-screen surfaces Settings puts up. Both are built on demand and
@@ -1309,8 +1310,10 @@ async function openSsPreview(source) {
   // Faithful preview: include the info strip exactly as ambient renders it
   // (from the live widget caches) whenever the toggle is on.
   const stripPart = state.cfg.screensaver?.strip === false ? '' : (() => {
-    const caches = {};
-    for (const id of ['weather', 'lirr', 'mnr', 'njt']) caches[id] = loadCache(id)?.data;
+    // Through the sources' fingerprints (stripcaches.js), against the config
+    // being edited: a station changed in this session has nothing saved yet,
+    // so the preview leaves it out, as the board's own strip will.
+    const caches = stripCaches(state.cfg);
     const showTime = !['clock', 'worldclocks', 'clockrow'].includes(source);
     return `<div class="strip">${stripHtml(stripData(caches, state.cfg), new Date(), { showTime })}</div>`;
   })();

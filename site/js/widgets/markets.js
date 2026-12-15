@@ -9,7 +9,15 @@ import { fitList, cardSize } from '../capacity.js';
 import { setExpandSource, OVERLAY_BODY_H } from '../expand.js';
 import { dealColumns, gridStyle } from '../columns.js';
 
-export const meta = { id: 'markets', title: 'Markets', refreshMs: 5 * 60 * 1000 };
+export const meta = {
+  id: 'markets', title: 'Markets', refreshMs: 5 * 60 * 1000,
+  // The tickers are the request. Their ORDER is not: the card and its tap view
+  // put the saved quotes in the configured order when they draw
+  // (orderBySymbols), so a reorder keeps the quotes it already has.
+  cacheInputs: (cfg) => ({ symbols: [...(cfg?.markets?.symbols ?? [])].sort() }),
+  noun: 'quotes',
+  settingLabel: (cfg) => (cfg?.markets?.symbols?.length ? 'your tickers' : ''),
+};
 
 // Normalizes a series into [x, y] points spanning w×h (padding baked in).
 function sparkPts(values, w, h) {

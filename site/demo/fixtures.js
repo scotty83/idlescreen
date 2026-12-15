@@ -5,7 +5,10 @@
 // this plus their `min` (lirr min 8 -> +480s, njt min 12 -> +720s), and the news
 // / posts fixtures use it as their `nowMs`. Consumers that derive a countdown
 // from absolute times (see stripData in ambient.js) must pass this as "now",
-// otherwise every demo departure reads as long past.
+// otherwise every demo departure reads as long past. The transit boards count
+// their minutes at render and drop departed rows (countdown.js), so each
+// transit fixture carries it as `demoNowMs`, which those renderers count from
+// in place of the clock.
 export const DEMO_NOW_MS = 1783000000000;
 
 export const DEMO_VMS = {
@@ -74,6 +77,7 @@ export const DEMO_VMS = {
   // tallest card at every size instead of running out of data after 3 rows.
   // The first rows stay put: the ambient strip test pins their minutes.
   lirr: {
+    demoNowMs: DEMO_NOW_MS,
     alerts: [{ header: 'Port Washington Branch trains may be delayed up to 15 minutes due to switch trouble at Woodside.' }],
     departures: [
       { min: 8, t: 1783000480, dest: 'Port Washington', branch: 'Port Washington', track: '17', trainNum: '706' },
@@ -91,6 +95,7 @@ export const DEMO_VMS = {
     ],
   },
   mnr: {
+    demoNowMs: DEMO_NOW_MS,
     alerts: [],
     departures: [
       { min: 6, t: 1783000360, dest: 'Southeast', branch: 'Harlem', track: null },
@@ -108,6 +113,7 @@ export const DEMO_VMS = {
     ],
   },
   njt: {
+    demoNowMs: DEMO_NOW_MS,
     updatedAt: 0,
     stale: false,
     alerts: [{ header: 'Northeast Corridor trains subject to 10-15 minute delays due to Amtrak signal issues.' }],
@@ -130,6 +136,7 @@ export const DEMO_VMS = {
     ],
   },
   amtrak: {
+    demoNowMs: DEMO_NOW_MS,
     station: 'NYP', updatedAt: 1783000000, stale: false,
     alerts: [{ header: 'Northeast Regional trains are operating with reduced frequency this weekend due to track work south of Philadelphia.' }],
     departures: [
@@ -160,6 +167,7 @@ export const DEMO_VMS = {
     ],
   },
   path: {
+    demoNowMs: DEMO_NOW_MS,
     station: '33S',
     sections: [
       {
@@ -174,6 +182,7 @@ export const DEMO_VMS = {
     ],
   },
   ferry: {
+    demoNowMs: DEMO_NOW_MS,
     landing: '17',
     landingName: 'East 34th Street',
     departures: [
@@ -198,9 +207,10 @@ export const DEMO_VMS = {
     def: 'The pleasant, earthy smell that follows rain on dry ground.',
     ex: 'The first storm of the season filled the street with petrichor.',
   },
-  bus: { configured: true, stops: [
+  bus: { demoNowMs: DEMO_NOW_MS, configured: true, stops: [
     { id: '550789', route: 'QM24', name: 'Madison Av / E 34 St', arrivals: [
-      { dest: 'Wall St', min: 8, distance: '' }, { dest: 'Wall St', min: 21, distance: '' } ] } ] },
+      { dest: 'Wall St', at: 1783000480, min: 8, distance: '' },
+      { dest: 'Wall St', at: 1783001260, min: 21, distance: '' } ] } ] },
   sports: {
     rows: [
       { lg: 'mlb', abbr: 'NYM', name: 'Mets', record: '48-37', state: 'in', line: '3-2 vs ATL · Bot 7th', logo: 'https://a.espncdn.com/i/teamlogos/mlb/500-dark/nym.png', lastLine: 'L 3-9 vs TOR · Final' },

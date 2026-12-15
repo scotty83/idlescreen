@@ -9,7 +9,12 @@ import { setExpandSource } from '../expand.js';
 // `daily` schedules the refresh against the local calendar (next midnight), not
 // 24h from the last fetch, so a board left on across midnight rolls to the new
 // day's events instead of the nightly reload being the only thing that does.
-export const meta = { id: 'history', title: 'This Day in History', refreshMs: 24 * 60 * 60 * 1000, daily: true };
+export const meta = {
+  id: 'history', title: 'This Day in History', refreshMs: 24 * 60 * 60 * 1000, daily: true,
+  cacheInputs: null, // the date is the only input, and it is not config
+  noun: 'today’s events',
+  settingLabel: () => '',
+};
 
 // Whether any event drawn in the body lost words to its line clamp. A clamped
 // box keeps its unclamped content height as scrollHeight, so a cut row reads

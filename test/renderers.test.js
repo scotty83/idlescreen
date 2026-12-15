@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { DEMO_VMS } from '../site/demo/fixtures.js';
+import { DEMO_VMS, DEMO_NOW_MS } from '../site/demo/fixtures.js';
 import * as weather from '../site/js/widgets/weather.js';
 import * as subway from '../site/js/widgets/subway.js';
 import * as lirr from '../site/js/widgets/lirr.js';
@@ -51,6 +51,10 @@ import { chaikin } from '../site/js/util.js';
 
 const CFG = { name: 'Sean' };
 const el = () => document.createElement('div');
+// The transit boards count their minutes from the render context and leave out
+// departed trains (countdown.js). The hand-built vms below are stamped around
+// the demo instant, so they render a minute before it.
+const AT_DEMO = { nowMs: DEMO_NOW_MS - 60_000 };
 
 describe('normalizeSymbol (ticker entry)', () => {
   it('maps a £ prefix to the LSE .L suffix (UK-user notation)', () => {
@@ -516,12 +520,12 @@ describe('widget renderers', () => {
   it('lirr rows tag their terminal only when both origins are shown', () => {
     const vm = { departures: [{ t: 1783000000, min: 5, dest: 'Mineola', origin: 'gct', branch: 'Hempstead', track: null }] };
     const both = el();
-    lirr.render(both, vm, { ...CFG, lirr: { dest: '102', origin: 'both' } });
+    lirr.render(both, vm, { ...CFG, lirr: { dest: '102', origin: 'both' } }, AT_DEMO);
     expect(both.querySelector('.train__line').textContent).toContain('GCT · ');
     // The terminal tag stays ahead of the line chip: "GCT · Hempstead · 8:46 PM".
     expect(both.querySelector('.train__line').textContent).toMatch(/^GCT · Hempstead · \d{1,2}:\d{2}/);
     const single = el();
-    lirr.render(single, vm, { ...CFG, lirr: { dest: '102', origin: 'gct' } });
+    lirr.render(single, vm, { ...CFG, lirr: { dest: '102', origin: 'gct' } }, AT_DEMO);
     expect(single.querySelector('.train__line').textContent).not.toContain('GCT · ');
   });
 
@@ -546,7 +550,7 @@ describe('widget renderers', () => {
     for (const [mod, key] of [[lirr, 'lirr'], [mnr, 'mnr']]) {
       const host = el();
       const vm = { departures: [{ t: 1783000000, min: 5, dest: 'Mineola', branch: '', track: null }] };
-      mod.render(host, vm, { ...CFG, [key]: { dest: '102', origin: 'penn' } });
+      mod.render(host, vm, { ...CFG, [key]: { dest: '102', origin: 'penn' } }, AT_DEMO);
       expect(host.querySelector('.train__linechip')).toBeNull();
       // No stray leading "· " — an unnamed branch leaves just the time.
       expect(host.querySelector('.train__line').textContent).toMatch(/^\d{1,2}:\d{2}\s?[AP]M$/);
@@ -555,7 +559,7 @@ describe('widget renderers', () => {
 
   it('an unmapped line keeps its plain name (no chip) so new branches still read', () => {
     const host = el();
-    mnr.render(host, { departures: [{ t: 1783000000, min: 5, dest: 'New London', branch: 'Shore Line East', track: null }] }, CFG);
+    mnr.render(host, { departures: [{ t: 1783000000, min: 5, dest: 'New London', branch: 'Shore Line East', track: null }] }, CFG, AT_DEMO);
     expect(host.querySelector('.train__linechip')).toBeNull();
     expect(host.querySelector('.train__line').textContent).toMatch(/^Shore Line East · \d{1,2}:\d{2}/);
   });
@@ -576,12 +580,12 @@ describe('widget renderers', () => {
   it('njt keeps the chip ahead of the time and the status behind it', () => {
     const base = { min: 12, time: 1783000720, dest: 'Trenton', line: 'Northeast Corridor Line', track: '3' };
     const withStatus = el();
-    njt.render(withStatus, { trains: [{ ...base, status: 'BOARDING' }], alerts: [] }, CFG);
+    njt.render(withStatus, { trains: [{ ...base, status: 'BOARDING' }], alerts: [] }, CFG, AT_DEMO);
     expect(withStatus.querySelector('.train__line').textContent).toMatch(
       /^Northeast Corridor · \d{1,2}:\d{2}\s?[AP]M · BOARDING$/,
     );
     const noStatus = el();
-    njt.render(noStatus, { trains: [{ ...base, status: '' }], alerts: [] }, CFG);
+    njt.render(noStatus, { trains: [{ ...base, status: '' }], alerts: [] }, CFG, AT_DEMO);
     expect(noStatus.querySelector('.train__line').textContent).toMatch(
       /^Northeast Corridor · \d{1,2}:\d{2}\s?[AP]M$/,
     );
@@ -589,11 +593,11 @@ describe('widget renderers', () => {
 
   it('njt falls back to plain text for a line string it does not know, and drops an empty one', () => {
     const unknown = el();
-    njt.render(unknown, { trains: [{ min: 4, time: 1783000000, dest: 'Princeton', line: 'Princeton Dinky', track: null, status: '' }], alerts: [] }, CFG);
+    njt.render(unknown, { trains: [{ min: 4, time: 1783000000, dest: 'Princeton', line: 'Princeton Dinky', track: null, status: '' }], alerts: [] }, CFG, AT_DEMO);
     expect(unknown.querySelector('.train__linechip')).toBeNull();
     expect(unknown.querySelector('.train__line').textContent).toMatch(/^Princeton Dinky · \d{1,2}:\d{2}/);
     const nameless = el();
-    njt.render(nameless, { trains: [{ min: 4, time: 1783000000, dest: 'Princeton', line: '', track: null, status: 'DELAYED' }], alerts: [] }, CFG);
+    njt.render(nameless, { trains: [{ min: 4, time: 1783000000, dest: 'Princeton', line: '', track: null, status: 'DELAYED' }], alerts: [] }, CFG, AT_DEMO);
     expect(nameless.querySelector('.train__linechip')).toBeNull();
     // No stray leading "· " when the feed omits the line name.
     expect(nameless.querySelector('.train__line').textContent).toMatch(/^\d{1,2}:\d{2}\s?[AP]M · DELAYED$/);
@@ -626,7 +630,7 @@ describe('widget renderers', () => {
   it('mnr slices departures to card capacity like lirr (regression)', () => {
     const card = mountCard(mnr, { w: 3, h: 2 });
     const many = { departures: Array.from({ length: 12 }, (_, i) => ({ min: i + 2, t: 1783000000 + i * 300, dest: `D${i}`, branch: 'Harlem', track: null })) };
-    mnr.render(card.querySelector('.card__body'), many, CFG);
+    mnr.render(card.querySelector('.card__body'), many, CFG, AT_DEMO);
     expect(card.querySelectorAll('.train').length).toBe(2); // itemCapacity('mnr', 3, 2)
     card.remove();
   });
@@ -648,7 +652,7 @@ describe('widget renderers', () => {
     for (const [id, mod] of [['lirr', lirr], ['mnr', mnr], ['njt', njt], ['amtrak', amtrak], ['ferry', ferry]]) {
       for (const [w, h, want] of [[6, 3, 4], [6, 4, 5], [6, 6, 9], [6, 8, 12]]) {
         const card = mountCard(mod, { w, h });
-        mod.render(card.querySelector('.card__body'), structuredClone(vms[id]), CFG);
+        mod.render(card.querySelector('.card__body'), structuredClone(vms[id]), CFG, AT_DEMO);
         expect(card.querySelectorAll('.train').length, `${id} ${w}x${h}`).toBe(want);
         card.remove();
       }
@@ -662,13 +666,13 @@ describe('widget renderers', () => {
       { dir: 'ToNY', label: 'To New York', rows: [{ min: 4, t: 1783000240, dest: '33rd Street', colors: [] }] },
       { dir: 'ToNJ', label: 'To New Jersey', rows: [{ min: 3, t: 1783000180, dest: 'Journal Square', colors: [] }] },
     ] };
-    pathw.render(body, vmBoth, {});
+    pathw.render(body, vmBoth, {}, AT_DEMO);
     expect(body.querySelector('.path-section__label')).toBeNull();
     expect(body.textContent).toContain('To NJ ·');
     // Sorted by time across directions: the sooner NJ-bound train leads.
     expect(body.querySelector('.train__dest').textContent).toContain('Journal Square');
     applyCardRect(card, { w: 6, h: 4 });
-    pathw.render(body, vmBoth, {});
+    pathw.render(body, vmBoth, {}, AT_DEMO);
     expect(body.querySelectorAll('.path-section__label')).toHaveLength(2);
     card.remove();
   });

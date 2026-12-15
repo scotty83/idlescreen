@@ -25,8 +25,13 @@ const overlay = () => document.querySelector('#expand-view');
 const railBoard = (widget, renderFn, vm, cfg = {}, [w, h] = [3, 2]) =>
   mountBoard(MODS[widget], { rect: { w, h }, vm, cfg, render: renderFn });
 
+// The boards count minutes from each train's own time at render and leave out
+// trains that have gone (countdown.js), so the fixtures sit ahead of the clock.
+const NOW = Math.floor(Date.now() / 1000);
+const ahead = (min) => NOW + min * 60;
+
 const lirrDep = (i) => ({
-  t: 1000 + i * 600, min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
+  t: ahead(10 + i * 10), min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
   branch: 'Babylon', routeId: '1', trainNum: String(100 + i),
   track: i === 0 ? '18' : null, origin: 'penn',
 });
@@ -149,7 +154,7 @@ describe('rail +N badge and whole-card expand', () => {
     // so the card carrying one pays a wider column while it is on the board —
     // and only then. (Same mechanism the 99+ cap era used for the plus.)
     const vm = lirrVm(2);
-    vm.departures[1].min = 120;
+    vm.departures[1].t = ahead(120);
     const { card } = railBoard('lirr', renderLirr, vm);
     expect(card.querySelectorAll('.train__min span')[1].textContent).toBe('120');
     expect(card.querySelector('.trains').classList.contains('trains--widemin')).toBe(true);
@@ -235,7 +240,7 @@ describe('rail +N badge and whole-card expand', () => {
 describe('rail +N on the other boards', () => {
   const njtVm = (n) => ({
     trains: Array.from({ length: n }, (_, i) => ({
-      time: 1000 + i * 600, min: 10 + i * 10, dest: `Dest ${i}`, line: 'NEC',
+      time: ahead(10 + i * 10), min: 10 + i * 10, dest: `Dest ${i}`, line: 'NEC',
       track: null, status: '',
     })),
     alerts: [{ header: 'Track work this weekend.' }],
@@ -253,7 +258,7 @@ describe('rail +N on the other boards', () => {
 
   it('Metro-North: badge and full board', () => {
     const vm = { departures: Array.from({ length: 5 }, (_, i) => ({
-      t: 1000 + i * 600, min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
+      t: ahead(10 + i * 10), min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
       branch: 'Harlem', routeId: '2', track: null,
     })), destName: 'Southeast' };
     const { card } = railBoard('mnr', renderMnr, vm);
@@ -273,11 +278,11 @@ describe('rail +N on the other boards', () => {
     })),
   });
   const mnrVm = (n) => ({ departures: Array.from({ length: n }, (_, i) => ({
-    t: 1000 + i * 600, min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
+    t: ahead(10 + i * 10), min: 10 + i * 10, dest: `Stop ${i}`, destId: String(i),
     branch: 'Harlem', routeId: '2', track: null,
   })), destName: 'Southeast' });
   const ferryVm = (n) => ({ landingName: 'Wall St/Pier 11', departures: Array.from({ length: n }, (_, i) => ({
-    t: 1000 + i * 600, min: 10 + i * 10, dest: `Landing ${i}`, route: null,
+    t: ahead(10 + i * 10), min: 10 + i * 10, dest: `Landing ${i}`, route: null,
   })) });
   const BOARDS = [
     ['lirr', lirr, lirrVm, 'LIRR'],
@@ -309,7 +314,7 @@ describe('rail +N on the other boards', () => {
 
   it('Ferry: badge and full board', () => {
     const vm = { landingName: 'Wall St/Pier 11', departures: Array.from({ length: 5 }, (_, i) => ({
-      t: 1000 + i * 600, min: 10 + i * 10, dest: `Landing ${i}`, route: null,
+      t: ahead(10 + i * 10), min: 10 + i * 10, dest: `Landing ${i}`, route: null,
     })) };
     const { card } = railBoard('ferry', renderFerry, vm);
     expect(card.querySelector('.card__more').textContent).toBe('+3');

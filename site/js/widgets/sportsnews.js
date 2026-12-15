@@ -4,8 +4,31 @@
 // through the Worker's whitelist proxy.
 import { renderHeadlines, fetchHeadlines } from './newscore.js';
 import { viaSettings } from '../util.js';
+import { settingName } from '../card.js';
 
-export const meta = { id: 'sportsnews', title: 'Sports News', refreshMs: 10 * 60 * 1000 };
+export const meta = {
+  id: 'sportsnews', title: 'Sports News', refreshMs: 10 * 60 * 1000,
+  // Everything fetchData reads: the outlets, the sport chips, the switch, and
+  // with the switch on, the teams it resolves into feeds and a filter.
+  cacheInputs: (cfg) => {
+    const only = cfg?.sportsnews?.onlyMyTeams === true;
+    return {
+      sources: outletIds(cfg),
+      sports: cfg?.sportsnews?.sports ?? [],
+      onlyMyTeams: only,
+      teams: only ? (cfg?.sports?.teams ?? []).map(({ lg, id }) => ({ lg, id })) : [],
+    };
+  },
+  noun: 'headlines',
+  settingLabel: (cfg) => (cfg?.sportsnews?.onlyMyTeams && cfg?.sports?.teams?.length
+    ? 'your teams'
+    : settingName(outletIds(cfg).map((id) => SOURCE_BY_ID[id]?.[1]), 'sources')),
+};
+
+// The outlets the card reads: the picked ones, else the default set.
+function outletIds(cfg) {
+  return cfg?.sportsnews?.sources?.length ? cfg.sportsnews.sources : DEFAULT_SPORTS_SOURCES;
+}
 
 // [id, label, kind, url-or-proxy-id, scope]
 //
@@ -152,7 +175,7 @@ async function followedTeams(cfg, net) {
 }
 
 export async function fetchData(cfg, net) {
-  const outlets = cfg?.sportsnews?.sources?.length ? cfg.sportsnews.sources : DEFAULT_SPORTS_SOURCES;
+  const outlets = outletIds(cfg);
   // The roster read only happens for a board that both follows teams AND has
   // the switch on, so an unfiltered card costs exactly what Markets News costs.
   const { phrases, leagues } = cfg?.sportsnews?.onlyMyTeams

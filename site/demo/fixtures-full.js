@@ -185,6 +185,7 @@ export function fullVMs(cfg = null) {
 
   // PATH: the shipped fixture carries 3 rows, too few for a tall card.
   vms.path = {
+    demoNowMs: DEMO_NOW_MS,
     station: '33S',
     sections: [{
       dir: 'ToNJ', label: 'To New Jersey',
@@ -195,10 +196,13 @@ export function fullVMs(cfg = null) {
 
   // Express bus: every configured leg, three arrivals each (the renderer's max).
   vms.bus = {
+    demoNowMs: DEMO_NOW_MS,
     configured: true,
     stops: legs.map((l, i) => ({
       id: l.stopId, route: l.route, name: l.stopName,
-      arrivals: [8, 21, 34].map((min) => ({ dest: i ? 'Midtown' : 'Wall St', min: min + i * 3, distance: '' })),
+      arrivals: [8, 21, 34].map((min) => ({
+        dest: i ? 'Midtown' : 'Wall St', at: DEMO_NOW_MS / 1000 + (min + i * 3) * 60, min: min + i * 3, distance: '',
+      })),
     })),
   };
 

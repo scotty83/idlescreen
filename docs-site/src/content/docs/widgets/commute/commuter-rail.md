@@ -13,6 +13,11 @@ full alert text.
   **both** — with each train tagged by terminal when you choose both.
 - **Metro-North** departs from **Grand Central**.
 
+The minutes count down between refreshes. If the card can't refresh, it dims
+and keeps counting from each train's departure time, removing trains that have
+left. When none are left, it shows **No current times** until the data comes
+back.
+
 **Tap the card** for the full board — every fetched departure, not just what
 fits.
 

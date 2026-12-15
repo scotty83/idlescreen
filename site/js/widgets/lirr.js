@@ -13,10 +13,23 @@ import { WORKER_URL } from '../env.js';
 import { cardAlerts, renderAlertRows } from '../transit-alerts.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
+import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
 
 // Title is just "LIRR" — terminal context lives in settings copy and the
 // short title leaves the corner note room to breathe.
-export const meta = { id: 'lirr', title: 'LIRR', refreshMs: 60 * 1000 };
+export const meta = {
+  id: 'lirr', title: 'LIRR', refreshMs: 60 * 1000,
+  // Countdowns are derived at render (countdown.js), so the runtime redraws the
+  // last payload every minute to move them and retire departed trains.
+  tick: true,
+  // Terminal and stops-at pick decide which trains are fetched; the alerts
+  // toggle decides whether the digest is fetched at all.
+  cacheInputs: (cfg) => ({ origin: cfg?.lirr?.origin ?? 'penn', dest: cfg?.lirr?.dest ?? '', alerts: cfg?.lirr?.alerts !== false }),
+  noun: 'departures',
+  // The stops-at station, named as Settings lists it. The list loads with the
+  // first fetch, so before then there is nothing to name.
+  settingLabel: (cfg) => stationsCache?.find((s) => s.id === cfg?.lirr?.dest)?.name ?? '',
+};
 
 // Terminals: LIRR static GTFS stop id + TrainTime station code + row tag.
 export const ORIGINS = Object.freeze({
@@ -26,7 +39,7 @@ export const ORIGINS = Object.freeze({
 export const PENN_STOP_ID = ORIGINS.penn.stopId;
 export const activeOrigins = (origin) => (origin === 'both' ? ['penn', 'gct'] : [origin === 'gct' ? 'gct' : 'penn']);
 
-export function render(el, vm, cfg) {
+export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   if (vm.needsStation) {
     setCardNote(el, null);
     el.classList.remove('has-alerts');
@@ -52,7 +65,10 @@ export function render(el, vm, cfg) {
             </div>
             ${d.track ? `<span class="train__track">Track ${escapeHtml(d.track)}</span>` : ''}
           </div>`;
-  const rows = vm.departures.map(row);
+  // Minutes from each train's own time, departed trains left out (countdown.js).
+  const clock = countFrom(vm, nowMs);
+  const rowsAt = (nowSec) => liveDepartures(vm.departures, { nowSec, stale }).map(row);
+  const rows = rowsAt(clock.nowSec);
   // Banners are not pre-charged a row: a 72px banner charged as a 61px row
   // under-filled the card for years (backlog 23b). The full promise renders
   // and fitTrainRows sheds what measurement says cannot fit, into the pill.
@@ -63,10 +79,13 @@ export function render(el, vm, cfg) {
     draw: (n) => {
       el.innerHTML = renderAlertRows(vm.alerts?.map((a) => ({ ...a, routes: [] })) ?? []) + '<div class="trains">' + (rows.length
         ? rows.slice(0, n).join('')
-        : '<div class="empty">No departures</div>') + '</div>';
+        : emptyLine(stale)) + '</div>';
     },
   });
-  wireTrainExpand(el, { title: meta.title, note, rows, alerts: vm.alerts ?? [] });
+  wireTrainExpand(el, {
+    title: meta.title, note, rows, alerts: vm.alerts ?? [],
+    openRows: () => rowsAt(openSec(clock)), empty: emptyText(stale),
+  });
 }
 
 const FEED_URL = 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/lirr%2Fgtfs-lirr';
@@ -131,6 +150,7 @@ export function mapLirr(decoded, trackJson, cfgLirr, nowSec, stationNames = {}) 
     const trainNum = trainNumFromTripId(trip.tripId);
     departures.push({
       t,
+      // The fetch-time reading. The card counts from `t` (countdown.js).
       min: Math.max(1, Math.round((t - nowSec) / 60)),
       dest: stationNames[destId] ?? destId,
       destId,
@@ -194,6 +214,7 @@ export function mapTrainTime(perOrigin, cfgLirr, nowSec, stations = []) {
       const last = byTt[stops[stops.length - 1]];
       departures.push({
         t: a.time,
+        // The fetch-time reading. The card counts from `t` (countdown.js).
         min: Math.max(1, Math.round((a.time - nowSec) / 60)),
         dest: last?.name ?? stops[stops.length - 1],
         destId: last?.id ?? '',
@@ -265,6 +286,8 @@ export async function fetchData(cfg, net) {
 }
 
 let stationsCache = null;
+// The station list is what names the card's setting (meta.settingLabel).
+export const settingReady = (net) => loadStations(net);
 async function loadStations(net) {
   if (!stationsCache) {
     try {

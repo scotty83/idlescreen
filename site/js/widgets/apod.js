@@ -7,7 +7,12 @@ import { escapeHtml } from '../util.js';
 import { WORKER_URL } from '../env.js';
 import { clearImageCard, openImageViewer, renderImageCard } from '../imageshow.js';
 
-export const meta = { id: 'apod', title: 'NASA Daily Photo', refreshMs: 30 * 60 * 1000 };
+export const meta = {
+  id: 'apod', title: 'NASA Daily Photo', refreshMs: 30 * 60 * 1000,
+  cacheInputs: null, // one photo a day for every board
+  noun: 'today’s photo',
+  settingLabel: () => '',
+};
 
 export function render(el, vm, cfg) {
   const p = vm.photo;

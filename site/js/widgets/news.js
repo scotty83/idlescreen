@@ -5,9 +5,20 @@
 
 import { renderHeadlines, fetchHeadlines } from './newscore.js';
 import { viaSettings } from '../util.js';
+import { settingName } from '../card.js';
 export { parseRss, mergeNews, ageLabel } from './newscore.js'; // preserve existing test imports
 
-export const meta = { id: 'news', title: 'Headlines', refreshMs: 10 * 60 * 1000 };
+export const meta = {
+  id: 'news', title: 'Headlines', refreshMs: 10 * 60 * 1000,
+  cacheInputs: (cfg) => ({ sources: sourceIds(cfg) }),
+  noun: 'headlines',
+  settingLabel: (cfg) => settingName(sourceIds(cfg).map((id) => SOURCE_BY_ID[id]?.[1]), 'sources'),
+};
+
+// The feeds the card reads: the picked ones, else NYT Top Stories.
+function sourceIds(cfg) {
+  return cfg?.news?.sources?.length ? cfg.news.sources : ['nyt-home'];
+}
 
 // id -> [label, kind, url-or-proxy-id, scope]
 export const NEWS_SOURCES = [
@@ -27,6 +38,5 @@ export function render(el, vm, _cfg) {
 }
 
 export async function fetchData(cfg, net) {
-  const ids = cfg.news?.sources?.length ? cfg.news.sources : ['nyt-home'];
-  return fetchHeadlines(ids, SOURCE_BY_ID, net);
+  return fetchHeadlines(sourceIds(cfg), SOURCE_BY_ID, net);
 }

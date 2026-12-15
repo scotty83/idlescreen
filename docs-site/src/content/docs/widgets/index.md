@@ -34,6 +34,21 @@ A card that can't refresh dims slightly and shows "as of …" with the time of
 its last good data, then recovers when its source does. A failed feed never
 leaves an empty card.
 
+## While a card loads
+
+A card only shows data fetched for its current settings. Right after a card
+is added, or after a change to the setting it loads for (a station, a
+location, tickers, sources), it shows "Loading …" and the setting it is
+loading for, for example "Loading departures, For Great Neck", until the
+first data arrives. Data saved for the previous setting is not shown in the
+meantime.
+
+If that first load fails and the card has nothing saved for its current
+settings, it shows "Couldn't load …" with the time of the last attempt, and
+"not loaded" in the top-right corner. The card keeps retrying on its own and
+fills in as soon as a load succeeds. Tapping a card in either state does
+nothing.
+
 ## Cards that require a choice
 
 A few widgets require a choice before they can show data — a station, a

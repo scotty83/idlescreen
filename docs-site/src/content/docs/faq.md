@@ -42,6 +42,16 @@ The card's data source didn't answer on the last refresh, so the card shows
 its most recent good data, stamped with its age, instead of going blank. No
 action is needed; it recovers when the source does.
 
+## A card says "Loading …" or "Couldn't load …"
+
+"Loading …" appears on a card that was just added, or whose setting was just
+changed, until its first data arrives. "Couldn't load …", with "not loaded" in
+the corner, means that first load failed and the card has nothing saved for
+its current settings. The line underneath gives the time of the last attempt.
+No action is needed; the card retries on its own and fills in when its source
+answers. If it stays this way, check the card's settings, then the board's
+network connection.
+
 ## Do I need an account?
 
 No. There are no accounts anywhere in idlescreen. The configuration lives on

@@ -11,10 +11,32 @@ import { renderAlertRows } from '../transit-alerts.js';
 import { lineChip, metaLine } from '../lines.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
+import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
 
-export const meta = { id: 'njt', title: 'NJ Transit', refreshMs: 2 * 60 * 1000 };
+export const meta = {
+  id: 'njt', title: 'NJ Transit', refreshMs: 2 * 60 * 1000,
+  // Countdowns are derived at render (countdown.js); the runtime redraws the
+  // last payload every minute to move them.
+  tick: true,
+  // The line filter runs inside fetchData (mapNjt), and the alerts toggle
+  // decides whether the payload keeps its alerts, so both shape what is saved.
+  cacheInputs: (cfg) => ({ lines: [...(cfg?.njt?.lines ?? [])], alerts: cfg?.njt?.alerts !== false }),
+  noun: 'departures',
+  // The board is pinned to Penn Station; the card's corner note says the same.
+  settingLabel: () => 'Penn Station',
+};
 
-export function render(el, vm, _cfg) {
+// NJT times are static schedule stamps, not live predictions — a train past
+// its scheduled minute is still boardable if it hasn't departed. Keep it for a
+// 15-min grace window when its status says so. Only while the data is fresh:
+// an old status says nothing about the train now, so once the card is showing
+// old data a past train leaves like any other (Sean, 2026-12-15).
+export function boarding(t, nowSec) {
+  const s = (t.status ?? '').toUpperCase();
+  return Boolean(s) && !s.includes('DEPART') && !s.includes('CANCEL') && t.time > nowSec - 15 * 60;
+}
+
+export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   // Station context lives in the corner note like PATH/Ferry/Weather — not
   // baked into the title (card-consistency contract).
   setCardNote(el, 'Penn Station');
@@ -31,7 +53,14 @@ export function render(el, vm, _cfg) {
             </div>
             ${t.track ? `<span class="train__track">Track ${escapeHtml(t.track)}</span>` : ''}
           </div>`;
-  const rows = vm.trains.map(row);
+  // Minutes from each train's own time, floored at 0 (a held train is still
+  // boarding), departed trains left out; the boarding grace holds only while
+  // the data is fresh (countdown.js, boarding above).
+  const clock = countFrom(vm, nowMs);
+  const rowsAt = (nowSec) => liveDepartures(vm.trains, {
+    nowSec, stale, timeKey: 'time', floor: 0, keep: stale ? null : boarding,
+  }).map(row);
+  const rows = rowsAt(clock.nowSec);
   // Banners are not pre-charged a row (see the lirr note): the measured fit
   // sheds what cannot fit, into the pill.
   fitList(el, {
@@ -41,10 +70,13 @@ export function render(el, vm, _cfg) {
     draw: (n) => {
       el.innerHTML = renderAlertRows(vm.alerts) + '<div class="trains">' + (rows.length
         ? rows.slice(0, n).join('')
-        : '<div class="empty">No departures</div>') + '</div>';
+        : emptyLine(stale)) + '</div>';
     },
   });
-  wireTrainExpand(el, { title: meta.title, note: 'Penn Station', rows, alerts: vm.alerts ?? [] });
+  wireTrainExpand(el, {
+    title: meta.title, note: 'Penn Station', rows, alerts: vm.alerts ?? [],
+    openRows: () => rowsAt(openSec(clock)), empty: emptyText(stale),
+  });
 }
 
 // `lines` is the user's line filter ([] = all lines). It runs BEFORE the
@@ -58,18 +90,12 @@ export function mapNjt(payload, nowSec, showAlerts = true, lines = []) {
   const want = new Set(lines.map((l) => l.toLowerCase().trim()));
   const trains = payload.trains
     .filter((t) => !want.size || want.has(String(t.line ?? '').toLowerCase().trim()))
-    .filter((t) => {
-      if (!Number.isFinite(t.time)) return false;
-      if (t.time > nowSec) return true;
-      // NJT times are static schedule stamps, not live predictions — a train
-      // past its scheduled minute is still boardable if it hasn't departed.
-      // Keep it for a 15-min grace window when its status says so.
-      const s = (t.status ?? '').toUpperCase();
-      return Boolean(s) && !s.includes('DEPART') && !s.includes('CANCEL') && t.time > nowSec - 15 * 60;
-    })
+    // A fetch is fresh by definition, so the boarding grace applies here.
+    .filter((t) => Number.isFinite(t.time) && (t.time > nowSec || boarding(t, nowSec)))
     .slice(0, 12)
     .map((t) => ({
       time: t.time,
+      // The fetch-time reading. The card counts from `time` (countdown.js).
       min: Math.max(0, Math.round((t.time - nowSec) / 60)),
       dest: String(t.dest ?? ''),
       line: String(t.line ?? ''),

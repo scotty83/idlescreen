@@ -13,7 +13,13 @@ import { registerSurface } from '../surfaces.js';
 // (runplan.js), but this card's render is the thing that tears the stream down
 // there (see render below), so it keeps rendering on its minute cadence. Its
 // fetch reads the config and touches no network.
-export const meta = { id: 'iptv', title: 'Live Video', refreshMs: 60 * 1000, whileAmbient: 'render' };
+export const meta = {
+  id: 'iptv', title: 'Live Video', refreshMs: 60 * 1000, whileAmbient: 'render',
+  // The stream is the input; its corner name is presentation.
+  cacheInputs: (cfg) => ({ url: cfg?.iptv?.url ?? '' }),
+  noun: 'the stream',
+  settingLabel: (cfg) => cfg?.iptv?.label ?? '',
+};
 
 // The card's own video wrapper, wearing a class that makes it position:fixed
 // inset:0 at z-index 47: higher than every other surface on the board. It is

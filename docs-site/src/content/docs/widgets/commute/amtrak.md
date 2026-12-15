@@ -15,6 +15,11 @@ show both.
 The card is filtered to your trip: it shows only trains that stop at your
 chosen destination, with the arrival time there.
 
+The minutes count down between refreshes. If the card can't refresh, it dims
+and keeps counting from each train's departure time, removing trains that have
+left. When none are left, it shows **No current times** until the data comes
+back.
+
 **Tap the card** for the full board.
 
 ## Configure

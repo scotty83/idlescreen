@@ -29,7 +29,7 @@ import { board as mountBoard } from './helpers/board.js';
 const { render: renderSports, BOARD_TEAMS } = sports;
 const { render: renderGolf, BOARD_ROWS, BOARD_PLAYERS } = golf;
 const { render: renderTennis, BOARD_MATCHES, BOARD_ROWS: TENNIS_BOARD_ROWS, boardDay, roundAbbrev } = tennis;
-const { render: renderBus, mapBus, busMin } = bus;
+const { render: renderBus, mapBus, busMin, liveArrivals } = bus;
 const MODS = { sports, golf, tennis, bus };
 
 const overlay = () => document.querySelector('#expand-view');
@@ -361,9 +361,11 @@ describe('busMin: minutes derived at render, not at fetch', () => {
     expect(busMin({ dest: 'A', at: 1600, min: 99, distance: '' }, 1300)).toBe(5);
   });
 
-  it('never counts below one, however late the bus is', () => {
+  it('reads one for a bus under a minute out; one that has come is dropped, not clamped', () => {
     expect(busMin({ at: 1030, min: null }, 1000)).toBe(1);
-    expect(busMin({ at: 400, min: null }, 1000)).toBe(1); // already due
+    // A past arrival never reaches busMin: liveArrivals leaves it out (it used
+    // to print "1 min" for a bus that had already come).
+    expect(liveArrivals([{ at: 400, min: null }, { at: 1030, min: null }], 1000, false)).toEqual([{ at: 1030, min: null }]);
   });
 
   it('falls back to the stored minutes for a vm cached before `at` existed', () => {

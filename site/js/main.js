@@ -1,16 +1,17 @@
 // Boot and runtime orchestration for the signage dashboard.
 
 import { normalizeConfig, decodeConfig, CURATED_SOURCES } from './config.js';
-import { loadConfig, saveConfig, loadCache, cacheFingerprint, takePendingEdit, applyConfig, isDemoSession } from './store.js';
+import { loadConfig, saveConfig, widgetFingerprint, takePendingEdit, applyConfig, isDemoSession } from './store.js';
 import { fetchJSON, fetchBuffer, fetchText } from './net.js';
 import { fitViewport, narrowViewportToGlass } from './util.js';
 import { cardFor, setCardConfigSource } from './card.js';
-import { cardRunner, drawCard, restoreCard, fetchFailed, fetchSettled, repaintCard } from './cardrun.js';
+import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, repaintCard, tickCards, settingOf } from './cardrun.js';
 import { blockZoomGestures } from './zoomguard.js';
 import { schedule, dailyRefresh, backedOffWaker } from './scheduler.js';
 import { resolveMode, ambientSource } from './modes.js';
 import { chooseBootConfig, fragmentConfig } from './boot.js';
-import { stripData, stripHtml, onStripStaleChange, STRIP_SOURCES } from './ambient.js';
+import { stripData, stripHtml, onStripStaleChange } from './ambient.js';
+import { stripCaches } from './stripcaches.js';
 import { ambientWork, resumeFetchDelays } from './runplan.js';
 import { initScreensaver, setMode, isAmbient } from './screensaver.js';
 import { startBeacon } from './fleet.js';
@@ -133,8 +134,11 @@ let versionPoll = null;
 
 // Answers whether the payload drew (cardrun.js drawCard): a renderer that
 // throws is logged and contained, and a refresh treats that as its own outcome.
-function renderWidget(mod, vm, rect) {
-  return drawCard(cardFor(mod, rect), mod, vm, cfg);
+// `ctx` is the draw's { nowMs, stale }; drawCard fills in the current time
+// when it names none, so only the demo board, frozen at its fixtures' instant,
+// passes one.
+function renderWidget(mod, vm, rect, ctx) {
+  return drawCard(cardFor(mod, rect), mod, vm, cfg, ctx);
 }
 
 // Boot fetch herd: every card used to open its first connection in the same
@@ -148,16 +152,21 @@ const BOOT_STAGGER_MAX_MS = 1800;
 
 function startWidget(mod, rect, startDelayMs = 0) {
   const card = cardFor(mod, rect);
-  // The fetch-input fingerprint for THIS config: a module that declares no
-  // inputs (meta.cacheInputs absent) gets null and keeps the id-only behaviour;
-  // one that does (photos, weather) only loads a cache its inputs match (F09).
-  const fp = mod.meta.cacheInputs ? cacheFingerprint(mod.meta.cacheInputs(cfg)) : null;
-  const runner = cardRunner({ mod, card, fp, draw: (vm) => renderWidget(mod, vm) });
+  // The fetch-input fingerprint for THIS config: the card only loads a cache
+  // fetched for the setting it is on now (F09), and with none it waits for
+  // its first fetch under a status body naming that setting. A widget whose
+  // fetch reads no config (meta.cacheInputs: null) gets null, the id-only read.
+  const fp = widgetFingerprint(mod, cfg);
+  const runner = cardRunner({
+    mod, card, fp, setting: () => settingOf(mod, cfg),
+    draw: (vm, { stale = false } = {}) => renderWidget(mod, vm, undefined, { stale }),
+  });
   // Painted from the cache unconditionally, even on a board that is about to
   // boot into the screensaver: applyMode has not run yet at this point, so the
   // grid is still up and this one draw is measured. It is the draw the
   // dashboard shows if nothing else happens before it returns.
   restoreCard(runner);
+  nameSetting(runner, net);
   // The screen is asked twice per run: before the fetch, whether to fetch at
   // all, and after it, whether to draw. The second answer can differ from the
   // first: the dashboard may have come back while the fetch was out, and then
@@ -215,15 +224,10 @@ function renderStrip() {
   // on the 30 s schedule while the dashboard grid is up.
   if (!DEMO && !isAmbient()) return;
   if (cfg?.screensaver?.strip === false) return; // Screensaver page turned the band off
-  const caches = {};
-  // Same fingerprint gate as startWidget: a weather cache from the old location
-  // must not feed the strip after a move (F09). Transit ids declare no inputs,
-  // so they read as before.
-  for (const id of STRIP_SOURCES) {
-    const mod = getWidget(id);
-    const fp = mod?.meta.cacheInputs ? cacheFingerprint(mod.meta.cacheInputs(cfg)) : null;
-    caches[id] = loadCache(id, fp)?.data;
-  }
+  // Same fingerprint gate as startWidget: a cache from the old location or
+  // station must not feed the strip after a change (F09). One reader for all
+  // three strips (stripcaches.js).
+  const caches = stripCaches(cfg);
   const data = DEMO && fixtures
     ? stripData(
         {
@@ -269,10 +273,27 @@ function applyMode() {
   else if (wasAmbient) resumeCards();
 }
 
+// The minute a countdown card was last redrawn on (tickMinute).
+let tickedMinute = Math.floor(Date.now() / 60000);
+
+// Once a minute, every card that counts down from its payload (meta.tick, the
+// departure boards) is drawn again from the payload it last drew, so its
+// minutes move and departed trains leave between fetches (cardrun.js
+// tickCards, which also sits the screensaver out). It rides the clock's tick
+// rather than a timer of its own; the clock ticks twice a minute, so the
+// minute gate is what makes it once.
+function tickMinute() {
+  const minute = Math.floor(Date.now() / 60000);
+  if (minute === tickedMinute) return;
+  tickedMinute = minute;
+  tickCards(runners, { ambient: isAmbient() });
+}
+
 function startClock() {
   const tick = () => {
     clock.render($('#topbar'), null, cfg);
     lastRender = Date.now(); // heartbeat: the clock ticking proves the page is alive
+    tickMinute();
   };
   tick();
   cancels.push(schedule(tick, clock.meta.refreshMs, { jitter: 0 }));
@@ -437,7 +458,7 @@ async function boot() {
   if (DEMO) {
     // Pull the fixtures in before anything below reads them: renderStrip and
     // applyMode both run synchronously off this branch.
-    const { DEMO_VMS } = await loadFixtures();
+    const { DEMO_VMS, DEMO_NOW_MS } = await loadFixtures();
     cfg = normalizeConfig({
       v: 3,
       name: 'User',
@@ -456,7 +477,9 @@ async function boot() {
     startClock();
     for (const rect of cfg.layout) {
       const mod = getWidget(rect.id);
-      if (mod) renderWidget(mod, DEMO_VMS[mod.meta.id], rect);
+      // Drawn at the fixtures' own instant, so a countdown reads from the
+      // moment the fixtures were frozen rather than from the wall clock.
+      if (mod) renderWidget(mod, DEMO_VMS[mod.meta.id], rect, { nowMs: DEMO_NOW_MS });
     }
     applyMode();
     return;

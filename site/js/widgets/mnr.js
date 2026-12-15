@@ -10,10 +10,22 @@ import { WORKER_URL } from '../env.js';
 import { cardAlerts, renderAlertRows } from '../transit-alerts.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
+import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
 
 // Title is just "Metro-North" — the card is GCT-only by design (context lives
 // in settings copy) and the short title leaves the corner note room to breathe.
-export const meta = { id: 'mnr', title: 'Metro-North', refreshMs: 60 * 1000 };
+export const meta = {
+  id: 'mnr', title: 'Metro-North', refreshMs: 60 * 1000,
+  // Countdowns are derived at render (countdown.js); the runtime redraws the
+  // last payload every minute to move them.
+  tick: true,
+  // The stops-at pick filters the fetch; the alerts toggle gates the digest.
+  cacheInputs: (cfg) => ({ dest: cfg?.mnr?.dest ?? '', alerts: cfg?.mnr?.alerts !== false }),
+  noun: 'departures',
+  // The stops-at station as Settings lists it, once the first fetch has
+  // loaded the list.
+  settingLabel: (cfg) => stationsCache?.find((s) => s.id === cfg?.mnr?.dest)?.name ?? '',
+};
 
 export const GCT_STOP_ID = '1'; // MNR static GTFS stop id for Grand Central
 
@@ -42,6 +54,7 @@ export function mapMnr(decoded, cfgMnr, nowSec, stationNames = {}) {
     const destId = onward[onward.length - 1].stopId;
     departures.push({
       t,
+      // The fetch-time reading. The card counts from `t` (countdown.js).
       min: Math.max(1, Math.round((t - nowSec) / 60)),
       dest: stationNames[destId] ?? destId,
       destId,
@@ -54,7 +67,7 @@ export function mapMnr(decoded, cfgMnr, nowSec, stationNames = {}) {
   return { departures: departures.slice(0, 12) };
 }
 
-export function render(el, vm, _cfg) {
+export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   if (vm.needsStation) {
     setCardNote(el, null);
     el.classList.remove('has-alerts');
@@ -72,7 +85,10 @@ export function render(el, vm, _cfg) {
                 <span class="train__line">${metaLine([{ html: lineChip(d.branch) }, { html: fmtTime(d.t), cls: 'train__time' }])}</span>
               </div>
             </div>`;
-  const rows = vm.departures.map(row);
+  // Minutes from each train's own time, departed trains left out (countdown.js).
+  const clock = countFrom(vm, nowMs);
+  const rowsAt = (nowSec) => liveDepartures(vm.departures, { nowSec, stale }).map(row);
+  const rows = rowsAt(clock.nowSec);
   // Banners are not pre-charged a row (see the lirr note): the measured fit
   // sheds what cannot fit, into the pill.
   fitList(el, {
@@ -83,11 +99,14 @@ export function render(el, vm, _cfg) {
       el.innerHTML =
         renderAlertRows(vm.alerts?.map((a) => ({ ...a, routes: [] })) ?? []) +
         '<div class="trains">' +
-        (rows.length ? rows.slice(0, n).join('') : '<div class="empty">No departures</div>') +
+        (rows.length ? rows.slice(0, n).join('') : emptyLine(stale)) +
         '</div>';
     },
   });
-  wireTrainExpand(el, { title: meta.title, note, rows, alerts: vm.alerts ?? [] });
+  wireTrainExpand(el, {
+    title: meta.title, note, rows, alerts: vm.alerts ?? [],
+    openRows: () => rowsAt(openSec(clock)), empty: emptyText(stale),
+  });
 }
 
 const FEED_URL = 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Fgtfs-mnr';
@@ -118,6 +137,8 @@ export async function fetchData(cfg, net) {
 }
 
 let stationsCache = null;
+// The station list is what names the card's setting (meta.settingLabel).
+export const settingReady = (net) => stationNames(net);
 async function stationNames(net) {
   if (!stationsCache) {
     try {

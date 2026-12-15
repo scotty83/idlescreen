@@ -11,8 +11,22 @@ import { renderAlertRows } from '../transit-alerts.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
 import { metaLine } from '../lines.js';
+import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
 
-export const meta = { id: 'amtrak', title: 'Amtrak', refreshMs: 60 * 1000 };
+export const meta = {
+  id: 'amtrak', title: 'Amtrak', refreshMs: 60 * 1000,
+  // Countdowns are derived at render (countdown.js); the runtime redraws the
+  // last payload every minute to move them.
+  tick: true,
+  // The destination gates the fetch and names the payload (destName); the
+  // stops-at filter and the alerts toggle both run at render, over the same
+  // NYP board, so they stay out.
+  cacheInputs: (cfg) => ({ dest: cfg?.amtrak?.dest ?? '' }),
+  noun: 'departures',
+  // The destination as Settings lists it, once the first fetch has loaded the
+  // station list.
+  settingLabel: (cfg) => stationsCache?.find((s) => s.id === cfg?.amtrak?.dest)?.name ?? '',
+};
 
 const statusClass = (s) => (/cancel/i.test(s) ? 'is-bad' : /(late|delay)/i.test(s) ? 'is-warn' : '');
 // "On time" is the one status that is not news. Narrow cards drop it (main.css
@@ -20,7 +34,7 @@ const statusClass = (s) => (/cancel/i.test(s) ? 'is-bad' : /(late|delay)/i.test(
 // "Northeast Regional 171" and only a late or cancelled train spends the room.
 export const isOnTime = (s) => /^\s*on[\s-]*time\s*$/i.test(s ?? '');
 
-export function render(el, vm, cfg) {
+export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   // No destination picked yet (fetchData sets the flag): prompt instead of an
   // unfiltered board. Demo fixtures never carry the flag, so ?demo=1 and the
   // renderer tests still show rows.
@@ -33,7 +47,6 @@ export function render(el, vm, cfg) {
   }
   const dest = cfg?.amtrak?.dest || '';
   const showAlerts = cfg?.amtrak?.alerts !== false;
-  const nowSec = Math.floor(Date.now() / 1000);
   let deps = vm.departures ?? [];
   if (dest) {
     deps = deps
@@ -51,10 +64,10 @@ export function render(el, vm, cfg) {
   el.classList.toggle('has-alerts', Boolean(alerts.length));
 
   const row = (d) => {
-    // Floors at 1 like LIRR and Metro-North: a train still on the board reads
-    // "1 min", never "0 min". (NJ Transit keeps its 0: a train past its
-    // scheduled minute is still boarding there.)
-    const min = Math.max(1, Math.round((d.t - nowSec) / 60));
+    // d.min is counted at render from d.t (countdown.js), floored at 1 like
+    // LIRR and Metro-North: a train still on the board reads "1 min", never
+    // "0 min". (NJ Transit keeps its 0: a train past its scheduled minute is
+    // still boarding there.)
     const primary = dest ? `Arrives ${fmtTime(d.arr)}` : escapeHtml(d.dest);
     // Same grammar as the other rail boards: the track is the right-column
     // chip, the status is the meta line's last token. Narrow cards shed the
@@ -70,7 +83,7 @@ export function render(el, vm, cfg) {
       },
     ]);
     return `<div class="train train--rail">
-      <div class="train__min"><span>${fmtMin(min)}</span><small>min</small></div>
+      <div class="train__min"><span>${fmtMin(d.min)}</span><small>min</small></div>
       <div class="train__info">
         <span class="train__dest">${primary}</span>
         <span class="train__line">${line}</span>
@@ -79,25 +92,33 @@ export function render(el, vm, cfg) {
     </div>`;
   };
 
-  // Each alert banner costs roughly one train row of space.
+  // Departed trains left out, the rest counted from their own time.
+  const clock = countFrom(vm, nowMs);
+  const rowsAt = (nowSec) => liveDepartures(deps, { nowSec, stale }).map(row);
+  const rows = rowsAt(clock.nowSec);
+
   // Banners are not pre-charged a row (see the lirr note): the measured fit
   // sheds what cannot fit, into the pill. The estimate is the whole slice
   // here; wireTrainExpand's fitTrainRows does the measuring.
   fitList(el, {
     id: meta.id,
-    items: deps,
+    items: rows,
     min: 1,
     draw: (n) => {
-      const shown = deps.slice(0, n);
       el.innerHTML = renderAlertRows(alerts) + '<div class="trains">' +
-        (shown.length ? shown.map(row).join('') : '<div class="empty">No departures</div>') + '</div>';
+        (rows.length ? rows.slice(0, n).join('') : emptyLine(stale)) + '</div>';
     },
   });
   const note = dest && vm.destName ? `to ${vm.destName}` : '';
-  wireTrainExpand(el, { title: meta.title, note, rows: deps.map(row), alerts });
+  wireTrainExpand(el, {
+    title: meta.title, note, rows, alerts,
+    openRows: () => rowsAt(openSec(clock)), empty: emptyText(stale),
+  });
 }
 
 let stationsCache = null;
+// The station list is what names the card's setting (meta.settingLabel).
+export const settingReady = (net) => stationNames(net);
 async function stationNames(net) {
   if (!stationsCache) {
     try {

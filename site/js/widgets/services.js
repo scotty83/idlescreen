@@ -5,13 +5,23 @@
 // SEVERITY) so a problem survives the capacity slice.
 
 import { escapeHtml, fmtClock, setupPrompt } from '../util.js';
-import { setCardNote } from '../card.js';
+import { setCardNote, settingName } from '../card.js';
 import { WORKER_URL } from '../env.js';
 import { fitList } from '../capacity.js';
 import { setExpandSource } from '../expand.js';
 import { ledgerBody } from '../ledger.js';
 
-export const meta = { id: 'services', title: 'Cloud Services', refreshMs: 5 * 60 * 1000 };
+export const meta = {
+  id: 'services', title: 'Cloud Services', refreshMs: 5 * 60 * 1000,
+  cacheInputs: (cfg) => ({ ids: serviceIds(cfg) }),
+  noun: 'service status',
+  settingLabel: (cfg) => settingName(serviceIds(cfg).map((id) => SERVICE_CHOICES.find(([s]) => s === id)?.[1]), 'services'),
+};
+
+// The services the card asks after: the picked ones, else the default set.
+function serviceIds(cfg) {
+  return cfg?.services?.list?.length ? cfg.services.list : DEFAULT_SERVICES;
+}
 
 // [id, label] pairs for the settings pickers; ids mirror the Worker registry.
 export const SERVICE_CHOICES = [
@@ -238,6 +248,5 @@ export function render(el, vm, cfg) {
 }
 
 export async function fetchData(cfg, net) {
-  const ids = cfg.services?.list?.length ? cfg.services.list : DEFAULT_SERVICES;
-  return net.fetchJSON(`${WORKER_URL}/services/status?ids=${ids.join(',')}`);
+  return net.fetchJSON(`${WORKER_URL}/services/status?ids=${serviceIds(cfg).join(',')}`);
 }

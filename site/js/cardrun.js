@@ -18,11 +18,22 @@
 // card, the strip and the health vector all say so. It is still not a FETCH
 // failure, and nothing here throws: the scheduler's backoff is for an upstream
 // that is down, and this one answered.
+//
+// A card with NOTHING it can truthfully draw gets a status body instead of an
+// empty one (card.js showCardStatus, Sean's pick 2026-12-15): "waiting" from
+// boot until the first payload draws, when nothing saved matches the card's
+// current setting, and "failed" once a fetch fails or a payload will not draw
+// with no good payload behind it. Everything below that used to dim an empty
+// card now asks first whether there is anything on it to dim. A card that HAS
+// drawn keeps today's treatment on every failure: its payload, dimmed, under
+// the "as of" stamp. The health vector does not change with any of this.
 
-import { markFresh, markStale } from './card.js';
+import { markFresh, markStale, showCardStatus, clearCardStatus, cardStatus } from './card.js';
 import { saveCache, loadCache, cacheStampFor, cacheAgeOf } from './store.js';
 import { setStripSourceStale } from './ambient.js';
 import { reportWidgetHealth } from './fleet.js';
+import { setExpandSource } from './expand.js';
+import { clearImageCard } from './imageshow.js';
 
 // The record main.js keeps for each running card. `draw(vm)` paints a payload
 // onto the card and answers whether it drew (drawCard). `good` is the last
@@ -32,17 +43,41 @@ import { reportWidgetHealth } from './fleet.js';
 // any run while the screensaver was up, because from then on the card's DOM is
 // not the latest thing it has. `fetchedAt` is the last fetch the card can show
 // (0 when it shows none), held here rather than read back off the cache's `t`, which is not written on
-// every fetch (store.js saveCache). main.js adds the schedule's `runSoon` and
-// `backedOff` once the schedule exists.
-export function cardRunner({ mod, card, fp, draw }) {
-  return { mod, card, fp, draw, withheld: false, held: null, good: null, fetchedAt: 0, runSoon: null, backedOff: null };
+// every fetch (store.js saveCache). `setting` is the status body's second line,
+// a string or a function answering one (settingOf); a function is asked each
+// time the card enters a status state, so a label that can only be named once
+// something has loaded (a station list) is named as soon as it can be. main.js
+// adds the schedule's `runSoon` and `backedOff` once the schedule exists.
+//
+// `draw(vm, { stale })` is handed whether the card will be showing old data
+// once this draw is done, which is exactly when it carries the stale mark (a
+// boot restore, a failed refresh, a worker-served stale payload): the renderer
+// receives it as ctx.stale (drawCard).
+export function cardRunner({ mod, card, fp, draw, setting = '' }) {
+  return { mod, card, fp, draw, setting, withheld: false, held: null, good: null, fetchedAt: 0, runSoon: null, backedOff: null };
+}
+
+// The widget's own name for the setting a card is loading for (meta.settingLabel),
+// or '' when it names none. Contained: a label is a nicety, never worth a boot.
+export function settingOf(mod, cfg) {
+  try {
+    const label = mod.meta.settingLabel?.(cfg);
+    return typeof label === 'string' ? label : '';
+  } catch {
+    return '';
+  }
 }
 
 // Paint `vm` into the card's body. A renderer that throws is caught here, so a
 // broken one costs its own card and never the refresh loop or the board.
-export function drawCard(card, mod, vm, cfg) {
+//
+// The fourth argument every renderer receives is the draw's context: `nowMs`,
+// the instant to count from (a demo board passes its fixtures' frozen one), and
+// `stale`, whether the card is showing old data. Renderers that keep no time of
+// their own ignore it.
+export function drawCard(card, mod, vm, cfg, ctx = {}) {
   try {
-    mod.render(card.querySelector('.card__body'), vm, cfg);
+    mod.render(card.querySelector('.card__body'), vm, cfg, { nowMs: ctx.nowMs ?? Date.now(), stale: Boolean(ctx.stale) });
     return true;
   } catch (err) {
     console.error(`[signage] render failed: ${mod.meta.id}`, err);
@@ -50,18 +85,39 @@ export function drawCard(card, mod, vm, cfg) {
   }
 }
 
+const isMarkedStale = (card) => card.classList.contains('is-stale');
+
 // Draw an entry, remembering it as the card's good payload when it draws. When
 // it does not, the renderer has already written part of the body, so the last
 // good payload goes back on: a card a run left half-drawn reads as broken, one
 // showing older content under a stale mark reads as what it is. `draw` catches,
-// so a throw from that second draw ends there too.
-function paint(runner, entry) {
-  if (runner.draw(entry.data)) {
+// so a throw from that second draw ends there too. `stale` is the mark the card
+// will carry once the caller is done; the fallback always ends up marked.
+//
+// A status body comes off first: a payload is about to own the body.
+function paint(runner, entry, stale) {
+  clearCardStatus(runner.card);
+  if (runner.draw(entry.data, { stale })) {
     runner.good = entry;
     return true;
   }
-  if (runner.good && runner.good.data !== entry.data) runner.draw(runner.good.data);
+  if (runner.good && runner.good.data !== entry.data) runner.draw(runner.good.data, { stale: true });
   return false;
+}
+
+// Put the card in a status state ('waiting' or 'failed'). Whatever a renderer
+// that threw had registered goes with it: a status body opens nothing, neither
+// an expand view built from a payload that never drew nor an image card's
+// viewer, so a tap on it is inert like any card with nothing to show.
+function showStatus(runner, state) {
+  const body = runner.card.querySelector('.card__body');
+  setExpandSource(body, null);
+  clearImageCard(body);
+  showCardStatus(runner.card, state, {
+    noun: runner.mod.meta.noun ?? 'data',
+    setting: typeof runner.setting === 'function' ? runner.setting() : runner.setting,
+    at: Math.floor(Date.now() / 1000),
+  });
 }
 
 // What a failed draw leaves on the record: the card dimmed under the age of
@@ -74,32 +130,69 @@ function paint(runner, entry) {
 function renderFailed(runner) {
   const id = runner.mod.meta.id;
   runner.fetchedAt = 0;
-  markStale(runner.card, cacheAgeOf(runner.good));
+  // With no payload that ever drew there is nothing to dim: the card says it
+  // could not load instead.
+  if (runner.good) markStale(runner.card, cacheAgeOf(runner.good));
+  else showStatus(runner, 'failed');
   setStripSourceStale(id, true);
   reportWidgetHealth(id, 'render');
+}
+
+// A waiting card whose setting could not be named yet (a station kept as an
+// id, named by a list the widget loads) gets its second line once the widget
+// says the name is there (settingReady), if it is still waiting by then.
+export function nameSetting(runner, net) {
+  const ready = runner.mod.settingReady;
+  if (typeof ready !== 'function' || cardStatus(runner.card) !== 'waiting') return;
+  Promise.resolve()
+    .then(() => ready(net))
+    .then(() => { if (cardStatus(runner.card) === 'waiting') showStatus(runner, 'waiting'); })
+    .catch(() => {});
 }
 
 // Boot: paint the saved payload before the first fetch, unconditionally, and
 // dim it under its own source time, not the moment it was written (F10). The
 // strip and (when the payload draws) the health vector are left to the first
 // fetch: a cache says nothing yet about whether its source is up.
+//
+// Nothing saved for this setting (a new card, a changed station, an entry
+// written before the widget fingerprinted its cache) means the card waits:
+// "Loading departures, for Great Neck" until the first fetch settles.
 export function restoreCard(runner) {
   const cached = loadCache(runner.mod.meta.id, runner.fp);
-  if (!cached) return;
-  const drew = paint(runner, cached);
-  markStale(runner.card, cacheAgeOf(cached));
+  if (!cached) {
+    showStatus(runner, 'waiting');
+    return;
+  }
+  if (paint(runner, cached, true)) {
+    markStale(runner.card, cacheAgeOf(cached));
+    return;
+  }
   // A saved payload that will not draw is the one case boot does report: the
-  // card is blank now, and if the first fetch also fails nothing else would
-  // say why. A fetch that settles overwrites this with its own outcome.
-  if (!drew) reportWidgetHealth(runner.mod.meta.id, 'render');
+  // card has nothing to show, and if the first fetch also fails nothing else
+  // would say why. A fetch that settles overwrites this with its own outcome.
+  showStatus(runner, 'failed');
+  reportWidgetHealth(runner.mod.meta.id, 'render');
 }
 
 // The fetch threw. The card keeps what it shows, dimmed under the cache's age.
 // The caller rethrows, so the scheduler backs off.
+//
+// A card with nothing to keep says so, and each later failure moves its "last
+// tried" time on. A payload held behind the screensaver counts as something:
+// the dashboard's return draws it (repaintCard), so the mark it should carry
+// then is this one.
 export function fetchFailed(runner) {
   const id = runner.mod.meta.id;
   reportWidgetHealth(id, 'error');
-  markStale(runner.card, cacheAgeOf(loadCache(id, runner.fp)));
+  if (runner.good || runner.held) {
+    const wasStale = isMarkedStale(runner.card);
+    markStale(runner.card, cacheAgeOf(loadCache(id, runner.fp)));
+    // A countdown card is drawn again the moment its data turns old, not at
+    // the next minute: what only fresh data may show (a bus "2 stops away", NJ
+    // Transit's boarding grace) comes off the card and out of its tap view now.
+    if (!wasStale && !runner.withheld) tickCard(runner);
+  } else showStatus(runner, 'failed');
   setStripSourceStale(id, true);
 }
 
@@ -115,7 +208,7 @@ export function fetchSettled(runner, vm, work) {
   if (work === 'render') {
     // Drawn BEFORE it is saved: a payload that cannot draw must not replace the
     // last one that could, or the next boot restores the broken one.
-    if (!paint(runner, entry)) {
+    if (!paint(runner, entry, Boolean(vm?.stale))) {
       renderFailed(runner);
       return false;
     }
@@ -149,14 +242,45 @@ export function fetchSettled(runner, vm, work) {
 // payload that will not draw gets a fresh fetch's treatment: the card goes back
 // to its good payload, and so does the cache, which the held one had to be
 // written to for the strip's sake. Answers whether there was anything to paint.
+//
+// The freshness mark is already right (the runs behind the screensaver kept it
+// current), so the draw is told the mark the card has. A countdown card that
+// did NOT run behind the screensaver is the exception: its mark is from before,
+// and hours may have passed. Its draw is told the data is old until the fetch
+// that follows the return settles, so it shows only what it can recount. A
+// card with nothing to paint keeps its status body as it stands: still
+// waiting, or failed as of its last attempt.
 export function repaintCard(runner) {
   const entry = runner.held?.data != null ? runner.held : loadCache(runner.mod.meta.id, runner.fp);
   runner.withheld = false;
   runner.held = null;
   if (!entry?.data) return false;
-  if (!paint(runner, entry)) {
+  const lapsed = Boolean(runner.mod.meta.tick) && Date.now() - runner.fetchedAt > 2 * runner.mod.meta.refreshMs;
+  if (!paint(runner, entry, isMarkedStale(runner.card) || lapsed)) {
     if (runner.good) saveCache(runner.mod.meta.id, runner.good.data, runner.good.t, runner.fp);
     renderFailed(runner);
   }
   return true;
+}
+
+// The minute tick (main.js, off the clock's own tick): a card whose renderer
+// counts from the draw's `nowMs` (meta.tick, the departure boards) is drawn
+// again from the payload it last drew, so its minutes move and departed rows
+// leave between fetches. A tick is not a fetch: it touches no cache, no mark,
+// no health, no schedule, and a renderer that throws is contained like any
+// other draw. A card in a status state has no payload to redraw and is left
+// alone. Answers whether it drew.
+export function tickCard(runner) {
+  if (!runner.mod.meta.tick || !runner.good || cardStatus(runner.card)) return false;
+  return runner.draw(runner.good.data, { stale: isMarkedStale(runner.card) });
+}
+
+// Every card's tick, unless the screensaver is up: the cards are hidden then,
+// and the dashboard's return repaints them anyway (repaintCard). Answers how
+// many drew.
+export function tickCards(runners, { ambient = false } = {}) {
+  if (ambient) return 0;
+  let drew = 0;
+  for (const r of runners) if (tickCard(r)) drew++;
+  return drew;
 }

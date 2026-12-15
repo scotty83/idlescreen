@@ -2,8 +2,19 @@
 // engine (newscore.js); non-CORS feeds go through the Worker proxy.
 import { renderHeadlines, fetchHeadlines } from './newscore.js';
 import { viaSettings } from '../util.js';
+import { settingName } from '../card.js';
 
-export const meta = { id: 'marketsnews', title: 'Markets News', refreshMs: 10 * 60 * 1000 };
+export const meta = {
+  id: 'marketsnews', title: 'Markets News', refreshMs: 10 * 60 * 1000,
+  cacheInputs: (cfg) => ({ sources: sourceIds(cfg) }),
+  noun: 'headlines',
+  settingLabel: (cfg) => settingName(sourceIds(cfg).map((id) => SOURCE_BY_ID[id]?.[1]), 'sources'),
+};
+
+// The feeds the card reads: the picked ones, else the default set.
+function sourceIds(cfg) {
+  return cfg?.marketsnews?.sources?.length ? cfg.marketsnews.sources : DEFAULT_MARKET_SOURCES;
+}
 
 // [id, label, kind, url-or-proxy-id, audience]
 export const MARKET_SOURCES = [
@@ -22,6 +33,5 @@ export function render(el, vm, _cfg) {
   renderHeadlines(el, vm, { widgetId: 'marketsnews', title: meta.title, emptyHint: `No markets news yet. Tap here to pick sources or ${viaSettings('Markets News')}` });
 }
 export async function fetchData(cfg, net) {
-  const ids = cfg.marketsnews?.sources?.length ? cfg.marketsnews.sources : DEFAULT_MARKET_SOURCES;
-  return fetchHeadlines(ids, SOURCE_BY_ID, net);
+  return fetchHeadlines(sourceIds(cfg), SOURCE_BY_ID, net);
 }

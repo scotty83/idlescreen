@@ -101,10 +101,30 @@ function stableStringify(v) {
 // A module hands its fetch-relevant config subset (meta.cacheInputs) here to
 // stamp the cache, and passes the same subset when reading; presentation-only
 // settings (a rotation interval, a unit) must be left OUT, since they change
-// what the payload LOOKS like, not what it IS. Null (a module with no inputs to
-// declare) means "no fingerprint" — today's id-only behaviour.
+// what the payload LOOKS like, not what it IS. Null (a module whose fetch reads
+// no config) means "no fingerprint": the id-only read.
 export function cacheFingerprint(inputs) {
   return inputs == null ? null : stableStringify(inputs);
+}
+
+// A widget's fingerprint under `cfg`, read off its own declaration. Every
+// widget declares one (test/cardmeta.test.js holds the catalogue to it):
+// `cacheInputs(cfg)` names the config its fetch reads, and `cacheInputs: null`
+// says the fetch reads none, which is the one case that keeps the id-only
+// read. An entry written before a widget declared its inputs carries no
+// fingerprint and so matches nothing: the card waits for its first fetch
+// rather than painting a payload nobody can vouch for.
+export function widgetFingerprint(mod, cfg) {
+  const inputs = mod?.meta?.cacheInputs;
+  return typeof inputs === 'function' ? cacheFingerprint(inputs(cfg)) : null;
+}
+
+// THE way to read a widget's saved payload: the card's boot restore, the
+// ambient strip and its two copies (the image viewer's band, the screensaver
+// preview in Settings) all come through here, so none of them can show what
+// a different setting fetched.
+export function loadWidgetCache(mod, cfg) {
+  return loadCache(mod.meta.id, widgetFingerprint(mod, cfg));
 }
 
 // Every refresh used to rewrite its widget's cache, changed or not: the photo

@@ -6,8 +6,14 @@ import { WORKER_URL } from '../env.js';
 import { escapeHtml, setupPrompt } from '../util.js';
 import { fitList } from '../capacity.js';
 import { setExpandSource } from '../expand.js';
+import { settingName } from '../card.js';
 
-export const meta = { id: 'citibike', title: 'Citi Bike', refreshMs: 60 * 1000 };
+export const meta = {
+  id: 'citibike', title: 'Citi Bike', refreshMs: 60 * 1000,
+  cacheInputs: (cfg) => ({ stations: (cfg?.citibike?.stations ?? []).map((s) => s.id) }),
+  noun: 'bike availability',
+  settingLabel: (cfg) => settingName((cfg?.citibike?.stations ?? []).map((s) => s.name), 'stations'),
+};
 
 // ---------- tap-to-expand: every configured station, one well each ----------
 

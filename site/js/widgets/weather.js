@@ -13,6 +13,10 @@ export const meta = {
   // at render and never refetched, so they stay out of the cache fingerprint —
   // a cache from the old location must not paint after a move (store.js F09).
   cacheInputs: (cfg) => ({ lat: cfg?.loc?.lat ?? null, lon: cfg?.loc?.lon ?? null }),
+  // The status body's words while there is no forecast to draw (card.js
+  // showCardStatus): "Loading the forecast", "For New York 10001".
+  noun: 'the forecast',
+  settingLabel: (cfg) => cfg?.loc?.label ?? '',
 };
 
 // An hour worth planning around. The card's own droplet threshold, hoisted to a

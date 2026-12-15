@@ -126,6 +126,88 @@ export function markStale(card, cachedAtSec) {
   }
 }
 
+// ---------- the status body: a card with nothing it can truthfully draw ----------
+//
+// Sean's pick 2026-12-15 ("Option C: two lines and a stamp", mockups in
+// .scratch/council-stale-states/). Two cases used to look like something else:
+// a card whose setting had just changed painted the OLD setting's payload until
+// its first good fetch, and a card whose first fetch failed with nothing saved
+// was a title over an empty black body. Both now say what the card lacks, and
+// then either which setting it is loading or when it last tried:
+//
+//   waiting   "Loading departures" / "For Great Neck"      no stamp
+//   failed    "Couldn't load departures" / "Last tried 8:12 AM. Retrying."
+//             under the amber corner stamp, "not loaded"
+//
+// It is centered in the body the renderer would have filled, so the card
+// neither moves nor resizes, and it is not dimmed: there is no old data on it
+// to discount. The first payload that draws replaces it (clearCardStatus) and
+// the card is exactly what it always was. Which state applies, and when, is
+// cardrun.js's; this is only what each state looks like.
+//
+// `noun` and `setting` are the widget's own words (meta.noun, meta.settingLabel);
+// the second line is dropped when there is no setting worth naming. `at` is the
+// attempt's time in epoch seconds, a clock reading, so it follows cfg.clock24
+// the way the "as of" stamp does. The failed state's corner (STATUS_STAMP) is
+// worded like the "as of" stamp it stands in for.
+const STATUS_STAMP = 'not loaded';
+
+export function showCardStatus(card, state, { noun = 'data', setting = '', at = null } = {}) {
+  const body = card.querySelector('.card__body');
+  const failed = state === 'failed';
+  const head = failed ? `Couldn’t load ${noun}` : `Loading ${noun}`;
+  const note = failed
+    ? `Last tried ${fmtClock(at ?? Math.floor(Date.now() / 1000), readConfig()?.clock24)}. Retrying.`
+    : setting ? `For ${setting}` : '';
+  // A clean body: whatever a renderer that threw left in it (classes, inline
+  // custom properties, half a list) has nothing to do with this one.
+  body.className = 'card__body';
+  body.removeAttribute('style');
+  body.innerHTML = `<div class="card__status"><p class="card__status-head"></p>${note ? '<p class="card__status-note"></p>' : ''}</div>`;
+  body.querySelector('.card__status-head').textContent = head;
+  if (note) body.querySelector('.card__status-note').textContent = note;
+  // The title row and the corner belong to the status now: no "as of" note
+  // or count left by a renderer, and no dimming.
+  setCardNote(body, null);
+  setMoreBadge(body, 0);
+  card.classList.remove('is-stale');
+  card.dataset.status = state;
+  const stamp = stampOf(card);
+  stamp.textContent = failed ? STATUS_STAMP : '';
+  stamp.hidden = !failed;
+}
+
+// A payload is about to draw: back to a plain card. The status's own stamp
+// goes with it, and the draw's freshness mark sets the corner again. A mark
+// that a run behind the screensaver already put on the card (it kept its
+// marks current while hidden, cardrun.js) is the one the payload belongs
+// under, so that one stays.
+export function clearCardStatus(card) {
+  if (!card.dataset.status) return;
+  delete card.dataset.status;
+  card.querySelector('.card__body').innerHTML = '';
+  const stamp = stampOf(card);
+  if (stamp.textContent === STATUS_STAMP) {
+    stamp.textContent = '';
+    stamp.hidden = true;
+  }
+}
+
+// The status body's second line for a card that follows a list (sources,
+// stations, accounts): the one item's own name when there is exactly one,
+// "your <plural>" for several, nothing for none. Each widget's
+// meta.settingLabel hands it the names Settings shows.
+export function settingName(names, plural) {
+  const list = (Array.isArray(names) ? names : []).filter((n) => typeof n === 'string' && n);
+  if (!list.length) return '';
+  return list.length === 1 ? list[0] : `your ${plural}`;
+}
+
+// 'waiting', 'failed', or null for a card showing a payload.
+export function cardStatus(card) {
+  return card?.dataset?.status || null;
+}
+
 // Small right-aligned context note in a card's title ("as of 8:16 PM",
 // "stops at Mineola"). Null/empty text removes it. Reuses .card__asof so the
 // amber stale stamp keeps winning the corner (.card.is-stale hides the note).

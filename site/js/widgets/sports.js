@@ -13,7 +13,12 @@ import { setExpandSource } from '../expand.js';
 export const logoUrl = (href, px = 80) =>
   href ? `https://a.espncdn.com/combiner/i?img=${encodeURIComponent(new URL(href).pathname)}&h=${px}&w=${px}` : null;
 
-export const meta = { id: 'sports', title: 'My Teams', refreshMs: 2 * 60 * 1000 };
+export const meta = {
+  id: 'sports', title: 'My Teams', refreshMs: 2 * 60 * 1000,
+  cacheInputs: (cfg) => ({ teams: (cfg?.sports?.teams ?? []).map(({ lg, id }) => ({ lg, id })) }),
+  noun: 'scores',
+  settingLabel: (cfg) => (cfg?.sports?.teams?.length ? 'your teams' : ''),
+};
 
 export const LEAGUE_PATHS = {
   mlb: 'baseball/mlb',

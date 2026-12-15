@@ -11,6 +11,11 @@ per-train status. Delays and disruptions arrive as a **service-alert banner**
 on the card instead — tap the banner for the full text. Amtrak trains sharing
 Penn Station aren't shown here; they have [their own card](/docs/widgets/commute/amtrak/).
 
+The minutes count down between refreshes. If the card can't refresh, it dims
+and keeps counting from each train's scheduled time, removing trains whose time
+has passed, including one last listed as boarding. When none are left, it shows
+**No current times** until the data comes back.
+
 **Tap the card** for the full departure board.
 
 ## Configure

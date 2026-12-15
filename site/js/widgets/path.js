@@ -8,8 +8,18 @@ import { setCardNote } from '../card.js';
 import { WORKER_URL } from '../env.js';
 import { fitList, cardSize, sizeTier } from '../capacity.js';
 import { metaLine } from '../lines.js';
+import { countFrom, liveDepartures, emptyLine } from '../countdown.js';
 
-export const meta = { id: 'path', title: 'PATH', refreshMs: 60 * 1000 };
+export const meta = {
+  id: 'path', title: 'PATH', refreshMs: 60 * 1000,
+  // Countdowns are derived at render (countdown.js); the runtime redraws the
+  // last payload every minute to move them.
+  tick: true,
+  // Station and direction both select what mapPath keeps from the digest.
+  cacheInputs: (cfg) => ({ station: cfg?.path?.station ?? '', dir: cfg?.path?.dir ?? '' }),
+  noun: 'departures',
+  settingLabel: (cfg) => PATH_STATIONS[cfg?.path?.station] ?? '',
+};
 
 // ridepath.json consideredStation codes, NY -> NJ order for the settings list.
 export const PATH_STATIONS = {
@@ -45,6 +55,7 @@ export function mapPath(digest, cfgPath, nowSec) {
     rows: (st[dir] ?? [])
       .filter((m) => m.t > nowSec)
       .map((m) => ({
+        // The fetch-time reading. The card counts from `t` (countdown.js).
         min: Math.max(1, Math.round((m.t - nowSec) / 60)),
         t: m.t,
         dest: m.headSign,
@@ -55,12 +66,15 @@ export function mapPath(digest, cfgPath, nowSec) {
   return { station: cfgPath.station, sections };
 }
 
-export function render(el, vm, _cfg) {
+export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   setCardNote(el, PATH_STATIONS[vm.station] ?? null);
   // Height alone, and only for the tier branch below: the row counts come from
   // the fits.
   const [, h] = cardSize(el, [4, 4]);
-  const sections = vm.sections ?? [];
+  // Each section's trains counted from their own time, departed ones left out
+  // (countdown.js). Copies: the vm is redrawn as-is every minute.
+  const { nowSec } = countFrom(vm, nowMs);
+  const sections = (vm.sections ?? []).map((s) => ({ ...s, rows: liveDepartures(s.rows, { nowSec, stale }) }));
   const both = sections.length > 1;
   const shallow = sizeTier(h) === 's';
   const row = (r, dirShort) => `<div class="train train--path">
@@ -86,7 +100,7 @@ export function render(el, vm, _cfg) {
           .slice(0, n);
         el.innerHTML = flat.length
           ? flat.map((r) => row(r, r.dirShort)).join('')
-          : '<div class="empty">No trains</div>';
+          : emptyLine(stale, 'No trains');
       },
     });
     return;
@@ -96,7 +110,7 @@ export function render(el, vm, _cfg) {
   // a permanent "To New York — No trains". Budget is allocated by availability.
   const live = sections.filter((s) => s.rows.length);
   if (!live.length) {
-    el.innerHTML = '<div class="empty">No trains</div>';
+    el.innerHTML = emptyLine(stale, 'No trains');
     return;
   }
   const showBoth = live.length > 1;
