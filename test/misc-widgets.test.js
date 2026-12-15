@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
-import { mapNjt } from '../site/js/widgets/njt.js';
+import { mapNjt, fetchData as fetchNjt } from '../site/js/widgets/njt.js';
 import { mapHistory } from '../site/js/widgets/history.js';
 import { quoteOfDay, quoteFit, pickQuote } from '../site/js/widgets/quote.js';
 import { mapMarkets } from '../site/js/widgets/markets.js';
@@ -56,6 +56,23 @@ describe('mapNjt', () => {
   it('handles unconfigured/error payloads as empty', () => {
     expect(mapNjt({ error: 'njt_not_configured' }, 0).trains).toEqual([]);
     expect(mapNjt(null, 0).trains).toEqual([]);
+  });
+  it('filters by line before the twelve-train cap (a quiet line behind a busy one)', async () => {
+    // Penn at rush hour: the next dozen are all Northeast Corridor, and the one
+    // Raritan Valley train is 13th. A board set to Raritan Valley must still
+    // see it, not an empty card.
+    const nowSec = Math.floor(Date.now() / 1000);
+    const trains = [
+      ...Array.from({ length: 12 }, (_, i) => ({ time: nowSec + 300 + i * 60, dest: `NEC${i}`, line: 'Northeast Corridor', track: null, status: '' })),
+      { time: nowSec + 1800, dest: 'Raritan', line: 'Raritan Valley', track: null, status: '' },
+    ];
+    const net = { fetchJSON: async () => ({ trains }) };
+    const vm = await fetchNjt({ njt: { lines: ['Raritan Valley'], alerts: false } }, net);
+    expect(vm.trains.map((t) => t.dest)).toEqual(['Raritan']);
+    // The filter matches case- and whitespace-insensitively, as before.
+    expect(mapNjt({ trains }, nowSec, false, [' raritan valley ']).trains.map((t) => t.dest)).toEqual(['Raritan']);
+    // [] still means every line, capped at twelve.
+    expect(mapNjt({ trains }, nowSec, false, []).trains).toHaveLength(12);
   });
 });
 

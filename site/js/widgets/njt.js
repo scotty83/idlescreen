@@ -47,11 +47,17 @@ export function render(el, vm, _cfg) {
   wireTrainExpand(el, { title: meta.title, note: 'Penn Station', rows, alerts: vm.alerts ?? [] });
 }
 
-export function mapNjt(payload, nowSec, showAlerts = true) {
+// `lines` is the user's line filter ([] = all lines). It runs BEFORE the
+// 12-train cap: Penn's next dozen departures can all be on busier lines, and a
+// filter applied to an already-capped list would leave a board set to a less
+// frequent line showing "No departures" while its trains sit further down.
+export function mapNjt(payload, nowSec, showAlerts = true, lines = []) {
   if (!payload || payload.error || !Array.isArray(payload.trains)) {
     return { updatedAt: null, stale: true, trains: [], alerts: [] };
   }
+  const want = new Set(lines.map((l) => l.toLowerCase().trim()));
   const trains = payload.trains
+    .filter((t) => !want.size || want.has(String(t.line ?? '').toLowerCase().trim()))
     .filter((t) => {
       if (!Number.isFinite(t.time)) return false;
       if (t.time > nowSec) return true;
@@ -81,12 +87,6 @@ export function mapNjt(payload, nowSec, showAlerts = true) {
 
 export async function fetchData(cfg, net) {
   const payload = await net.fetchJSON(`${WORKER_URL}/njt/departures`);
-  const vm = mapNjt(payload, Math.floor(Date.now() / 1000), cfg.njt.alerts);
   // Client-side line filter (mirrors Amtrak's dest filter): [] = all lines.
-  const lines = cfg.njt.lines ?? [];
-  if (lines.length) {
-    const want = new Set(lines.map((l) => l.toLowerCase().trim()));
-    vm.trains = vm.trains.filter((t) => want.has(t.line.toLowerCase().trim()));
-  }
-  return vm;
+  return mapNjt(payload, Math.floor(Date.now() / 1000), cfg.njt.alerts, cfg.njt.lines ?? []);
 }
