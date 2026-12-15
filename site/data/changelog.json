@@ -1,5 +1,14 @@
 [
   {
+    "date": "December 14",
+    "items": [
+      {
+        "lead": "Fixes for train cards and feeds",
+        "text": "NJ Transit no longer comes up empty when you follow a less frequent line. Amtrak no longer misses a departure when an earlier train with the same number is still running late. Air & Sky shows sunrise and sunset in 24-hour time when that setting is on."
+      }
+    ]
+  },
+  {
     "date": "December 10",
     "items": [
       {
