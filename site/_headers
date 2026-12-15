@@ -1,7 +1,18 @@
 # Always revalidate app assets (etag 304s keep this cheap). The zone's
 # Browser Cache TTL must be "Respect Existing Headers" for these to stick.
+#
+# Framing: every page's <meta> CSP says frame-ancestors 'none', but browsers
+# ignore that directive in a <meta>, so it has to arrive as a header. A header
+# policy holding only frame-ancestors is enforced alongside the meta policy
+# (both apply), so it adds this one restriction and loosens nothing. 'self'
+# rather than 'none' because same-origin framing cannot be used to clickjack
+# the app; nothing on another origin frames it. X-Frame-Options covers engines
+# that predate frame-ancestors. tools/build-frontdoor.js writes the same two
+# lines for idlescreen.io.
 /*
   Cache-Control: no-cache
+  Content-Security-Policy: frame-ancestors 'self'
+  X-Frame-Options: SAMEORIGIN
 
 /version.json
   Cache-Control: no-store

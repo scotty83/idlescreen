@@ -12,7 +12,7 @@
     "test:site": "vitest run",
     "test:worker": "vitest run -c worker/vitest.config.js",
     "deploy:worker": "wrangler deploy --config worker/wrangler.toml",
-    "deploy:site": "CF_PAGES_COMMIT_SHA=$(git rev-parse HEAD) node tools/stamp-version.js && wrangler pages deploy site --project-name signage --branch main --commit-dirty=true && git checkout site/version.json",
+    "deploy:site": "node tools/stage-site.js && CF_PAGES_COMMIT_SHA=$(git rev-parse HEAD) node tools/stamp-version.js dist/site && wrangler pages deploy dist/site --project-name signage --branch main --commit-dirty=true",
     "deploy": "wrangler deploy",
     "preview": "wrangler dev",
     "deploy:frontdoor": "npm run docs:stage && wrangler pages deploy dist/frontdoor --project-name quadrille-site --branch main --commit-dirty=true",

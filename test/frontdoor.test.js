@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { headerRules, FRAMING } from './helpers/headers.js';
 
 const repo = process.cwd();
 const read = (p) => readFileSync(resolve(repo, p), 'utf8');
@@ -81,6 +82,33 @@ describe('the front door\'s sitemap', () => {
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
     // A build-time lastmod would claim every page changed on every deploy.
     expect(xml).not.toContain('lastmod');
+  });
+});
+
+describe('the front door\'s _headers', () => {
+  it('stops other sites framing any page, with the same lines the app sends', () => {
+    // The guide's meta CSP says frame-ancestors 'none', which browsers ignore
+    // in a meta tag; before the build wrote this file, idlescreen.io sent no
+    // framing header at all.
+    const rules = headerRules(built('_headers'));
+    expect(Object.keys(rules)).toEqual(['/*']);
+    expect(rules['/*']).toEqual(FRAMING);
+    const app = headerRules(read('site/_headers'))['/*'];
+    for (const header of rules['/*']) expect(app).toContainEqual(header);
+  });
+
+  it('leaves the app\'s no-cache rule behind', () => {
+    // Normal caching is the reason the front door is a separate origin.
+    expect(built('_headers')).not.toContain('Cache-Control');
+  });
+
+  it('survives the docs copy, which replaces only docs/', () => {
+    // docs:stage runs this build, then swaps in the Astro output; an rm that
+    // reached the root would take _headers (and the guide) with it. Pages
+    // reads _headers from the root only, and its `/*` covers /docs too.
+    const stage = JSON.parse(read('package.json')).scripts['docs:stage'];
+    expect(stage).toContain('rm -rf dist/frontdoor/docs && cp -R docs-site/dist dist/frontdoor/docs');
+    expect(stage.match(/rm -rf \S+/g)).toEqual(['rm -rf dist/frontdoor/docs']);
   });
 });
 
@@ -163,7 +191,7 @@ describe('the build only wipes its own output directory', () => {
     sandbox = join(box, 'repo-x');
     cpSync(resolve(repo, 'site'), join(sandbox, 'site'), { recursive: true });
     mkdirSync(join(sandbox, 'tools'));
-    cpSync(resolve(repo, 'tools/build-frontdoor.js'), join(sandbox, 'tools/build-frontdoor.js'));
+    for (const f of ['build-frontdoor.js', 'output-dir.js']) cpSync(resolve(repo, 'tools', f), join(sandbox, 'tools', f));
     for (const dir of ['worker', '.git']) {
       mkdirSync(join(sandbox, dir));
       writeFileSync(join(sandbox, dir, 'sentinel'), dir);

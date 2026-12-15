@@ -23,42 +23,17 @@
 // explicit list fails loudly in CI when a new dependency is added to
 // info.html without being shipped here — a silent partial copy would serve a
 // broken page with a green build.
-import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
-import { resolve, dirname, basename, relative, isAbsolute, sep, posix } from 'node:path';
+import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { resolve, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { outputDir } from './output-dir.js';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // An optional output directory, for the tests (test/frontdoor.test.js builds
 // into a temp dir so it never clobbers a staged dist/). The directory is wiped
-// before anything is copied, so only two kinds are accepted: the default
-// dist/frontdoor, and a directory wholly outside the repo that does not hold
-// it either. Everything else in the repo is source (`site`, `worker`, `.git`,
-// `.`), and a relative argument resolves against the repo, not the caller's
-// cwd, so a stray `site` would have wiped site/. The comparison is on path
-// segments, not string prefixes (/a/b is not inside /a/bc), and on real
-// paths: a symlink or a differently-cased spelling (macOS disks ignore case)
-// can name a repo directory without looking like one. A path that does not
-// exist yet is judged by its nearest existing ancestor.
-const out = resolve(repo, process.argv[2] ?? 'dist/frontdoor');
-const real = (p) => {
-  const rest = [];
-  while (!existsSync(p)) {
-    rest.unshift(basename(p));
-    p = dirname(p);
-  }
-  return resolve(realpathSync.native(p), ...rest);
-};
-const within = (dir, p) => {
-  const rel = relative(dir, p);
-  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
-};
-if (out !== resolve(repo, 'dist/frontdoor')) {
-  const [realRepo, realOut] = [real(repo), real(out)];
-  if (within(realRepo, realOut) || within(realOut, realRepo)) {
-    console.error('front door only builds into dist/frontdoor or a directory outside the repo, not:', out);
-    process.exit(1);
-  }
-}
+// before anything is copied, so tools/output-dir.js refuses anything in the
+// repo except the default dist/frontdoor.
+const out = outputDir(repo, process.argv[2], 'dist/frontdoor', 'front door');
 
 const FILES = [
   // [source under site/, destination under dist/frontdoor/]
@@ -182,4 +157,20 @@ writeFileSync(
     + homes.map((u) => `  <url><loc>${u}</loc></url>\n`).join('')
     + '</urlset>\n',
 );
-console.log(`front door assembled: ${FILES.length} files + assets/info + sitemap (${homes.length} pages) -> ${out}`);
+
+// The framing headers the app sends from site/_headers, and nothing else from
+// that file: its `Cache-Control: no-cache` is exactly what the front door
+// exists to avoid. The pages' meta CSP says frame-ancestors 'none', but
+// browsers ignore that directive in a <meta>, so without this file any site
+// could frame the guide. The rule is `/*`, so it also covers the docs that
+// docs:stage copies into docs/ afterwards (that step replaces only docs/, and
+// Pages reads _headers from the root alone). test/frontdoor.test.js holds the
+// two files to the same lines.
+const FRAMING = ["Content-Security-Policy: frame-ancestors 'self'", 'X-Frame-Options: SAMEORIGIN'];
+writeFileSync(
+  resolve(out, '_headers'),
+  '# Written by tools/build-frontdoor.js; the same framing rule as site/_headers.\n'
+    + '/*\n'
+    + FRAMING.map((h) => `  ${h}\n`).join(''),
+);
+console.log(`front door assembled: ${FILES.length} files + assets/info + sitemap + _headers (${homes.length} pages) -> ${out}`);

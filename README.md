@@ -431,15 +431,24 @@ against it. It defaults to **1040** — a Board Pro — and takes `1200` for a R
 Navigator or `1080` for a desktop preview. Each harness also publishes its
 measurements as JSON on `window.__audit`, so a headless run can assert on them.
 
+The harnesses work locally and on beta, which serves `site/` as is, but
+production never serves them: `npm run deploy:site` publishes a copy staged by
+`tools/stage-site.js` that leaves out the three pages and
+`site/demo/fixtures-full.js`, the worst-case data only `_audit.html` loads. A
+new file that only a harness uses belongs on that script's `EXCLUDE` list, and
+the staging fails if anything that does ship still loads an excluded file.
+
 ## Deployment
 
 ### 1. Static site → Cloudflare Pages
 
 Point a Pages project at this repo:
 
-- **Build command:** `node tools/stamp-version.js` (stamps `version.json` with
-  the commit SHA — boards poll it hourly and self-reload after each deploy)
-- **Build output directory:** `site`
+- **Build command:** `node tools/stage-site.js && node tools/stamp-version.js dist/site`
+  (copies `site/` into `dist/site` without the audit harnesses, then stamps
+  that copy's `version.json` with the commit SHA — boards poll it hourly and
+  self-reload after each deploy)
+- **Build output directory:** `dist/site`
 - **Custom domain:** add your subdomain (e.g. `signage.yourdomain.com`) under
   the project's Custom domains — DNS + TLS are automatic when the zone is in
   the same Cloudflare account.
@@ -546,7 +555,10 @@ Actions workflows in `.github/workflows/` do the rest:
   separate jobs on **every pull request** and on **pushes to `main` and
   `dev`**, then (on a push to `main` only, and only when all three pass) runs
   `npm run deploy:site` and `npm run deploy:frontdoor` to publish the two Pages
-  projects. A push to `dev` is tested but never deployed by Actions.
+  projects. `deploy:site` publishes `dist/site`, a copy of `site/` without the
+  [audit harnesses](#audit-harnesses) that `tools/stage-site.js` stages and
+  `tools/stamp-version.js dist/site` stamps, so a deploy never writes to the
+  working tree. A push to `dev` is tested but never deployed by Actions.
 - `deploy-worker.yml` is separate and **path-filtered to `worker/`** on `main`,
   because the API worker changes far less often than the site. It re-runs the
   worker suite before deploying.
@@ -865,7 +877,8 @@ welcome screen; re-enter a setup code to restore.
 
 **Resize-fit audit (standing policy):** widgets must fit their text at every
 supported size, and this gets checked in a real browser — a DOM shim does not
-lay text out. After renderer/CSS changes, open `site/_audit.html` and, for each
+lay text out. After renderer/CSS changes, open `site/_audit.html` (locally or on
+beta; production does not serve it) and, for each
 card, place it at its demo size, its `MIN_SIZE`, and a 3-tall variant
 (`?ids=<id>&w=&h=` does exactly that), then assert `card__body.scrollHeight <=
 clientHeight + 2`; `window.__audit` carries the measurement. Judge it against
@@ -889,7 +902,11 @@ card's labels rather than breaking it.
 | `node tools/record-fixtures.js` | the test fixtures | an upstream payload shape changes |
 
 `tools/stamp-version.js` is the odd one out: it is not a data builder but the CI
-build command, and it writes `site/version.json` (see [Deployment](#1-static-site--cloudflare-pages)).
+build command, and it writes `site/version.json`, or the `version.json` of the
+directory it is given (`deploy:site` stamps its staged `dist/site`; see
+[Deployment](#1-static-site--cloudflare-pages)). `tools/stage-site.js` and
+`tools/build-frontdoor.js` are the other two deploy steps: they assemble what
+production and the front door publish.
 
 ### Partial answers, mended
 
@@ -972,6 +989,11 @@ is written to keep it that way.
 - **Content-Security-Policy.** Every page ships a strict CSP (`script-src 'self'`,
   `object-src 'none'`, `base-uri 'none'`, …) as defense-in-depth: an injected
   inline handler or foreign script is blocked even if encoding were bypassed.
+- **No framing by other sites.** Browsers ignore `frame-ancestors` in a
+  `<meta>` CSP, so it arrives as a header: `site/_headers` sends
+  `Content-Security-Policy: frame-ancestors 'self'` and
+  `X-Frame-Options: SAMEORIGIN` on every path, and
+  `tools/build-frontdoor.js` writes the same two lines for idlescreen.io.
 - **No dynamic code.** No `eval`, `new Function`, `document.write`, or
   `postMessage` handlers; scripts and modules load only from the same origin.
 
@@ -1016,15 +1038,16 @@ GitHub's *Report a vulnerability* rather than a public issue.
 ```
 site/       static app (no framework, no bundler; ES modules)
   _*-audit.html   browser harnesses that render cards, settings panes and
-                  overlays at the real board geometry (see Local development)
+                  overlays at the real board geometry (see Local development);
+                  left out of the production deploy
   data/           bundled data the app ships with (stations, ferry landings,
                   Citi Bike docks, express-bus stops, teams, F1 track outlines,
                   art manifest, quotes, words, changelog)
 worker/     Cloudflare Worker (code exchange + cached upstream digests)
 macro/      Dashboard RoomOS macro (paste-and-go device setup + signage)
 tools/      data builders (stations, ferry, Citi Bike, express bus, teams,
-            F1 tracks, art manifest, fixtures) + stamp-version.js, the CI
-            build command
+            F1 tracks, art manifest, fixtures) + the deploy steps:
+            stage-site.js, build-frontdoor.js and stamp-version.js
 test/       vitest suites (+ worker pool project in worker/vitest.config.js)
 docs/       the screenshots this README uses
 assets/     preview.html, the gallery page for exported brand assets
