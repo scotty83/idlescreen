@@ -2,11 +2,15 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # dev is where the work lands (and what beta serves), so it is tested on
+    # every push. Only main deploys: the deploy jobs below carry their own gate.
+    branches: [main, dev]
   pull_request:
 
 jobs:
-  test:
+  # The three suites run as separate jobs so one failing does not hide the
+  # other two (`npm test` chains them with &&).
+  test-site:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,8 +18,32 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      # Site suite (happy-dom) + worker suite (workerd pool).
-      - run: npm test
+      # Site suite (happy-dom).
+      - run: npm run test:site
+
+  test-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      # Worker suite (workerd pool).
+      - run: npm run test:worker
+
+  build-docs:
+    # The docs used to build for the first time inside deploy-frontdoor, after
+    # deploy-site had already shipped. Building here fails the gate instead.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm ci --prefix docs-site
+      - run: npm run docs:stage
 
   deploy-site:
     # Publishes the site to the production Pages project (`signage`, which serves
@@ -23,7 +51,7 @@ jobs:
     # tests pass. Push-to-main only, skipped on PRs. Reuses
     # the same `deploy:site` the maintainer used to run by hand; stamp-version.js
     # stamps version.json with the commit SHA so boards self-refresh hourly.
-    needs: test
+    needs: [test-site, test-worker, build-docs]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
@@ -43,7 +71,7 @@ jobs:
     # and stays put, since the domains are attached to it) as a build product of the same commit. It was
     # a hand-curled mirror before this job existed and went stale whenever /info
     # shipped. Same gate as deploy-site: push-to-main only, after tests.
-    needs: test
+    needs: [test-site, test-worker, build-docs]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:

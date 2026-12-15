@@ -542,12 +542,11 @@ the route then accepts and discards pings so boards never see an error.
 Day-to-day work happens on **`dev`**; **`main` is what ships**. Two GitHub
 Actions workflows in `.github/workflows/` do the rest:
 
-- `test.yml` runs `npm test` on **every pull request** and on **pushes to
-  `main`**, then (on a push to `main` only) runs `npm run deploy:site` to publish
-  the Pages project. Worth knowing before you rely on it: a push to `dev` runs
-  **no CI at all** unless a pull request is open for that branch, so `npm test`
-  locally is the real gate for day-to-day work. Opening the PR early is the
-  cheapest way to get the runner watching.
+- `test.yml` runs the site suite, the worker suite and the docs build as three
+  separate jobs on **every pull request** and on **pushes to `main` and
+  `dev`**, then (on a push to `main` only, and only when all three pass) runs
+  `npm run deploy:site` and `npm run deploy:frontdoor` to publish the two Pages
+  projects. A push to `dev` is tested but never deployed by Actions.
 - `deploy-worker.yml` is separate and **path-filtered to `worker/`** on `main`,
   because the API worker changes far less often than the site. It re-runs the
   worker suite before deploying.
@@ -1007,8 +1006,7 @@ correctness review (SSRF, XSS/injection, cache poisoning, secret handling, and
 long-running-device reliability); findings were fixed and are covered by the
 test suite. `npm test` runs both halves — the site suite under happy-dom and the
 Worker suite under the real `workerd` pool — and CI gates every pull request and
-every push to `main` on it (see [Branches and CI](#3-branches-and-ci) for what
-that does and does not cover on `dev`).
+every push to `main` and `dev` on it (see [Branches and CI](#3-branches-and-ci)).
 
 **Reporting a vulnerability.** Please open a private security advisory via
 GitHub's *Report a vulnerability* rather than a public issue.
