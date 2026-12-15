@@ -612,6 +612,56 @@ async function testAlertAllowed() {
   return true;
 }
 
+// The public /health answer comes out of a 60-second cache. The route is public
+// and was uncached, so every hit ran the whole suite: every probe, the external
+// fetches included, and each of our own feed routes behind them, which dial
+// their upstreams whenever their own entries have lapsed. An uptime pinger on a
+// short interval, or a script in a loop, could drive that as hard as it liked.
+// Now a hit within the window gets the report the last run made, byte for byte
+// and with the same status; its `at` says when that run was, which is how a
+// reader tells a reused report from a new one. A red report caches for the same
+// window as a green one: the point is to bound the work, and paging is the
+// cron's job (it never reads this entry, and always runs its own checks).
+//
+// The key ignores the query string on purpose, so `?nocache=<random>` cannot
+// walk around it; only ?test=alert bypasses it, see the route. The entry is
+// stored as a 200 with the report's status in a header of its own, so whether
+// the edge cache keeps a 503 is not something the bound depends on, and it
+// carries the same freshness stamp cached() uses, checked on the way out, so
+// the 60 seconds hold even where an entry outlives its max-age. A burst on a
+// cold entry may run the checks more than once; that is accepted, not locked.
+const HEALTH_REPORT_TTL_S = 60;
+const HEALTH_STATUS = 'X-Health-Status';
+const healthReportKey = (origin) => new Request(`${origin}/__health/report`);
+const healthResponse = (body, status) =>
+  new Response(body, { status, headers: { 'Content-Type': 'application/json', ...CORS } });
+
+async function publicHealthReport(env, origin) {
+  const cache = caches.default;
+  const key = healthReportKey(origin);
+  try {
+    const hit = await cache.match(key);
+    const status = Number(hit?.headers.get(HEALTH_STATUS));
+    if (hit && Number(hit.headers.get(FRESH_UNTIL)) > Date.now() && (status === 200 || status === 503)) {
+      return healthResponse(hit.body, status);
+    }
+  } catch { /* cache unavailable — run the checks */ }
+  const report = await runHealthChecks(env, selfFetch(env));
+  const body = JSON.stringify(report);
+  const status = report.ok ? 200 : 503;
+  try {
+    await cache.put(key, new Response(body, {
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': `max-age=${HEALTH_REPORT_TTL_S}`,
+        [FRESH_UNTIL]: String(Date.now() + HEALTH_REPORT_TTL_S * 1000),
+        [HEALTH_STATUS]: String(status),
+      },
+    }));
+  } catch { /* best effort — the next request just runs the checks again */ }
+  return healthResponse(body, status);
+}
+
 const handlers = {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -868,9 +918,14 @@ const handlers = {
     // /health?test=alert forces a synthetic alert so an operator can confirm the
     // ALERT_WEBHOOK channel actually delivers — an unverified alert path is
     // worthless. No-ops (like any alert) when the secret is unset.
+    // The plain GET answers from a 60s cache (see publicHealthReport). The test
+    // always runs fresh checks and neither reads nor writes that entry, so an
+    // operator checking the wiring sees a report made now, and what the pingers
+    // read never depends on whether someone ran the test.
     if (path === '/health' && request.method === 'GET') {
+      if (url.searchParams.get('test') !== 'alert') return publicHealthReport(env, url.origin);
       const report = await runHealthChecks(env, selfFetch(env));
-      if (url.searchParams.get('test') === 'alert' && await testAlertAllowed()) {
+      if (await testAlertAllowed()) {
         await notify(env, `🔴 idlescreen health: test (manual channel-wiring check, not a real outage), ${report.at}`);
       }
       return json(report, report.ok ? 200 : 503);

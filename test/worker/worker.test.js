@@ -4107,6 +4107,24 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     expect(posted).toHaveLength(1); // the alert is what matters; the state is best-effort
   });
 
+  // Lives here for the green fixture above; the rest of the public cache's
+  // cases are in their own describe at the end of the file.
+  it('the public /health caches a green report with its 200, as it does a red one', async () => {
+    const report = new Request('https://api.test/health');
+    await caches.default.delete(new Request('https://api.test/__health/report'));
+    await seedGreenFeeds();
+    stubFetch(greenNet()); // each origin answers once: a second run would find it dead and go red
+    const e = { ...env, CODES: mockCodes() };
+    const first = await worker.fetch(report, e, ctx);
+    const body = await first.text();
+    expect(first.status).toBe(200);
+    expect(JSON.parse(body).ok).toBe(true);
+    const again = await worker.fetch(report, e, ctx);
+    expect(again.status).toBe(200);
+    expect(await again.text()).toBe(body);
+    await caches.default.delete(new Request('https://api.test/__health/report'));
+  });
+
   it('re-pages next run when the alert was NOT delivered (at-least-once, unregressed)', async () => {
     // A Slack blip must not advance the state, or the only page for that outage
     // is lost. The undelivered run also writes nothing: the set it would store
@@ -4119,5 +4137,108 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     const again = await cron(codes);
     expect(again).toHaveLength(1); // so the next run pages again
     expect(again[0]).toContain('🔴');
+  });
+});
+
+describe('the public /health report is cached for 60 seconds', () => {
+  // /health is public. Uncached, every hit ran all of the checks, external
+  // fetches included, so an uptime pinger or a script in a loop set the load on
+  // every upstream behind them. A dead network keeps these cases fast and red,
+  // and every check that reaches for it lands in `calls`, which is how a case
+  // tells a run from a reuse.
+  const REPORT_KEY = new Request('https://api.test/__health/report');
+  const TEST_GATE = new Request('https://api.roomboard.app/__health/testgate'); // see testAlertAllowed
+  const SLACK = 'https://hooks.slack.com/services/T/B/x';
+  const get = (path, extraEnv = {}) =>
+    worker.fetch(new Request(`https://api.test${path}`), { ...env, CODES: mockCodes(), ...extraEnv }, ctx);
+  const at = async (res) => JSON.parse(await res.text()).at;
+
+  beforeEach(async () => {
+    await caches.default.delete(REPORT_KEY);
+    await caches.default.delete(TEST_GATE);
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await caches.default.delete(REPORT_KEY);
+    await caches.default.delete(TEST_GATE);
+  });
+
+  it('a second GET inside the window runs nothing and returns the same status and bytes', async () => {
+    const calls = stubFetch([]);
+    const first = await get('/health');
+    const body = await first.text();
+    const ran = calls.length;
+    expect(first.status).toBe(503); // a red report caches like a green one
+    expect(ran).toBeGreaterThan(0);
+
+    const again = await get('/health');
+    expect(again.status).toBe(503);
+    expect(again.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await again.text()).toBe(body); // `at` included: it dates the reused run
+    expect(calls).toHaveLength(ran);
+  });
+
+  it('keys on the path alone, so a cache-busting query string still reuses it', async () => {
+    const calls = stubFetch([]);
+    const first = await at(await get('/health'));
+    const ran = calls.length;
+    expect(await at(await get(`/health?nocache=${Math.random()}`))).toBe(first);
+    expect(calls).toHaveLength(ran);
+  });
+
+  it('runs the checks again once the report is 60 seconds old', async () => {
+    const T = Date.now();
+    vi.useFakeTimers({ now: T, toFake: ['Date'] });
+    const calls = stubFetch([]);
+    const first = await at(await get('/health'));
+    const ran = calls.length;
+
+    vi.setSystemTime(T + 59_000);
+    expect(await at(await get('/health'))).toBe(first);
+    expect(calls).toHaveLength(ran);
+
+    vi.setSystemTime(T + 61_000);
+    const later = await at(await get('/health'));
+    expect(later).not.toBe(first);
+    expect(Date.parse(later)).toBe(T + 61_000);
+    expect(calls.length).toBeGreaterThan(ran);
+  });
+
+  it('?test=alert runs fresh checks behind its own gate and never touches the entry', async () => {
+    const calls = stubFetch([{ match: /hooks\.slack\.com/, times: 2, body: { ok: true } }]);
+    const posts = () => calls.filter((u) => u.includes('hooks.slack.com')).length;
+    const alertEnv = { ALERT_WEBHOOK: SLACK };
+
+    // Cold: the test fills nothing in.
+    expect((await get('/health?test=alert', alertEnv)).status).toBe(503);
+    expect(posts()).toBe(1);
+    expect(await caches.default.match(REPORT_KEY)).toBeFalsy();
+
+    // Warm: the test ignores the entry, the gate holds the second ping back, and
+    // the pingers' report is the one they had.
+    const cachedBody = await (await get('/health')).text();
+    const before = calls.length;
+    await get('/health?test=alert', alertEnv);
+    expect(calls.length).toBeGreaterThan(before); // ran, rather than reading the entry
+    expect(posts()).toBe(1); // the 10-minute gate, unchanged
+    const after = calls.length;
+    expect(await (await get('/health')).text()).toBe(cachedBody);
+    expect(calls).toHaveLength(after);
+  });
+
+  it('the cron neither reads the entry nor writes it', async () => {
+    const calls = stubFetch([]);
+    const cachedBody = await (await get('/health')).text();
+    const before = calls.length;
+
+    await clearThrottle('anon', 'https://api.roomboard.app'); // the canary's own bucket
+    const waits = [];
+    await worker.scheduled({}, { ...env, CODES: mockCodes() }, { waitUntil: (p) => waits.push(p), passThroughOnException() {} });
+    await Promise.all(waits);
+    expect(calls.length).toBeGreaterThan(before); // its own checks, fresh
+
+    const after = calls.length;
+    expect(await (await get('/health')).text()).toBe(cachedBody);
+    expect(calls).toHaveLength(after);
   });
 });
