@@ -42,7 +42,8 @@ export function mapFerry(digest, data, landing, nowSec) {
       // The fetch-time reading. The card counts from `t` (countdown.js).
       min: Math.max(1, Math.round((t - nowSec) / 60)),
       t,
-      dest: known?.[1] || stopName(onward[onward.length - 1].stopId) || 'Ferry',
+      // A sailing cut short goes by its real last landing, not its headsign.
+      dest: (!trip.short && known?.[1]) || stopName(onward[onward.length - 1].stopId) || 'Ferry',
       route: route ? { name: route.name, color: route.color } : null,
     });
   }

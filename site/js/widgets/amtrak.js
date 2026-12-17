@@ -43,6 +43,20 @@ const statusClass = (s) => (/cancel/i.test(s) ? 'is-bad' : /(late|delay)/i.test(
 // "Northeast Regional 171" and only a late or cancelled train spends the room.
 export const isOnTime = (s) => /^\s*on[\s-]*time\s*$/i.test(s ?? '');
 
+// The status a row shows. Upstream's own word wins when it has one, but
+// Amtraker's depCmnt has come back blank for every train (2026-12), so a
+// train whose departure estimate runs 5 minutes or more past its schedule
+// reads "N min late", the digest's own t and sch measured here. Under 5
+// minutes, or with no schedule to measure from, the row says nothing: a blank
+// is not evidence of "On time".
+const LATE_AFTER_S = 5 * 60;
+export function rowStatus(d) {
+  if (d.status) return d.status;
+  if (!Number.isFinite(d.t) || !Number.isFinite(d.sch)) return '';
+  const late = d.t - d.sch;
+  return late >= LATE_AFTER_S ? `${Math.floor(late / 60)} min late` : '';
+}
+
 export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   // No destination picked yet (fetchData sets the flag): prompt instead of an
   // unfiltered board. Demo fixtures never carry the flag, so ?demo=1 and the
@@ -83,12 +97,13 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
     // clock time and an on-time status (main.css), since the route and number
     // already name the train and the big minutes say when; the tap view and
     // wider cards keep both.
+    const status = rowStatus(d);
     const line = metaLine([
       { html: `${escapeHtml(d.route)} ${escapeHtml(d.num)}`.trim() },
       { html: fmtTime(d.t), cls: 'train__time' },
       {
-        html: d.status ? `<span class="train__state ${statusClass(d.status)}">${escapeHtml(d.status)}</span>` : '',
-        cls: isOnTime(d.status) ? 'train__ontime' : '',
+        html: status ? `<span class="train__state ${statusClass(status)}">${escapeHtml(status)}</span>` : '',
+        cls: isOnTime(status) ? 'train__ontime' : '',
       },
     ]);
     return `<div class="train train--rail">

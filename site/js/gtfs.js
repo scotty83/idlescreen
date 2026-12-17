@@ -1,5 +1,6 @@
 // Minimal GTFS-Realtime decoder covering exactly the subset the signage
-// widgets need (trip updates with stop arrival/departure times). Verified in
+// widgets need (trip updates with stop arrival/departure times, plus the
+// verdicts that take a trip or a stop off the board). Verified in
 // tests against the official gtfs-realtime-bindings as an oracle, which stays
 // a dev-only dependency so the shipped page carries no protobuf library.
 //
@@ -7,11 +8,16 @@
 // Field numbers, per gtfs-realtime.proto:
 //   FeedMessage: header=1, entity=2
 //   FeedHeader: timestamp=3
-//   FeedEntity: trip_update=3
+//   FeedEntity: is_deleted=2, trip_update=3
 //   TripUpdate: trip=1, stop_time_update=2
-//   TripDescriptor: trip_id=1, route_id=5
-//   StopTimeUpdate: arrival=2, departure=3, stop_id=4
+//   TripDescriptor: trip_id=1, schedule_relationship=4, route_id=5
+//   StopTimeUpdate: arrival=2, departure=3, stop_id=4, schedule_relationship=5
 //   StopTimeEvent: time=2
+//
+// The verdicts decode as plain facts: trip.canceled (the trip's relationship
+// is CANCELED=3 or DELETED=7) and stop.skipped (SKIPPED=1). A deleted entity
+// is left out. NO_DATA (2) is not a verdict: LIRR sends many such stops with
+// no times, and they are still scheduled calls.
 
 // Bounds: every read stays inside the enclosing message's [start, end), and a
 // varint is at most 10 bytes (a full 64-bit value). A truncated or corrupt feed
@@ -75,23 +81,29 @@ function readStopTimeEvent(buf, [from, to]) {
   return time;
 }
 
+const TRIP_CANCELED = 3n;
+const TRIP_DELETED = 7n;
+const STOP_SKIPPED = 1n;
+
 function readStopTimeUpdate(buf, [from, to]) {
-  const stop = { stopId: '', arrival: null, departure: null };
+  const stop = { stopId: '', arrival: null, departure: null, skipped: false };
   scanMessage(buf, from, to, (f, v) => {
     if (f === 4 && Array.isArray(v)) stop.stopId = text(buf, v);
     else if (f === 2 && Array.isArray(v)) stop.arrival = readStopTimeEvent(buf, v);
     else if (f === 3 && Array.isArray(v)) stop.departure = readStopTimeEvent(buf, v);
+    else if (f === 5 && typeof v === 'bigint') stop.skipped = v === STOP_SKIPPED;
   });
   return stop;
 }
 
 function readTripUpdate(buf, [from, to]) {
-  const trip = { tripId: '', routeId: '', stops: [] };
+  const trip = { tripId: '', routeId: '', canceled: false, stops: [] };
   scanMessage(buf, from, to, (f, v) => {
     if (f === 1 && Array.isArray(v)) {
       scanMessage(buf, v[0], v[1], (tf, tv) => {
         if (tf === 1 && Array.isArray(tv)) trip.tripId = text(buf, tv);
         else if (tf === 5 && Array.isArray(tv)) trip.routeId = text(buf, tv);
+        else if (tf === 4 && typeof tv === 'bigint') trip.canceled = tv === TRIP_CANCELED || tv === TRIP_DELETED;
       });
     } else if (f === 2 && Array.isArray(v)) {
       trip.stops.push(readStopTimeUpdate(buf, v));
@@ -109,10 +121,41 @@ export function decodeGtfsRt(input) {
         if (hf === 3 && typeof hv === 'bigint') result.timestamp = Number(hv);
       });
     } else if (f === 2 && Array.isArray(v)) {
+      // is_deleted can follow trip_update on the wire, so the entity is read
+      // whole before its trip is kept.
+      let deleted = false;
+      let trip = null;
       scanMessage(buf, v[0], v[1], (ef, ev) => {
-        if (ef === 3 && Array.isArray(ev)) result.trips.push(readTripUpdate(buf, ev));
+        if (ef === 2 && typeof ev === 'bigint') deleted = ev !== 0n;
+        else if (ef === 3 && Array.isArray(ev)) trip = readTripUpdate(buf, ev);
       });
+      if (trip && !deleted) result.trips.push(trip);
     }
   });
   return result;
+}
+
+// A departure board's reading of one trip leaving from trip.stops[idx], with
+// the feed's verdicts applied. Returns null when the trip makes no row for an
+// ordinary reason (it does not call there, terminates there, or never reaches
+// destId), { cut: true } when a verdict is why it makes none (the trip is
+// cancelled, skips stops[idx], skips destId, or skips every onward stop), and
+// otherwise { onward }: the stops after idx it still calls at, so the last one
+// is the destination it will really reach. LIRR tells `cut` apart so a board
+// topped up from another source does not bring the train back. A cancelled
+// trip is cut wherever it was meant to run, even with no stop at idx (idx -1),
+// and so is one marked as skipping destId: an update may list only the stops
+// that changed, without the terminal.
+export function departureCalls(trip, idx, destId = '') {
+  if (trip.canceled) return { cut: true };
+  if (idx < 0) return destId && trip.stops.some((s) => s.stopId === destId && s.skipped) ? { cut: true } : null;
+  if (trip.stops[idx].skipped) return { cut: true };
+  const scheduled = trip.stops.slice(idx + 1);
+  if (!scheduled.length) return null;
+  const onward = scheduled.filter((s) => !s.skipped);
+  if (!onward.length) return { cut: true };
+  if (destId && !onward.some((s) => s.stopId === destId)) {
+    return scheduled.some((s) => s.stopId === destId) ? { cut: true } : null;
+  }
+  return { onward };
 }

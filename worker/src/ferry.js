@@ -8,13 +8,19 @@ import { decodeGtfsRt } from '../../site/js/gtfs.js';
 
 const FEED = 'https://nycferry.connexionz.net/rtt/public/utility/gtfsrealtime.aspx/tripupdate';
 
+// A cancelled sailing and a landing a sailing skips are left out, so a board
+// never offers a boat that will not come. `short` marks a sailing that skips its
+// last landing, whose bundled headsign names a place it will not reach.
 export function mapFerryFeed(decoded, nowSec) {
   const trips = [];
   for (const trip of decoded.trips) {
+    if (trip.canceled) continue;
     const stops = trip.stops
+      .filter((s) => !s.skipped)
       .map((s) => ({ stopId: s.stopId, t: s.departure ?? s.arrival }))
       .filter((s) => s.stopId && s.t);
-    if (stops.length) trips.push({ tripId: trip.tripId, stops });
+    const short = Boolean(trip.stops.at(-1)?.skipped);
+    if (stops.length) trips.push({ tripId: trip.tripId, stops, ...(short && { short }) });
   }
   return { updatedAt: decoded.timestamp ?? nowSec, stale: false, trips };
 }

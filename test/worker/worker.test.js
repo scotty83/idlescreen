@@ -2107,6 +2107,38 @@ describe('/ferry/departures', () => {
     expect(out.updatedAt).toBe(500); // header timestamp fallback
     expect(out.trips).toEqual([{ tripId: '9', stops: [{ stopId: '4', t: 110 }] }]);
   });
+
+  it('leaves out cancelled sailings and skipped landings', async () => {
+    const { TripDescriptor, TripUpdate } = GtfsRt.transit_realtime;
+    const buf = FeedMessage.encode(FeedMessage.create({
+      header: { gtfsRealtimeVersion: '2.0', timestamp: 1783123914 },
+      entity: [
+        { id: '1', tripUpdate: { trip: { tripId: '52', scheduleRelationship: TripDescriptor.ScheduleRelationship.CANCELED }, stopTimeUpdate: [
+          { stopId: '88', departure: { time: 1783123756 } },
+        ] } },
+        { id: '2', tripUpdate: { trip: { tripId: '53' }, stopTimeUpdate: [
+          { stopId: '88', departure: { time: 1783123800 } },
+          { stopId: '4', departure: { time: 1783124400 }, scheduleRelationship: TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED },
+          { stopId: '118', arrival: { time: 1783126301 } },
+        ] } },
+        { id: '3', isDeleted: true, tripUpdate: { trip: { tripId: '54' }, stopTimeUpdate: [
+          { stopId: '88', departure: { time: 1783123900 } },
+        ] } },
+        { id: '4', tripUpdate: { trip: { tripId: '55' }, stopTimeUpdate: [
+          { stopId: '88', departure: { time: 1783124000 } },
+          { stopId: '4', departure: { time: 1783124600 } },
+          { stopId: '118', scheduleRelationship: TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED },
+        ] } },
+      ],
+    })).finish();
+    stubFetch([{ match: /gtfsrealtime\.aspx/, body: buf, raw: true }]);
+    const body = await (await call('/ferry/departures')).json();
+    expect(body.trips).toEqual([
+      { tripId: '53', stops: [{ stopId: '88', t: 1783123800 }, { stopId: '118', t: 1783126301 }] },
+      // skips its last landing: flagged, so the board drops the headsign
+      { tripId: '55', stops: [{ stopId: '88', t: 1783124000 }, { stopId: '4', t: 1783124600 }], short: true },
+    ]);
+  });
 });
 
 describe('/posts/substack', () => {
@@ -3362,6 +3394,66 @@ describe('/services/status route', () => {
     expect(mendServiceStatuses(fresh, {}).services[0].state).toBe('unknown');
     const recent = { ...old, updatedAt: Math.floor(Date.now() / 1000) - 60 };
     expect(mendServiceStatuses(fresh, recent).services[0].state).toBe('ok');
+  });
+
+  it('dates a mended digest by the older clock, so a borrowed row is never "as of" now', () => {
+    const nowS = Math.floor(Date.now() / 1000);
+    const stamp = Symbol.for('test');
+    const fresh = {
+      updatedAt: nowS,
+      services: [
+        { id: 'm365', state: 'unknown', note: 'Status unavailable', incidents: [] },
+        { id: 'slack', state: 'ok', note: 'All systems operational', incidents: [] },
+      ],
+      partial: true,
+      [stamp]: 'kept',
+    };
+    const backup = { updatedAt: nowS - 50 * 60, services: [{ id: 'm365', state: 'ok', note: 'All systems operational', incidents: [] }] };
+    const mended = mendServiceStatuses(fresh, backup);
+    expect(mended.services[0].state).toBe('ok');
+    expect(mended.updatedAt).toBe(nowS - 50 * 60);
+    expect(mended.partial).toBe(true);
+    expect(mended.mended).toBe(true);
+    expect(mended[stamp]).toBe('kept'); // symbol keys (FRESH_UNTIL_MS) ride along
+    // A fresh digest already older than its backup keeps its own clock.
+    expect(mendServiceStatuses({ ...fresh, updatedAt: nowS - 55 * 60 }, backup).updatedAt).toBe(nowS - 55 * 60);
+  });
+
+  it('leaves a digest untouched when the backup has nothing to lend', () => {
+    const nowS = Math.floor(Date.now() / 1000);
+    const fresh = { updatedAt: nowS, services: [{ id: 'm365', state: 'unknown', note: 'Status unavailable', incidents: [] }], partial: true };
+    for (const backup of [
+      { updatedAt: nowS - 600, services: [{ id: 'm365', state: 'unknown', note: 'Status unavailable', incidents: [] }] },
+      { updatedAt: nowS - 600, services: [{ id: 'slack', state: 'ok', note: '', incidents: [] }] },
+    ]) {
+      const out = mendServiceStatuses(fresh, backup);
+      expect(out).toBe(fresh);
+      expect(out.updatedAt).toBe(nowS);
+      expect(out.mended).toBeUndefined();
+    }
+  });
+
+  it('serves a mended digest stamped with its backup\'s age', async () => {
+    await clearCache('svc:m365,slack');
+    await caches.default.delete(svcMapKey);
+    const backupAt = Math.floor(Date.now() / 1000) - 40 * 60;
+    await caches.default.put(cacheKey('stale', 'svc:m365,slack'), new Response(JSON.stringify({
+      updatedAt: backupAt, stale: false,
+      services: [
+        { id: 'm365', label: 'Microsoft 365', state: 'ok', note: 'All systems operational', incidents: [] },
+        { id: 'slack', label: 'Slack', state: 'ok', note: 'All systems operational', incidents: [] },
+      ],
+    }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=86400' } }));
+    stubFetch([
+      { match: /status\.cloud\.microsoft/, body: 'down', status: 500, times: 3 },
+      { match: /aguidetocloud/, body: 'down', status: 500, times: 3 },
+      { match: /status\.slack\.com/, body: slackFx },
+    ]);
+    const digest = await (await call('/services/status?ids=m365,slack')).json();
+    expect(digest.mended).toBe(true);
+    expect(digest.services.find((s) => s.id === 'm365').state).toBe('ok');
+    expect(digest.updatedAt).toBe(backupAt);
+    await clearCache('svc:m365,slack');
   });
   it('serves Claude and OpenAI (openai: incident.io compat feed, no incidents key)', async () => {
     await clearCache('svc:claude,openai');

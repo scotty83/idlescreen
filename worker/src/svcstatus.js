@@ -797,14 +797,27 @@ export const MEND_MAX_AGE_S = 3600;
 // (rows come from a shared map and may be up to a TTL older than the digest
 // that carries them; see fetchServices in index.js). Stamping the assembly time
 // instead would let a row past MEND_MAX_AGE_S slip through by up to that TTL.
+//
+// The same rule holds for what the mend serves: a digest is as old as its
+// oldest row, so once a row is borrowed its updatedAt becomes the older of the
+// two digests' clocks, and the card's "as of" never presents an hour-old
+// "Operational" as current. With nothing borrowed the digest is returned as
+// it came, neither restamped nor marked mended.
 export function mendServiceStatuses(fresh, stale) {
-  const age = Math.floor(Date.now() / 1000) - Number(stale?.updatedAt);
+  const staleAt = Number(stale?.updatedAt);
+  const age = Math.floor(Date.now() / 1000) - staleAt;
   if (!Number.isFinite(age) || age > MEND_MAX_AGE_S) return fresh;
   const backup = new Map((stale?.services ?? []).map((s) => [s.id, s]));
+  let borrowed = false;
   const services = (fresh?.services ?? []).map((s) => {
     if (s.state !== 'unknown') return s;
     const b = backup.get(s.id);
-    return b && b.state !== 'unknown' ? { ...b } : s;
+    if (!b || b.state === 'unknown') return s;
+    borrowed = true;
+    return { ...b };
   });
-  return { ...fresh, services, mended: true };
+  if (!borrowed) return fresh;
+  const freshAt = Number(fresh?.updatedAt);
+  const updatedAt = Number.isFinite(freshAt) ? Math.min(freshAt, staleAt) : staleAt;
+  return { ...fresh, updatedAt, services, mended: true };
 }

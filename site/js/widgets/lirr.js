@@ -5,7 +5,7 @@
 // both (rows carry an origin tag when both). cfg.lirr.dest is REQUIRED: the
 // card prompts for a station until one is picked (no all-trains mode).
 
-import { decodeGtfsRt } from '../gtfs.js';
+import { decodeGtfsRt, departureCalls } from '../gtfs.js';
 import { escapeHtml, fmtMin, fmtTime, setupPrompt } from '../util.js';
 import { setCardNote } from '../card.js';
 import { lineChip, metaLine } from '../lines.js';
@@ -130,6 +130,10 @@ export function mapLirr(decoded, trackJson, cfgLirr, nowSec, stationNames = {}) 
   }
   const origins = activeOrigins(cfgLirr.origin);
   const departures = [];
+  // Train numbers the feed's own verdicts took off the board (cancelled, or
+  // skipping the terminal or the stops-at station): extendDepartures keeps
+  // TrainTime from bringing them back.
+  const cut = new Set();
   for (const trip of decoded.trips) {
     // A trip departs from at most one terminal (no LIRR run serves both Penn
     // and Grand Central), so the first active origin found wins.
@@ -139,16 +143,18 @@ export function mapLirr(decoded, trackJson, cfgLirr, nowSec, stationNames = {}) 
       idx = trip.stops.findIndex((s) => s.stopId === ORIGINS[key].stopId);
       if (idx !== -1) { origin = key; break; }
     }
-    if (idx === -1) continue; // departs from a terminal we're not showing
+    const trainNum = trainNumFromTripId(trip.tripId);
+    // Destination filter: any train that STOPS at the chosen station counts,
+    // whatever branch it runs on; lines stay dynamic per departure row. A
+    // stop the train skips does not count, and the destination shown is the
+    // last stop it still calls at.
+    const run = departureCalls(trip, idx, cfgLirr.dest);
+    if (run?.cut && trainNum) cut.add(trainNum);
+    if (!run?.onward) continue; // another terminal, terminating here, or cut
     const t = trip.stops[idx].departure ?? trip.stops[idx].arrival;
     if (!t || t <= nowSec) continue;
-    const onward = trip.stops.slice(idx + 1);
-    if (onward.length === 0) continue; // terminating here, not departing
-    // Destination filter: any train that STOPS at the chosen station counts,
-    // whatever branch it runs on — lines stay dynamic per departure row.
-    if (cfgLirr.dest && !onward.some((s) => s.stopId === cfgLirr.dest)) continue;
+    const { onward } = run;
     const destId = onward[onward.length - 1].stopId;
-    const trainNum = trainNumFromTripId(trip.tripId);
     departures.push({
       t,
       // The fetch-time reading. The card counts from `t` (countdown.js).
@@ -163,7 +169,7 @@ export function mapLirr(decoded, trackJson, cfgLirr, nowSec, stationNames = {}) 
     });
   }
   departures.sort((a, b) => a.t - b.t);
-  return { departures: departures.slice(0, 12) };
+  return { departures: departures.slice(0, 12), cut };
 }
 
 // The official feed carries only a rolling ~2h window (probed 2026-07-30: the
@@ -199,7 +205,9 @@ export const TT_BRANCH_NAMES = Object.freeze({
 // TrainTime stayed live). Eastbound rows at a terminal ARE the departures:
 // `stops` carries the downstream station codes, so the stops-at filter works
 // against the bundled stations' tt codes; tracks are native to the payload.
-export function mapTrainTime(perOrigin, cfgLirr, nowSec, stations = []) {
+// `cut` (train numbers the realtime feed ruled out, see mapLirr) is applied
+// here, before the 12-row cap, so a later train takes the place of one it drops.
+export function mapTrainTime(perOrigin, cfgLirr, nowSec, stations = [], cut = new Set()) {
   const byTt = Object.fromEntries(stations.map((s) => [s.tt, s]));
   const destTt = cfgLirr.dest ? stations.find((s) => s.id === cfgLirr.dest)?.tt ?? null : null;
   if (cfgLirr.dest && !destTt) return { departures: [] }; // can't filter honestly
@@ -208,7 +216,7 @@ export function mapTrainTime(perOrigin, cfgLirr, nowSec, stations = []) {
     for (const a of arrivals) {
       if (a?.direction !== 'E') continue; // westbound rows are inbound runs
       if (!a.time || a.time <= nowSec) continue;
-      if (a.status?.canceled) continue;
+      if (a.status?.canceled || cut.has(String(a.train_num))) continue;
       const stops = Array.isArray(a.stops) ? a.stops : [];
       if (!stops.length) continue; // terminating here, not departing
       if (destTt && !stops.includes(destTt)) continue;
@@ -252,13 +260,16 @@ export async function fetchData(cfg, net) {
   const stations = await loadStations(net);
   const names = Object.fromEntries(stations.map((s) => [s.id, s.name]));
   const nowSec = Math.floor(Date.now() / 1000);
-  const vm = mapLirr(decoded, trackJson.length ? trackJson : null, cfg.lirr, nowSec, names);
+  // `cut` feeds the TrainTime merge below and stays out of the vm, which is
+  // what the runtime caches.
+  const { cut, ...vm } = mapLirr(decoded, trackJson.length ? trackJson : null, cfg.lirr, nowSec, names);
   vm.destName = (cfg.lirr.dest && names[cfg.lirr.dest]) || null;
   // A 200 response can still carry a wedged feed (2026-07-18: the LIRR origin
   // served a 19h-old snapshot all day — every departure in the past, board
   // blank but looking fresh). Prefer a live TrainTime board over a dead one;
   // otherwise surface the wedge through the standard stale idiom.
-  if (decoded.timestamp && nowSec - decoded.timestamp > 15 * 60) {
+  const wedged = Boolean(decoded.timestamp && nowSec - decoded.timestamp > 15 * 60);
+  if (wedged) {
     const fallback = mapTrainTime(ttPerOrigin, cfg.lirr, nowSec, stations);
     if (fallback.departures.length) {
       vm.departures = fallback.departures;
@@ -270,8 +281,10 @@ export async function fetchData(cfg, net) {
   }
   // A healthy feed still ends at its window edge; TrainTime rows continue the
   // board past it. Skipped on the fallback path, which is already all-TrainTime.
+  // The realtime feed's verdicts win over a TrainTime row that has not caught
+  // up with them, except a wedged feed's, which are as old as it is.
   if (!vm.viaTraintime && vm.departures.length < 12) {
-    const tt = mapTrainTime(ttPerOrigin, cfg.lirr, nowSec, stations);
+    const tt = mapTrainTime(ttPerOrigin, cfg.lirr, nowSec, stations, wedged ? undefined : cut);
     vm.departures = extendDepartures(vm.departures, tt.departures);
   }
   if (cfg.lirr.alerts) {

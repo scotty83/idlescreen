@@ -2,7 +2,7 @@
 // feed (browser-direct, keyless). Mirrors the LIRR Penn board: origin pinned
 // to Grand Central, optional destination filter, branch shown per train.
 
-import { decodeGtfsRt } from '../gtfs.js';
+import { decodeGtfsRt, departureCalls } from '../gtfs.js';
 import { escapeHtml, fmtMin, fmtTime, setupPrompt } from '../util.js';
 import { setCardNote } from '../card.js';
 import { lineChip, metaLine } from '../lines.js';
@@ -45,12 +45,13 @@ export function mapMnr(decoded, cfgMnr, nowSec, stationNames = {}) {
   const departures = [];
   for (const trip of decoded.trips) {
     const idx = trip.stops.findIndex((s) => s.stopId === GCT_STOP_ID);
-    if (idx === -1) continue;
+    // No row for a cancelled train, one skipping GCT or the stops-at station,
+    // or one terminating at GCT; the destination shown is the last stop the
+    // train still calls at (gtfs.js departureCalls).
+    const onward = departureCalls(trip, idx, cfgMnr.dest)?.onward;
+    if (!onward) continue;
     const t = trip.stops[idx].departure ?? trip.stops[idx].arrival;
     if (!t || t <= nowSec) continue;
-    const onward = trip.stops.slice(idx + 1);
-    if (onward.length === 0) continue; // terminating at GCT, not departing
-    if (cfgMnr.dest && !onward.some((s) => s.stopId === cfgMnr.dest)) continue;
     const destId = onward[onward.length - 1].stopId;
     departures.push({
       t,

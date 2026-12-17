@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
-import { decodeGtfsRt } from '../site/js/gtfs.js';
+import { decodeGtfsRt, departureCalls } from '../site/js/gtfs.js';
 
-const { FeedMessage } = GtfsRealtimeBindings.transit_realtime;
+const { FeedMessage, FeedEntity, TripUpdate, TripDescriptor } = GtfsRealtimeBindings.transit_realtime;
+const TripRel = TripDescriptor.ScheduleRelationship;
+const StopRel = TripUpdate.StopTimeUpdate.ScheduleRelationship;
 
 async function fixture(name) {
   return new Uint8Array(await readFile(new URL(`./fixtures/${name}`, import.meta.url)));
@@ -16,14 +18,17 @@ function oracle(buf) {
   const trips = [];
   for (const entity of msg.entity) {
     const tu = entity.tripUpdate;
-    if (!tu) continue;
+    if (!tu || entity.isDeleted) continue;
+    const rel = tu.trip?.scheduleRelationship;
     trips.push({
       tripId: tu.trip?.tripId ?? '',
       routeId: tu.trip?.routeId ?? '',
+      canceled: rel === TripRel.CANCELED || rel === TripRel.DELETED,
       stops: (tu.stopTimeUpdate ?? []).map((s) => ({
         stopId: s.stopId ?? '',
         arrival: s.arrival?.time ? Number(s.arrival.time) : null,
         departure: s.departure?.time ? Number(s.departure.time) : null,
+        skipped: s.scheduleRelationship === StopRel.SKIPPED,
       })),
     });
   }
@@ -41,6 +46,107 @@ describe('decodeGtfsRt vs reference bindings', () => {
       expect(ours.trips.slice(0, 25)).toEqual(ref.trips.slice(0, 25));
     });
   }
+});
+
+// A feed carrying every verdict the decoder reads, encoded by the official
+// bindings so the wire bytes are not our own guess.
+function verdictFeed() {
+  const stu = (stopId, time, scheduleRelationship) => ({
+    stopId, scheduleRelationship,
+    ...(time ? { departure: { time } } : {}),
+  });
+  const entity = (id, tripId, scheduleRelationship, stops, isDeleted) => ({
+    id, isDeleted,
+    tripUpdate: { trip: { tripId, routeId: '1', scheduleRelationship }, stopTimeUpdate: stops },
+  });
+  return FeedMessage.encode(FeedMessage.fromObject({
+    header: { gtfsRealtimeVersion: '2.0', timestamp: 1000 },
+    entity: [
+      entity('a', 'GO_1_100', TripRel.SCHEDULED, [stu('237', 1300), stu('27', 2000, StopRel.SKIPPED), stu('171', null, StopRel.NO_DATA)]),
+      entity('b', 'GO_1_101', TripRel.CANCELED, [stu('237', 1400)]),
+      entity('c', 'GO_1_102', TripRel.DELETED, [stu('237', 1500)]),
+      entity('d', 'GO_1_103', TripRel.ADDED, [stu('237', 1600)]),
+      entity('e', 'GO_1_104', TripRel.SCHEDULED, [stu('237', 1700)], true),
+    ],
+  })).finish();
+}
+
+describe('decodeGtfsRt verdicts', () => {
+  it('matches the oracle on cancelled, deleted, skipped and NO_DATA updates', () => {
+    const buf = verdictFeed();
+    expect(decodeGtfsRt(buf)).toEqual(oracle(buf));
+  });
+
+  it('reads CANCELED and DELETED trips as cancelled, and nothing else', () => {
+    const { trips } = decodeGtfsRt(verdictFeed());
+    expect(trips.map((t) => [t.tripId, t.canceled])).toEqual([
+      ['GO_1_100', false], ['GO_1_101', true], ['GO_1_102', true], ['GO_1_103', false],
+    ]);
+  });
+
+  it('reads SKIPPED stops as skipped and keeps NO_DATA stops as ordinary calls', () => {
+    const [trip] = decodeGtfsRt(verdictFeed()).trips;
+    expect(trip.stops.map((s) => [s.stopId, s.skipped])).toEqual([['237', false], ['27', true], ['171', false]]);
+    expect(trip.stops[2]).toMatchObject({ arrival: null, departure: null });
+  });
+
+  it('leaves out a deleted entity even when is_deleted follows its trip_update on the wire', () => {
+    // The bindings write fields in number order (is_deleted=2 before
+    // trip_update=3); the decoder must not depend on that.
+    const tu = TripUpdate.encode(TripUpdate.fromObject({ trip: { tripId: 'late' } })).finish();
+    const body = [0x0a, 0x01, 0x78, 0x1a, tu.length, ...tu, 0x10, 0x01]; // id "x", trip_update, is_deleted
+    const buf = new Uint8Array([0x12, body.length, ...body]);
+    expect(FeedEntity.decode(new Uint8Array(body)).isDeleted).toBe(true);
+    expect(decodeGtfsRt(buf).trips).toEqual([]);
+  });
+
+  it('keeps every live fixture trip: none of them is deleted or cancelled', async () => {
+    for (const name of ['lirr.pb', 'mnr.pb']) {
+      const { trips } = decodeGtfsRt(await fixture(name));
+      expect(trips.length).toBe(oracle(await fixture(name)).trips.length);
+      expect(trips.some((t) => t.canceled)).toBe(false);
+    }
+  });
+});
+
+describe('departureCalls', () => {
+  const s = (stopId, skipped = false) => ({ stopId, arrival: null, departure: 100, skipped });
+  const trip = (stops, canceled = false) => ({ tripId: 't', routeId: '1', canceled, stops });
+
+  it('returns the onward stops a running trip calls at', () => {
+    const run = departureCalls(trip([s('A'), s('B'), s('C')]), 0);
+    expect(run.onward.map((x) => x.stopId)).toEqual(['B', 'C']);
+  });
+
+  it('cuts a cancelled trip, even one with no stop at the origin', () => {
+    expect(departureCalls(trip([s('A'), s('B')], true), 0)).toEqual({ cut: true });
+    expect(departureCalls(trip([], true), -1)).toEqual({ cut: true });
+  });
+
+  it('cuts a trip that skips the origin', () => {
+    expect(departureCalls(trip([s('A', true), s('B')]), 0)).toEqual({ cut: true });
+  });
+
+  it('leaves skipped stops out of the onward run, so the destination is the last real call', () => {
+    const run = departureCalls(trip([s('A'), s('B'), s('C', true)]), 0);
+    expect(run.onward.map((x) => x.stopId)).toEqual(['B']);
+  });
+
+  it('cuts a trip that skips every onward stop', () => {
+    expect(departureCalls(trip([s('A'), s('B', true)]), 0)).toEqual({ cut: true });
+  });
+
+  it('cuts a trip that skips the stops-at station; one that never serves it is just not a match', () => {
+    const t = trip([s('A'), s('B', true), s('C')]);
+    expect(departureCalls(t, 0, 'B')).toEqual({ cut: true });
+    expect(departureCalls(t, 0, 'Z')).toBeNull();
+    expect(departureCalls(t, 0, 'C').onward.map((x) => x.stopId)).toEqual(['C']);
+  });
+
+  it('returns null for a trip that is not at the origin or terminates there', () => {
+    expect(departureCalls(trip([s('A')]), -1)).toBeNull();
+    expect(departureCalls(trip([s('A')]), 0)).toBeNull();
+  });
 });
 
 describe('decodeGtfsRt edge cases', () => {

@@ -1890,6 +1890,42 @@ describe('amtrak render', () => {
     for (const s of ['5 min late', 'Cancelled', 'Early', '', null, undefined, 'Not on time']) expect(amtrak.isOnTime(s), String(s)).toBe(false);
   });
 
+  describe('late status from the digest times', () => {
+    // Amtraker's depCmnt is blank for every train, so the worker's status is
+    // '' and the card measures lateness itself from t and sch.
+    const line = (d) => {
+      const el = document.createElement('div');
+      amtrak.render(el, { ...vm, alerts: [], departures: [{ ...vm.departures[1], ...d }] }, { amtrak: { dest: '', alerts: true } });
+      return el.querySelector('.train__line');
+    };
+
+    it('says "N min late" in the warn style when a blank-status train runs 5+ minutes behind', () => {
+      const l = line({ status: '', sch: now + 2280, t: now + 2280 + 8 * 60 + 40 });
+      expect(l.querySelector('.train__state.is-warn').textContent).toBe('8 min late');
+      expect(l.querySelector('.train__ontime')).toBeNull();
+      expect(line({ status: '', sch: now + 2280, t: now + 2580 }).querySelector('.train__state').textContent).toBe('5 min late');
+    });
+
+    it('says nothing under 5 minutes or with no schedule, and never invents "On time"', () => {
+      for (const d of [
+        { status: '', sch: now + 2280, t: now + 2280 + 299 },
+        { status: '', sch: now + 2280, t: now + 2280 },
+        { status: '', sch: null, t: now + 4000 },
+        { status: '', sch: undefined, t: now + 4000 },
+      ]) {
+        const l = line(d);
+        expect(l.querySelector('.train__state'), JSON.stringify(d)).toBeNull();
+        expect(l.textContent).not.toMatch(/on time|late/i);
+      }
+    });
+
+    it('lets a nonblank upstream status win', () => {
+      const l = line({ status: 'On time', sch: now + 2280, t: now + 2280 + 20 * 60 });
+      expect(l.querySelector('.train__state').textContent).toBe('On time');
+      expect(amtrak.rowStatus({ status: 'Cancelled', t: 2000, sch: 1000 })).toBe('Cancelled');
+    });
+  });
+
   it('floors the countdown at 1 min like LIRR and Metro-North', () => {
     const el = document.createElement('div');
     const leaving = { ...vm.departures[0], t: now + 10 }; // rounds to 0

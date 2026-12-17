@@ -4,13 +4,13 @@ description: "Departures from Moynihan Train Hall, filtered to trains that stop 
 ---
 
 Amtrak departures from **Moynihan Train Hall / New York Penn**: minutes to
-departure, route, train number, departure time, status, and track number when
-one is assigned.
+departure, route, train number, departure time, and track number when one is
+assigned. A train running 5 or more minutes late also shows how late, for
+example "5 min late".
 
 On a narrow card (four columns wide or less), each train shows its route and
-number without the departure time, and its status only when the train is not
-on time, for example "Acela 2151 · 5 min late". Wider cards and the full board
-show both.
+number without the departure time, for example "Acela 2151 · 5 min late".
+Wider cards and the full board show the departure time too.
 
 The card is filtered to your trip: it shows only trains that stop at your
 chosen destination, with the arrival time there.

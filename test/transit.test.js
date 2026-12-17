@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
+import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import { decodeGtfsRt } from '../site/js/gtfs.js';
 import { mapSubwayStatus, SUBWAY_LINES } from '../site/js/widgets/subway.js';
 import { mapLirr, trainNumFromTripId, ROUTE_NAMES, TT_BRANCH_NAMES, PENN_STOP_ID } from '../site/js/widgets/lirr.js';
@@ -289,6 +290,55 @@ describe('mapLirr (Penn Station departure board)', () => {
     expect([...mins].sort((a, b) => a - b)).toEqual(mins);
   });
 
+  describe('realtime verdicts', () => {
+    const stop = (stopId, t, skipped = false) => ({ stopId, arrival: null, departure: t, skipped });
+    const feed = {
+      timestamp: now,
+      trips: [
+        { tripId: 'GO201_26_400', routeId: '1', canceled: true, stops: [stop(PENN_STOP_ID, now + 300), stop('27', now + 2000)] },
+        { tripId: 'GO201_26_401', routeId: '1', canceled: false, stops: [stop(PENN_STOP_ID, now + 400, true), stop('27', now + 2000)] },
+        // skips Babylon (its last scheduled stop): runs to Freeport instead
+        { tripId: 'GO201_26_402', routeId: '1', canceled: false, stops: [stop(PENN_STOP_ID, now + 500), stop('84', now + 1500), stop('27', now + 2000, true)] },
+        // NO_DATA stops (no times) still count as calls
+        { tripId: 'GO201_26_403', routeId: '1', canceled: false, stops: [stop(PENN_STOP_ID, now + 600), stop('84', null), stop('27', null)] },
+        // a cancelled train with no Penn stop in the update at all
+        { tripId: 'GO201_26_404', routeId: '1', canceled: true, stops: [] },
+        // every onward stop skipped
+        { tripId: 'GO201_26_405', routeId: '1', canceled: false, stops: [stop(PENN_STOP_ID, now + 700), stop('84', now + 1500, true)] },
+      ],
+    };
+    const names = { 27: 'Babylon', 84: 'Freeport' };
+
+    it('makes no row for a cancelled train or one skipping the terminal', () => {
+      const vm = mapLirr(feed, null, { dest: '' }, now, names);
+      expect(vm.departures.map((d) => d.trainNum)).toEqual(['402', '403']);
+    });
+
+    it('names the last stop the train still calls at', () => {
+      const vm = mapLirr(feed, null, { dest: '' }, now, names);
+      expect(vm.departures[0]).toMatchObject({ trainNum: '402', dest: 'Freeport', destId: '84' });
+      expect(vm.departures[1]).toMatchObject({ trainNum: '403', dest: 'Babylon' });
+    });
+
+    it('does not let a skipped stop satisfy the stops-at filter', () => {
+      expect(mapLirr(feed, null, { dest: '27' }, now, names).departures.map((d) => d.trainNum)).toEqual(['403']);
+      expect(mapLirr(feed, null, { dest: '84' }, now, names).departures.map((d) => d.trainNum)).toEqual(['402', '403']);
+    });
+
+    it('cuts a train whose update lists only the skipped stops-at station, without the terminal', () => {
+      const partial = { timestamp: now, trips: [{ tripId: 'GO201_26_406', routeId: '1', canceled: false, stops: [stop('27', null, true)] }] };
+      expect([...mapLirr(partial, null, { dest: '27' }, now, names).cut]).toEqual(['406']);
+      expect(mapLirr(partial, null, { dest: '84' }, now, names).cut.size).toBe(0);
+    });
+
+    it('reports every train its verdicts cut, for the TrainTime merge', () => {
+      expect([...mapLirr(feed, null, { dest: '' }, now, names).cut].sort()).toEqual(['400', '401', '404', '405']);
+      // Skipping the stops-at station cuts too; simply not serving it does not.
+      expect([...mapLirr(feed, null, { dest: '27' }, now, names).cut].sort()).toEqual(['400', '401', '402', '404', '405']);
+      expect(mapLirr(synthetic, null, { dest: '27' }, now, {}).cut.size).toBe(0);
+    });
+  });
+
   it('names known branches', () => {
     expect(ROUTE_NAMES['9']).toBe('Port Washington');
     expect(ROUTE_NAMES['1']).toBe('Babylon');
@@ -325,6 +375,18 @@ describe('mapMnr (Grand Central departure board)', () => {
     const vm = mapMnr(decoded, { dest: '' }, decoded.timestamp, {});
     const mins = vm.departures.map((d) => d.min);
     expect([...mins].sort((a, b) => a - b)).toEqual(mins);
+  });
+  it('drops cancelled trains and trains skipping GCT, and never counts a skipped stop', () => {
+    const stop = (stopId, t, skipped = false) => ({ stopId, arrival: null, departure: t, skipped });
+    const feed = { timestamp: now, trips: [
+      { tripId: 'c', routeId: '2', canceled: true, stops: [stop(GCT_STOP_ID, now + 300), stop('54', now + 4000)] },
+      { tripId: 's', routeId: '2', canceled: false, stops: [stop(GCT_STOP_ID, now + 400, true), stop('54', now + 4000)] },
+      { tripId: 'd', routeId: '2', canceled: false, stops: [stop(GCT_STOP_ID, now + 500), stop('50', now + 3000), stop('54', now + 4000, true)] },
+      { tripId: 'n', routeId: '2', canceled: false, stops: [stop(GCT_STOP_ID, now + 600), stop('54', null)] },
+    ] };
+    const names = { 50: 'Brewster', 54: 'Southeast' };
+    expect(mapMnr(feed, { dest: '' }, now, names).departures.map((d) => d.dest)).toEqual(['Brewster', 'Southeast']);
+    expect(mapMnr(feed, { dest: '54' }, now, names).departures.map((d) => d.t)).toEqual([now + 600]);
   });
   it('names the lines', () => {
     expect(MNR_ROUTES['1']).toBe('Hudson');
@@ -373,6 +435,13 @@ describe('mapPath', () => {
 });
 
 describe('mapFerry', () => {
+  it('names the real last landing of a sailing cut short, not its headsign', () => {
+    const data = { stops: [{ id: 'A', name: 'Wall St' }, { id: 'B', name: 'Sunset Park' }], routes: {}, trips: { 74: ['R', 'Rockaway'] } };
+    const trip = { tripId: '74', stops: [{ stopId: 'A', t: 2000 }, { stopId: 'B', t: 3000 }] };
+    expect(mapFerry({ trips: [trip] }, data, 'A', 1000).departures[0].dest).toBe('Rockaway');
+    expect(mapFerry({ trips: [{ ...trip, short: true }] }, data, 'A', 1000).departures[0].dest).toBe('Sunset Park');
+  });
+
   const data = {
     stops: [{ id: '17', name: 'East 34th Street' }, { id: '4', name: 'Hunters Point South' }, { id: '87', name: 'Wall St/Pier 11' }],
     trips: { '52': ['ER', 'Wall St./Pier 11'] },
@@ -457,6 +526,67 @@ describe('extendDepartures (TrainTime beyond the GTFS-RT window)', () => {
   });
 });
 
+describe('LIRR fetchData: the official verdict wins over TrainTime', () => {
+  const { FeedMessage, TripDescriptor, TripUpdate } = GtfsRealtimeBindings.transit_realtime;
+  const stations = [
+    { id: '171', name: 'Port Washington', tt: 'PWS' },
+    { id: '84', name: 'Great Neck', tt: 'GNK' },
+  ];
+  // Trains 500-503 leave Penn for Port Washington; TrainTime has not heard
+  // of any verdict and lists all four, plus 504 beyond the realtime window.
+  const feedAt = (ts, nowSec) => FeedMessage.encode(FeedMessage.fromObject({
+    header: { gtfsRealtimeVersion: '2.0', timestamp: ts },
+    entity: [
+      ['500', TripDescriptor.ScheduleRelationship.CANCELED, 0],
+      ['501', TripDescriptor.ScheduleRelationship.SCHEDULED, 1], // skips Penn
+      ['502', TripDescriptor.ScheduleRelationship.SCHEDULED, 2], // skips Port Washington
+      ['503', TripDescriptor.ScheduleRelationship.SCHEDULED, 0],
+    ].map(([num, rel, skip], i) => ({
+      id: num,
+      tripUpdate: {
+        trip: { tripId: `GO201_26_${num}`, routeId: '9', scheduleRelationship: rel },
+        stopTimeUpdate: [
+          { stopId: PENN_STOP_ID, departure: { time: nowSec + 600 + i * 60 }, scheduleRelationship: skip === 1 ? TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED : 0 },
+          { stopId: '84', departure: { time: nowSec + 1800 + i * 60 } },
+          { stopId: '171', departure: { time: nowSec + 2400 + i * 60 }, scheduleRelationship: skip === 2 ? TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED : 0 },
+        ],
+      },
+    })),
+  })).finish();
+  const traintime = (nowSec) => ['500', '501', '502', '503', '504'].map((num, i) => ({
+    time: nowSec + (num === '504' ? 9000 : 600 + i * 60), direction: 'E', branch: 'PW', train_num: Number(num),
+    stops: ['GNK', 'PWS'], status: { canceled: false },
+  }));
+  const run = async (feedAgeSec) => {
+    vi.resetModules(); // a fresh module, so no earlier test's station list is cached
+    const { fetchData } = await import('../site/js/widgets/lirr.js');
+    const nowSec = Math.floor(Date.now() / 1000);
+    const buf = feedAt(nowSec - feedAgeSec, nowSec);
+    const net = {
+      fetchBuffer: async () => buf,
+      fetchJSON: async (u) => {
+        if (String(u).includes('stations')) return stations;
+        if (String(u).includes('mylirr')) return { arrivals: traintime(nowSec) };
+        throw new Error('offline');
+      },
+    };
+    return fetchData({ lirr: { dest: '171', origin: 'penn', alerts: false } }, net);
+  };
+
+  it('keeps cancelled and skipping trains off a board TrainTime tops up', async () => {
+    const vm = await run(30);
+    expect(vm.viaTraintime).toBeUndefined();
+    expect(vm.departures.map((d) => d.trainNum)).toEqual(['503', '504']);
+    expect(vm).not.toHaveProperty('cut'); // the verdicts stay out of the cached vm
+  });
+
+  it('applies no verdict from a wedged feed: the TrainTime fallback board stands', async () => {
+    const vm = await run(20 * 60);
+    expect(vm.viaTraintime).toBe(true);
+    expect(vm.departures.map((d) => d.trainNum)).toEqual(['500', '501', '502', '503', '504']);
+  });
+});
+
 describe('mapTrainTime (LIRR fallback board)', () => {
   const now = 1000;
   const stations = [
@@ -486,6 +616,14 @@ describe('mapTrainTime (LIRR fallback board)', () => {
     expect(vm.departures.map((d) => d.trainNum)).toEqual(['6190', '6272']);
     expect(vm.departures[0]).toMatchObject({ dest: 'Babylon', destId: '27', origin: 'penn', branch: 'Babylon', track: '18', min: 5, routeId: '1' });
     expect(vm.departures[1]).toMatchObject({ origin: 'gct', track: null, routeId: '1' });
+  });
+  it('leaves out trains the realtime feed cut before the 12-row cap, so a later train takes the place', () => {
+    const { mapTrainTime } = trainTimeMod;
+    const arrivals = Array.from({ length: 13 }, (_, i) => ({ time: now + 600 + i * 60, direction: 'E', branch: 'BY', train_num: 700 + i, stops: ['BTA'], status: {} }));
+    const nums = mapTrainTime([{ key: 'penn', arrivals }], {}, now, stations, new Set(['700'])).departures.map((d) => d.trainNum);
+    expect(nums).toHaveLength(12);
+    expect(nums).not.toContain('700');
+    expect(nums).toContain('712');
   });
   it('drops everything when the chosen station has no tt code (no dishonest unfiltered board)', () => {
     const { mapTrainTime } = trainTimeMod;
