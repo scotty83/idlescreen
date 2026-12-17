@@ -1,5 +1,14 @@
 [
   {
+    "date": "December 16",
+    "items": [
+      {
+        "lead": "News cards and 24-hour time",
+        "text": "News cards now dim and show \"as of\" when their stories are out of date. The screensaver's info strip follows your 12- or 24-hour clock setting."
+      }
+    ]
+  },
+  {
     "date": "December 15",
     "items": [
       {
