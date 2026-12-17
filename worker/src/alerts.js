@@ -3,6 +3,14 @@
 // fleet shares one cached digest.
 
 import { htmlToText } from './htmltext.js';
+import { rankAlerts } from '../../site/js/alert-rank.js';
+
+// How many alerts one system's digest keeps. A meltdown morning carries more
+// than the old 30, and what the cap cut was whatever the feed listed last,
+// which could be a suspension. The digest is ranked first (alert-rank.js, the
+// order the cards use), so what a cap drops is the least serious: station
+// notices before any service news.
+export const MAX_ALERTS = 60;
 
 const FEEDS = {
   subway: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/camsys%2Fsubway-alerts.json',
@@ -63,7 +71,7 @@ export function mapMtaAlerts(json, nowSec) {
     byKey.set(key, row);
     out.push(row);
   }
-  return out.slice(0, 30);
+  return rankAlerts(out).slice(0, MAX_ALERTS);
 }
 
 export async function fetchMtaAlerts(system) {

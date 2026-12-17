@@ -64,6 +64,11 @@ export function fitHistoryBoard(body) {
   }
 }
 
+// The feed numbers the years before year 1 as negatives: Wikimedia's -497 is
+// the "497 BC" of the Wikipedia page it comes from (the first Saturnalia, on
+// December 17). Printed as the page prints it.
+export const yearLabel = (year) => (year < 0 ? `${-year} BC` : String(year));
+
 export function render(el, vm, _cfg) {
   if (!vm.events?.length) {
     el.innerHTML = '<div class="empty">No events for today</div>';
@@ -72,10 +77,14 @@ export function render(el, vm, _cfg) {
     return;
   }
   const row = (e) => `<div class="history__item">
-        <span class="history__year">${e.year}</span>
+        <span class="history__year">${escapeHtml(yearLabel(e.year))}</span>
         <span class="history__text">${escapeHtml(e.text)}</span>
       </div>`;
   const rows = vm.events.map(row);
+  // A BC year is wider than the four digits the year column was sized for
+  // (main.css .history--bc). Events are sorted oldest first, so one in the list
+  // is always the first row shown.
+  const bc = vm.events.some((e) => e.year < 0) ? ' history--bc' : '';
   // A shallow card (two rows tall) used to clamp every event to one line so two
   // of them fit, which drew two half-facts. Now an event may run to two lines,
   // and the card keeps only the events it can show WHOLE: the fit sheds from the
@@ -102,7 +111,7 @@ export function render(el, vm, _cfg) {
     badge: true,
     draw: (n) => {
       const single = shallow && n === 1 ? ' history--single' : '';
-      el.innerHTML = `<div class="history${single}">${rows.slice(0, n).join('')}</div>`;
+      el.innerHTML = `<div class="history${bc}${single}">${rows.slice(0, n).join('')}</div>`;
     },
   });
   // Whole-card tap for the whole day (Sean's pick, mockup A): the grand
@@ -116,7 +125,7 @@ export function render(el, vm, _cfg) {
     // happens: across midnight without a refetch the rows still describe
     // yesterday, and labelling them with today's date is the mismatch this fixes.
     note: new Date(vm.date ?? Date.now()).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }),
-    bodyHtml: `<div class="history history-board">${rows.join('')}</div>`,
+    bodyHtml: `<div class="history history-board${bc}">${rows.join('')}</div>`,
     onOpen: fitHistoryBoard,
   }));
 }

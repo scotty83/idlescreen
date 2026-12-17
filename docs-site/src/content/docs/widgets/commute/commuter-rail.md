@@ -7,7 +7,8 @@ Two widgets with the same design: a live departure board with each train's line 
 colored chip in the railroad's own colors), destination, minutes to departure,
 and track number when assigned. A service-alert banner appears when the
 railroad has posted one — and the banner is its own tap target, opening the
-full alert text. If the alerts can't be refreshed for more than 30 minutes,
+full alert text. When several alerts apply, the most serious are shown first,
+and station notices last. If the alerts can't be refreshed for more than 30 minutes,
 the banner is removed rather than left up after the alert may have ended.
 
 - **LIRR** departs from **Penn Station** (the default), **Grand Central**, or

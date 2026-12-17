@@ -10,6 +10,7 @@ import { NJT_LINES } from '../site/js/config.js';
 import { mapPath, PATH_STATIONS } from '../site/js/widgets/path.js';
 import { mapFerry } from '../site/js/widgets/ferry.js';
 import { bannerAlerts, cardAlerts, currentAlerts, STALE_ALERTS_MAX_S } from '../site/js/transit-alerts.js';
+import { alertRank, rankAlerts, STATION_RANK, UNCLASSIFIED_RANK } from '../site/js/alert-rank.js';
 import { fmtMin } from '../site/js/util.js';
 
 async function decodedFixture(name) {
@@ -23,15 +24,36 @@ describe('mapSubwayStatus', () => {
     { routes: ['A', 'C'], header: 'Delays on A and C.' },
     { routes: ['4'], header: 'Signal problem at 14 St.' },
     { routes: ['4'], header: 'Second 4-train alert.' },
-    { routes: ['4'], header: 'Third alert never shown.' },
+    { routes: ['4'], header: 'Third 4-train alert.' },
+    { routes: ['4'], header: 'Fourth 4-train alert.' },
+    { routes: ['4'], header: 'Fifth alert never shown.' },
   ];
   it('returns one row per selected line with ok/alert status', () => {
     const rows = mapSubwayStatus(alerts, ['1', '4', 'C']);
     expect(rows).toHaveLength(3);
     expect(rows[0]).toEqual({ line: '1', ok: true, headers: [] });
     expect(rows[1].ok).toBe(false);
-    expect(rows[1].headers).toEqual(['Signal problem at 14 St.', 'Second 4-train alert.']); // capped at 2
+    // Capped at 4: the card shows the first, the status board all of them.
+    expect(rows[1].headers).toEqual(['Signal problem at 14 St.', 'Second 4-train alert.', 'Third 4-train alert.', 'Fourth 4-train alert.']);
     expect(rows[2]).toMatchObject({ line: 'C', ok: false });
+  });
+  it('leads with the most serious alert, not the one the feed listed first', () => {
+    // The order a real morning arrives in: the elevator notice first, the
+    // suspension last, and the card showed the elevator.
+    const feed = [
+      { routes: ['1'], kind: 'station', header: 'The elevator at 14 St is out of service.' },
+      { routes: ['1'], kind: 'service', header: 'Uptown [1] trains skip 207 St.' },
+      { routes: ['1'], kind: 'service', header: '[1] trains are running with delays.' },
+      { routes: ['1'], kind: 'service', header: 'Weekend service change on the [1].' },
+      { routes: ['1'], kind: 'service', header: 'In Manhattan, no [1] between 14 St and South Ferry.' },
+    ];
+    const [row] = mapSubwayStatus(feed, ['1']);
+    expect(row.headers).toEqual([
+      'In Manhattan, no [1] between 14 St and South Ferry.',
+      '[1] trains are running with delays.',
+      'Uptown [1] trains skip 207 St.',
+      'Weekend service change on the [1].',
+    ]); // the station notice is the one a cap of four leaves out
   });
   it('handles empty selections and missing alerts', () => {
     expect(mapSubwayStatus(alerts, [])).toEqual([]);
@@ -40,6 +62,47 @@ describe('mapSubwayStatus', () => {
   it('exposes the pickable line list', () => {
     expect(SUBWAY_LINES).toContain('SI');
     expect(SUBWAY_LINES.length).toBeGreaterThan(20);
+  });
+});
+
+describe('alertRank (one order for every alert surface)', () => {
+  const rank = (header, kind = 'service') => alertRank({ header, kind });
+  it('puts no trains first, then reroutes, delays, headways, stop patterns, the rest', () => {
+    const order = [
+      rank('[M] service is suspended between Myrtle Av and Metropolitan Av.'),
+      rank('In Manhattan, no [1] between 14 St and South Ferry'),
+      rank('[3] trains are rerouted via the [2] line.'),
+      rank('[L] service is delayed while we conduct track maintenance.'),
+      rank('[J] trains run every 10 minutes'),
+      rank('Trains are running less often while we make repairs.'),
+      rank('Downtown [4] trains are making local stops in Manhattan.'),
+      rank('Manhattan-bound [J] skips Chauncey St.'),
+      rank('Weekend service change on the [1].'),
+    ];
+    expect(order).toEqual([0, 0, 1, 2, 3, 3, 4, 4, UNCLASSIFIED_RANK]);
+  });
+  it('reads a railroad branch by name as a suspension, and not every "no"', () => {
+    // The first is in the recorded LIRR feed (a Mercury partial suspension).
+    expect(rank('No Hempstead Branch trains between Manhattan and Floral Park')).toBe(0);
+    expect(rank('No Port Jefferson Branch service between Huntington and Port Jefferson')).toBe(0);
+    expect(rank('There is no elevator service from the mezzanine')).toBe(UNCLASSIFIED_RANK);
+    expect(rank('No change in service in Brooklyn this weekend')).toBe(UNCLASSIFIED_RANK);
+  });
+  it('ranks an alert by the most serious fact it states', () => {
+    expect(rank('[D] trains are rerouted via the [N] line and are making local stops.')).toBe(1);
+    expect(rank('[7] trains are running with delays and running every 20 minutes.')).toBe(2);
+  });
+  it('puts a station notice last, whatever its words', () => {
+    expect(rank('Station is closed; no [1] between 14 St and South Ferry stops here.', 'station')).toBe(STATION_RANK);
+    expect(STATION_RANK).toBeGreaterThan(UNCLASSIFIED_RANK);
+    expect(alertRank({ header: 'Elevator out.' })).toBe(UNCLASSIFIED_RANK); // a digest without kinds
+  });
+  it('keeps feed order within a rank, and leaves the input alone', () => {
+    const feed = ['a', 'b', 'c', 'd', 'e', 'f'].map((id, i) => ({ id, header: i % 2 ? 'Trains are delayed.' : 'Planned work.' }));
+    const copy = [...feed];
+    expect(rankAlerts(feed).map((a) => a.id)).toEqual(['b', 'd', 'f', 'a', 'c', 'e']);
+    expect(feed).toEqual(copy);
+    expect(rankAlerts(undefined)).toEqual([]);
   });
 });
 
@@ -74,6 +137,26 @@ describe('cardAlerts (relevance filter for rail alert banners)', () => {
     expect(cardAlerts([{ routes: ['12'], stops: ['237'], header: 'Penn Station concourse closed.' }], departures, myStops)).toHaveLength(1);
     // No routes, no stops: systemwide news always shows.
     expect(cardAlerts([{ routes: [], stops: [], header: 'Expect delays systemwide.' }], departures, myStops)).toHaveLength(1);
+  });
+  it('keeps the two most serious relevant alerts, and no irrelevant one', () => {
+    // Ranked after the filter: a suspension on another branch does not push
+    // out this branch's delay, and this branch's suspension leads its notices.
+    const alerts = [
+      { routes: ['1'], stops: [], header: 'Customers should use the north stairs at Babylon.' },
+      { routes: ['1'], stops: ['237'], kind: 'station', header: 'The 7 Av entrance at Penn is closed.' },
+      { routes: ['4'], stops: [], header: 'Service is suspended between Ronkonkoma and Greenport.' },
+      { routes: ['1'], stops: [], header: 'Babylon branch trains are delayed up to 15 minutes.' },
+      { routes: ['1'], stops: [], header: 'Babylon branch service is suspended east of Lindenhurst.' },
+    ];
+    expect(cardAlerts(alerts, departures, myStops).map((a) => a.header)).toEqual([
+      'Babylon branch service is suspended east of Lindenhurst.',
+      'Babylon branch trains are delayed up to 15 minutes.',
+    ]);
+    // An empty board shows the systemwide picture, ranked the same way.
+    expect(cardAlerts(alerts, [], myStops).map((a) => a.header)).toEqual([
+      'Service is suspended between Ronkonkoma and Greenport.',
+      'Babylon branch service is suspended east of Lindenhurst.',
+    ]);
   });
   it('caps at two after filtering, not before', () => {
     const alerts = [

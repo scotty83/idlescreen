@@ -46,6 +46,7 @@ describe('the worker deploy path list', () => {
     expect(files).toContain('worker/src/ferry.js');
     expect(files).toContain('site/js/gtfs.js');
     expect(files).toContain('site/js/espn-scores.js');
+    expect(files).toContain('site/js/alert-rank.js');
   });
 
   it('covers every file the worker bundles', () => {
@@ -70,7 +71,7 @@ describe('the worker deploy path list', () => {
 
 describe('touchesWorker', () => {
   it('matches everything under worker/ and the borrowed site modules exactly', () => {
-    for (const f of ['worker/src/index.js', 'worker/wrangler.toml', 'worker/src/deep/nested.js', 'site/js/gtfs.js', 'site/js/espn-scores.js']) {
+    for (const f of ['worker/src/index.js', 'worker/wrangler.toml', 'worker/src/deep/nested.js', 'site/js/gtfs.js', 'site/js/espn-scores.js', 'site/js/alert-rank.js']) {
       expect(touchesWorker(f), f).toBe(true);
     }
   });

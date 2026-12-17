@@ -715,6 +715,21 @@ describe('subway card tap', () => {
     expect(isExpandOpen()).toBe(false);
   });
 
+  it('shows the card one alert per line and the board every alert the payload keeps', () => {
+    // mapSubwayStatus keeps up to four, most serious first. The card's row is
+    // the first; the well carries all four under one pill, the lead's.
+    const four = [SECOND, SHORT, LONG, 'Elevator service at 42 St-Bryant Pk is out of service.'];
+    const { card } = subwayBoard(subwayVm(1, 3, four), [4, 4]);
+    expect(card.querySelectorAll('.linestatus--alert').length).toBe(1);
+    expect(textOf(card.querySelector('.linestatus--alert .linestatus__text'))).toBe(spoken(SECOND));
+    card.click();
+    const paras = [...overlay().querySelectorAll('.sbalert__text p')];
+    expect(paras).toHaveLength(4);
+    expect(overlay().querySelectorAll('.sbstatus')).toHaveLength(1);
+    expect(textOf(paras[0])).toBe(`Reroute${spoken(SECOND)}`);
+    expect(textOf(paras[3])).toBe('Elevator service at 42 St-Bryant Pk is out of service.');
+  });
+
   it('keeps the snapshot when the source card re-renders underneath it', () => {
     const { card } = subwayBoard(subwayVm(2, 10, [LONG]));
     card.click();
@@ -1157,6 +1172,8 @@ describe('subway status pill', () => {
 
   it('names a local-stops pattern change', () => {
     expect(label('Downtown [4] trains are making local stops in Manhattan.')).toBe('Local stops');
+    // Live 2026-12-17: "runs local" matched nothing and wore the generic pill.
+    expect(label('In the Bronx, Pelham Bay Park-bound express [6X] runs local from 3 Av-138 St to Parkchester')).toBe('Local stops');
     expect(label('[A] trains are running local service between 168 St and Canal St.')).toBe('Local stops');
   });
 
@@ -1168,6 +1185,10 @@ describe('subway status pill', () => {
 
   it('names a headway, carrying the interval through', () => {
     expect(label('42 St Shuttle trains are running every 12 minutes.')).toBe('Every 12 min');
+    // Live 2026-12-17, and the 2026-07 fixture: the MTA also writes "run" and
+    // "runs", which matched nothing.
+    expect(label('[J] trains run every 10 minutes')).toBe('Every 10 min');
+    expect(label('In the Bronx, [6] runs every 8 minutes between 3 Av/138 St and Pelham Bay Park')).toBe('Every 8 min');
     expect(label('[7] trains are running every 10 minutes while we perform signal work.')).toBe('Every 10 min');
     expect(label('[G] trains are running every 1 minute.')).toBe('Every 1 min');
   });
@@ -1179,6 +1200,20 @@ describe('subway status pill', () => {
 
   it('names a suspension', () => {
     expect(label('[M] service is suspended between Myrtle Av and Metropolitan Av.')).toBe('Suspended');
+  });
+
+  it('reads the MTA\'s "no [X] between" as a suspension', () => {
+    // The phrasing the MTA uses for a part suspension, which matched nothing
+    // and wore the generic pill.
+    expect(label('In Manhattan, no [1] between 14 St and South Ferry')).toBe('Suspended');
+    expect(label('No [A][C] trains between Jay St-MetroTech and Euclid Av')).toBe('Suspended');
+    expect(label('No [J] service in Queens while we make repairs')).toBe('Suspended');
+    expect(label('No [7] trains from 34 St-Hudson Yards to Queensboro Plaza')).toBe('Suspended');
+    expect(label('No trains between Broadway Junction and Jamaica Center')).toBe('Suspended');
+    // A "no" about anything but trains or service is not a suspension.
+    expect(label('No elevator access to the downtown platform at 59 St')).toBe('Service alert');
+    expect(label('There is no [A] elevator at this station')).toBe('Service alert');
+    expect(label('No smoking on trains or platforms')).toBe('Service alert');
   });
 
   it('falls back to a label that is never wrong', () => {
@@ -1195,11 +1230,12 @@ describe('subway status pill', () => {
     expect(label('[D] trains are rerouted via the [N] line and are making local stops.')).toBe('Reroute');
     // A headway outranks the delay it is phrased alongside: it says how long.
     expect(label('[7] trains are running with delays and running every 20 minutes.')).toBe('Every 20 min');
-    // Suspended-plus-delays reads as delays, because delays comes first in the
-    // table — the pair only occurs as "delays on the rest of the line".
-    expect(label('[M] service is suspended in Queens with delays elsewhere.')).toBe('Delays');
+    // Suspended-plus-delays reads as suspended: no trains is the biggest fact
+    // there is, and it sat last in the table until 2026-12-17, so a line with
+    // no service in Queens wore a Delays pill.
+    expect(label('[M] service is suspended in Queens with delays elsewhere.')).toBe('Suspended');
     expect(STATUS_RULES.map((r) => r.label)).toEqual([
-      'Reroute', 'Local stops', 'Skipped stops', 'Every $1 min', 'Delays', 'Suspended',
+      'Suspended', 'Reroute', 'Local stops', 'Skipped stops', 'Every $1 min', 'Delays',
     ]);
   });
 

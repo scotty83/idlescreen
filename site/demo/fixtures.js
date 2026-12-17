@@ -19,6 +19,8 @@ export const DEMO_VMS = {
   // pin their values. Canonical units, as the API is asked for them: °F, mph,
   // inch, converted at render.
   weather: {
+    // The warning below is judged at this instant (weather.js liveAlert).
+    demoNowMs: DEMO_NOW_MS,
     now: {
       temp: 84, feels: 92, code: 1, label: 'Mostly clear', icon: 'clear',
       humidity: 61, wind: 12, dir: 205, gust: 21,
@@ -60,7 +62,8 @@ export const DEMO_VMS = {
     ],
     sunrise: '2026-07-02T05:28',
     sunset: '2026-07-02T20:30',
-    alert: { event: 'Extreme Heat Watch', headline: 'Extreme Heat Watch in effect until Saturday 9 PM' },
+    // NWS writes the end with its offset; mapWeather keeps it as epoch ms.
+    alerts: [{ event: 'Extreme Heat Watch', headline: 'Extreme Heat Watch in effect until Saturday 9 PM', ends: Date.parse('2026-07-04T21:00:00-04:00') }],
   },
   subway: {
     updatedAt: 0,

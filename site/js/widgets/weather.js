@@ -1,11 +1,14 @@
 // Weather widget: Open-Meteo forecast (browser-direct, CORS-open, keyless)
-// plus NWS active-alert banner. All time strings stay in the device-local
-// timezone Open-Meteo returns (timezone=auto) — no Date parsing of API times.
+// plus NWS active-alert banner. All forecast time strings stay in the
+// device-local timezone Open-Meteo returns (timezone=auto), with no Date
+// parsing of those. The one exception is a warning's end, which NWS writes with its offset
+// and which is parsed to an instant (alertEnds).
 
 import { escapeHtml, chaikin } from '../util.js';
-import { setCardNote } from '../card.js';
+import { setCardNote, cardStatus } from '../card.js';
 import { icon } from '../icons.js';
 import { setExpandSource } from '../expand.js';
+import { countFrom } from '../countdown.js';
 
 export const meta = {
   id: 'weather', title: 'Weather', refreshMs: 10 * 60 * 1000,
@@ -167,10 +170,20 @@ function dayLabel(isoDate, index) {
 
 const SEVERITY_RANK = { Extreme: 0, Severe: 1, Moderate: 2, Minor: 3, Unknown: 4 };
 
-function pickAlert(alertsJson) {
+// When a warning stops being true, in epoch ms, or null when NWS gives no time.
+// `ends` is when the hazard itself is over; some products leave it null, and
+// then `expires`, when the message stops being current, stands in. Unlike
+// Open-Meteo's local wall times these carry their offset ("…T18:00:00-05:00"),
+// so they parse to the same instant on any board.
+function alertEnds(p) {
+  const t = Date.parse(p.ends ?? p.expires ?? '');
+  return Number.isFinite(t) ? t : null;
+}
+
+function pickAlerts(alertsJson, nowMs) {
   const feats = alertsJson?.features;
-  if (!Array.isArray(feats) || feats.length === 0) return null;
-  const ranked = feats
+  if (!Array.isArray(feats) || feats.length === 0) return [];
+  return feats
     .map((f) => f?.properties)
     // Only live warnings reach the glass. CAP's other statuses (Test,
     // Exercise, System, Draft) are deliberately fake, and the only place NWS
@@ -180,15 +193,31 @@ function pickAlert(alertsJson) {
     // (2026-08-11). A Cancel message is likewise ABOUT a warning, not one.
     .filter((p) => p && typeof p.event === 'string'
       && p.status === 'Actual' && p.messageType !== 'Cancel')
-    .sort(
-      (a, b) =>
-        (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9),
-    );
-  if (!ranked.length) return null;
-  return { event: ranked[0].event, headline: ranked[0].headline ?? ranked[0].event };
+    .map((p, i) => ({ event: p.event, headline: p.headline ?? p.event, ends: alertEnds(p), rank: SEVERITY_RANK[p.severity] ?? 9, i }))
+    // One already over when it was fetched is not news.
+    .filter((a) => a.ends === null || a.ends > nowMs)
+    // All of them: the card shows one, but it can end while any of the others,
+    // however minor, is still in force.
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map(({ event, headline, ends }) => ({ event, headline, ends }));
 }
 
-export function mapWeather(json, alertsJson) {
+// The warning to show at `nowMs`: the most severe one that has not ended yet,
+// so a board that has not fetched since still drops a warning when its time
+// passes, and shows the next one down if that is still in force. A warning
+// with no time to judge by (a payload cached before warnings carried one, as
+// `vm.alert`, or an NWS product with neither time) shows only while the
+// payload is not stale: old data cannot vouch for it.
+export function liveAlert(vm, nowMs = Date.now(), stale = false) {
+  const list = Array.isArray(vm?.alerts) ? vm.alerts : vm?.alert ? [vm.alert] : [];
+  return list.find((a) => (Number.isFinite(a?.ends) ? a.ends > nowMs : !stale)) ?? null;
+}
+
+// The amber banner, shared by the card and the full-screen view.
+const alertBanner = (alert) =>
+  (alert ? `<div class="alert">${icon('thunder', 'icon--sm')}<span>${escapeHtml(alert.event)}</span></div>` : '');
+
+export function mapWeather(json, alertsJson, nowMs = Date.now()) {
   const cur = json.current;
   const info = wmoInfo(cur.weather_code);
   // Hourly strip: the full-day run after the current observation time. The card
@@ -252,7 +281,9 @@ export function mapWeather(json, alertsJson) {
     daily,
     sunrise: D.sunrise[0],
     sunset: D.sunset[0],
-    alert: pickAlert(alertsJson),
+    // Every live warning, most severe first, each with its end (liveAlert
+    // picks the one to show at each draw).
+    alerts: pickAlerts(alertsJson, nowMs),
   };
 }
 
@@ -365,8 +396,10 @@ const kvRow = (label, value) =>
 
 // The overlay body: a snapshot built at tap time from the vm the card is
 // showing. Values are formatted here exactly as the card formats its own, so the
-// two surfaces can never disagree about a temperature.
-export function meteoBoard(vm, cfg) {
+// two surfaces can never disagree about a temperature. `nowMs` and `stale` are
+// the render context's (cardrun.js drawCard), read at the tap, so a warning
+// that ended since the card last drew is not in the view either.
+export function meteoBoard(vm, cfg, { nowMs = Date.now(), stale = false } = {}) {
   const units = cfg?.loc?.units ?? 'F';
   const clock24 = Boolean(cfg?.clock24);
   const hours = vm.hourly.slice(0, OVERLAY_HOURS);
@@ -400,7 +433,7 @@ export function meteoBoard(vm, cfg) {
     .join('');
 
   return `<div class="wxf" data-cond="${escapeHtml(info.icon)}">
-    ${vm.alert ? `<div class="alert">${icon('thunder', 'icon--sm')}<span>${escapeHtml(vm.alert.event)}</span></div>` : ''}
+    ${alertBanner(liveAlert(vm, nowMs, stale))}
     <div class="wxf__split">
       <section class="wxf__nowpane">
         <div class="wxf__nowtop">
@@ -442,7 +475,16 @@ export function meteoBoard(vm, cfg) {
   </div>`;
 }
 
-export function render(el, vm, cfg) {
+// The timer that redraws a card when the warning it shows ends, per card body.
+// A board left alone keeps its last payload for as long as its fetches fail,
+// and nothing else would take the banner down. One timer per card: each draw
+// replaces the last one's.
+const endTimers = new WeakMap();
+// setTimeout's ceiling (about 24.8 days). A warning further out than that has
+// plenty of fetches ahead of it to be dropped by.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   // Location note in the card header ("New York 10001", "London, England (GB)")
   // — matters now that weather can track anywhere, not just the office.
   setCardNote(el, cfg?.loc?.label ?? '');
@@ -451,6 +493,15 @@ export function render(el, vm, cfg) {
   // through this function (main.js catches and logs it), and a card left
   // expandable would then open an overlay on the previous render's data.
   setExpandSource(el, null);
+  // The warning in force now, judged at the draw's instant: the demo's frozen
+  // one for a fixture (countdown.js countFrom), else the clock's. nowAt()
+  // carries that instant forward, for the tap view and the redraw below.
+  const clock = countFrom(vm, nowMs);
+  const drawnAt = clock.nowSec * 1000;
+  const nowAt = () => (clock.frozen ? drawnAt : Date.now() + clock.skewMs);
+  const alert = liveAlert(vm, drawnAt, stale);
+  clearTimeout(endTimers.get(el));
+  endTimers.delete(el);
 
   // Size class is stamped on the card by main.js (cardFor) before render runs.
   const card = el.closest('.card');
@@ -506,7 +557,7 @@ export function render(el, vm, cfg) {
   // and as a fourth flex item it turns the body's two space-between gaps into
   // three, so the leftover slack divides differently. Mark the case and let the
   // measured-fit rules in main.css pick the chart height per tier.
-  const trendClass = h >= 5 && vm.alert ? 'wx-trend wx-trend--banner' : 'wx-trend';
+  const trendClass = h >= 5 && alert ? 'wx-trend wx-trend--banner' : 'wx-trend';
   const dayTiles = days
     .map(
       (d) => `<div class="wx-day">
@@ -519,7 +570,7 @@ export function render(el, vm, cfg) {
     .join('');
 
   el.innerHTML = `
-    ${vm.alert ? `<div class="alert">${icon('thunder', 'icon--sm')}<span>${escapeHtml(vm.alert.event)}</span></div>` : ''}
+    ${alertBanner(alert)}
     <div class="wx-now">
       ${icon(vm.now.icon, 'wx-now__icon wx-ico--' + vm.now.icon)}
       <span class="wx-now__temp">${fmtTemp(vm.now.temp, units)}</span>
@@ -545,8 +596,26 @@ export function render(el, vm, cfg) {
   setExpandSource(el, () => ({
     title: meta.title,
     note: cfg?.loc?.label ?? '',
-    bodyHtml: meteoBoard(vm, cfg),
+    bodyHtml: meteoBoard(vm, cfg, { nowMs: nowAt(), stale }),
   }));
+
+  // Take the banner down when its warning ends, by drawing this payload again
+  // then: the next warning down shows if one is still in force, the plain card
+  // if not. Only when the card shows a timed warning, so a calm day sets no
+  // timer, and only while this body still holds this draw (a later draw has
+  // replaced the timer; a card gone or showing a status body is left alone).
+  const wait = alert && Number.isFinite(alert.ends) && !clock.frozen ? alert.ends - drawnAt : 0;
+  if (wait > 0 && wait < MAX_TIMER_MS) {
+    endTimers.set(el, setTimeout(() => {
+      endTimers.delete(el);
+      if (!el.isConnected || cardStatus(el.closest('.card'))) return;
+      try {
+        render(el, vm, cfg, { nowMs: nowAt(), stale });
+      } catch (err) {
+        console.error('[signage] render failed: weather', err);
+      }
+    }, wait));
+  }
 }
 
 // Rough US bounding boxes (continental, Alaska, Hawaii). Gates the US-only

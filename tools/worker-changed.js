@@ -3,9 +3,10 @@
 //
 // The worker bundle is not only worker/: wrangler follows its relative imports
 // out into site/js (ferry.js decodes with site/js/gtfs.js, scores.js maps with
-// site/js/espn-scores.js), and package.json with package-lock.json pin the
-// wrangler that builds it and the packages it bundles. A change to any of
-// those ships a different worker, so each is listed here one by one.
+// site/js/espn-scores.js, alerts.js ranks with site/js/alert-rank.js), and
+// package.json with package-lock.json pin the wrangler that builds it and the
+// packages it bundles. A change to any of those ships a different worker, so
+// each is listed here one by one.
 // test/deploy-worker.test.js walks the worker's real imports and fails when a
 // file it bundles is missing from this list.
 //
@@ -32,6 +33,7 @@ export const WORKER_PATHS = Object.freeze([
   'worker/**',
   'site/js/gtfs.js',
   'site/js/espn-scores.js',
+  'site/js/alert-rank.js',
   'package.json',
   'package-lock.json',
 ]);

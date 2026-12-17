@@ -1618,3 +1618,154 @@ describe('a setup code entered on the wrong keypad', () => {
     }
   });
 });
+
+// The three code keypads share one reducer (codeKey) and one redemption loop
+// (codeKeypad). The old pads each kept a bare string: a key pressed while a
+// code was being checked changed the display under the redemption, a seventh
+// key after a success redeemed the same six again and laid the result back over
+// the draft, and a result that came back after Settings closed, reopened or
+// moved on landed in whatever draft was open by then.
+describe('codeKey (one entry on a code keypad)', () => {
+  let codeKey;
+  beforeAll(async () => {
+    ({ codeKey } = await import('../site/js/settings/settings.js'));
+  });
+  const fresh = (code = '') => ({ code, busy: false, done: false });
+
+  it('types up to six characters and backspaces one at a time', () => {
+    expect(codeKey(fresh('ABCDE'), 'F')).toEqual(fresh('ABCDEF'));
+    const full = fresh('ABCDEF');
+    expect(codeKey(full, 'G')).toBe(full); // a seventh character goes nowhere
+    expect(codeKey(full, '⌫')).toEqual(fresh('ABCDE'));
+    const empty = fresh();
+    expect(codeKey(empty, '⌫')).toBe(empty);
+  });
+
+  it('holds still while a code is being checked', () => {
+    const busy = { code: 'ABCDEF', busy: true, done: false };
+    expect(codeKey(busy, '⌫')).toBe(busy);
+    expect(codeKey(busy, 'G')).toBe(busy);
+  });
+
+  it('starts a fresh entry on the first key after a success', () => {
+    const done = { code: 'ABCDEF', busy: false, done: true };
+    expect(codeKey(done, 'K')).toEqual(fresh('K'));
+    expect(codeKey(done, '⌫')).toEqual(fresh(''));
+  });
+});
+
+describe('a code keypad redeems once, for the draft that asked', () => {
+  let setupcode;
+  let config;
+  beforeAll(async () => {
+    setupcode = await import('../site/js/setupcode.js');
+    config = await import('../site/js/config.js');
+  });
+  afterEach(() => {
+    closeSettings();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    setupcode.forgetRedeemedCode();
+  });
+
+  const status = () => document.querySelector('.settings__pane .code__status');
+  const display = () => document.querySelector('.settings__pane .code__display').textContent;
+  const key = (k) => [...document.querySelectorAll('.settings__pane [data-key]')]
+    .find((b) => b.dataset.key === k).click();
+  const type = (code) => { for (const k of code) key(k); };
+  const codeCalls = (f) => f.mock.calls.filter(([u]) => String(u).includes('/code/')).length;
+  const open = async (focus = 'code') => {
+    document.body.innerHTML = '<div id="settings-root"></div>';
+    await openSettings(normalizeConfig({}), { focus });
+    await settle();
+  };
+  // A full setup the worker hands back, optionally held until `release()`.
+  const service = async ({ held = false } = {}) => {
+    const body = { cfg: await config.encodeConfig(normalizeConfig({ name: 'Front desk' })) };
+    let release = () => {};
+    const gate = held ? new Promise((r) => { release = r; }) : null;
+    const f = vi.fn(async (url) => {
+      if (!String(url).includes('/code/')) return { ok: false, status: 404, json: async () => ({}) };
+      await gate;
+      return { ok: true, status: 200, json: async () => body };
+    });
+    vi.stubGlobal('fetch', f);
+    return { fetch: f, release: () => release() };
+  };
+
+  it('keeps the code on the display while it is being checked', async () => {
+    const svc = await service({ held: true });
+    await open();
+    type('K7QM2X');
+    expect(status().textContent).toBe('Checking…');
+    key('⌫');
+    key('A');
+    expect(display()).toBe('K7QM2X');
+    svc.release();
+    await until(() => expect(status().textContent).toBe('Applied! Review the other sections, then press Save.'));
+    expect(codeCalls(svc.fetch)).toBe(1);
+  });
+
+  it('starts a new code on the key after a success instead of redeeming the old one again', async () => {
+    const svc = await service();
+    await open();
+    type('K7QM2X');
+    await until(() => expect(status().textContent).toBe('Applied! Review the other sections, then press Save.'));
+    key('A');
+    await settle();
+    expect(display()).toBe('A·····');
+    expect(status().textContent).toBe('Applied! Review the other sections, then press Save.');
+    key('⌫');
+    expect(display()).toBe('······');
+    expect(codeCalls(svc.fetch)).toBe(1);
+  });
+
+  it('drops a result that comes back after Settings closed and reopened', async () => {
+    const svc = await service({ held: true });
+    await open();
+    type('K7QM2X');
+    closeSettings();
+    await open();
+    expect(hasUnsavedChanges()).toBe(false);
+    svc.release();
+    await settle();
+    await settle();
+    expect(hasUnsavedChanges()).toBe(false); // the new draft never took the old code
+    expect(status().textContent).toBe('');
+  });
+
+  it('drops a result that comes back after another section took the pane', async () => {
+    const svc = await service({ held: true });
+    await open();
+    type('K7QM2X');
+    document.querySelector('.settings__nav [data-section="weather"]').click();
+    await settle();
+    svc.release();
+    await settle();
+    await settle();
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it('forgets the code once the draft that took it is saved, and keeps it on Cancel', async () => {
+    const svc = await service();
+    await open();
+    type('K7QM2X');
+    await until(() => expect(status().textContent).toBe('Applied! Review the other sections, then press Save.'));
+    document.querySelector('.settings__close').click(); // Cancel: the code can still be used
+    await setupcode.redeemCode('K7QM2X');
+    expect(codeCalls(svc.fetch)).toBe(1);
+
+    await open();
+    type('K7QM2X');
+    await until(() => expect(status().textContent).toBe('Applied! Review the other sections, then press Save.'));
+    const saved = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v), removeItem: (k) => saved.delete(k),
+    });
+    vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    document.querySelector('.settings__save').click();
+    await until(() => expect(document.querySelector('.settings')).toBeNull());
+    await setupcode.redeemCode('K7QM2X'); // saved: asking again goes to the service
+    expect(codeCalls(svc.fetch)).toBe(2);
+  });
+});

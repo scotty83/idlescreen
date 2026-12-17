@@ -88,12 +88,20 @@ export async function mintCode(payload) {
 // remembered, so retrying a code that did not work still asks the service.
 // The ENCODED payload is what is kept and it is decoded afresh every time, so
 // no two callers ever hold the same object.
+//
+// Applying a code to the draft in Settings does not forget it: the draft can
+// still be cancelled, and the person may then want the same code again, which
+// the worker can no longer give them. SAVING a draft that took it does
+// (Settings' saveAndClose names the code here), so a board never re-applies a
+// code it has already saved.
 export const REMEMBER_MS = 60 * 60 * 1000;
 let remembered = null; // { code, encoded, until }
 
-// For tests: forget the remembered code.
-export function forgetRedeemedCode() {
-  remembered = null;
+// Forget the remembered code: `code` only if it is the one remembered (a later
+// code typed elsewhere has replaced it, and that one stays), or whichever one
+// it is when called with nothing, as the tests do.
+export function forgetRedeemedCode(code) {
+  if (code === undefined || remembered?.code === code) remembered = null;
 }
 
 // Code in, scoped patch out: { scope:'photos'|'video', patch } for the

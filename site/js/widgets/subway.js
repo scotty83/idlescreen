@@ -5,6 +5,9 @@
 
 import { escapeHtml, fmtClock, setupPrompt } from '../util.js';
 import { routeBullets } from '../transit-alerts.js';
+import {
+  rankAlerts, SUSPENDED_RE, REROUTE_RE, LOCAL_RE, SKIPPED_RE, HEADWAY_RE, DELAYS_RE,
+} from '../alert-rank.js';
 import { WORKER_URL } from '../env.js';
 import { fitList } from '../capacity.js';
 import { setExpandSource, OVERLAY_BODY_H } from '../expand.js';
@@ -30,7 +33,16 @@ const LINE_ALIASES = {
   F: ['F', 'FX'],
 };
 
-// digest alerts: [{routes, header}]. Returns one row per selected line.
+// How many of a line's alerts the payload keeps. The card shows the first, the
+// status board every one it is handed: its ladder prices any number of headers
+// per well, and its clamp stage (fitStatusBoard) cuts a well's tail when a
+// meltdown leaves no rung that holds, so the least serious alert is the first
+// thing to go.
+const HEADERS_KEPT = 4;
+
+// digest alerts: [{routes, header, kind}]. Returns one row per selected line,
+// its alerts most serious first (alert-rank.js), so the card's one header is
+// the worst news and not merely the first the feed listed.
 export function mapSubwayStatus(alerts, lines) {
   return lines.map((line) => {
     const ids = LINE_ALIASES[line] ?? [line];
@@ -38,7 +50,7 @@ export function mapSubwayStatus(alerts, lines) {
     return {
       line,
       ok: hits.length === 0,
-      headers: hits.slice(0, 2).map((a) => a.header),
+      headers: rankAlerts(hits).slice(0, HEADERS_KEPT).map((a) => a.header),
     };
   });
 }
@@ -122,17 +134,23 @@ export const ALERT_STEPS = [
 // A well leads with ONE amber pill naming what is wrong, read off the lead
 // alert's own prose. The MTA writes its headers to a small set of phrasings, and
 // this is that set in priority order — FIRST MATCH WINS, so a train that is both
-// rerouted and making local stops reads REROUTE, the bigger fact. `label` may
-// reference the pattern's capture groups. Matching nothing is not a failure:
-// SERVICE ALERT is true of every alert the feed can carry, so the pill is never
-// wrong, only sometimes unspecific.
+// rerouted and making local stops reads REROUTE, the bigger fact, and a line
+// suspended in one borough with delays elsewhere reads SUSPENDED: no trains is
+// the biggest fact there is. `label` may reference the pattern's capture groups.
+// Matching nothing is not a failure: SERVICE ALERT is true of every alert the
+// feed can carry, so the pill is never wrong, only sometimes unspecific.
+//
+// The patterns are alert-rank.js's, the same ones that order a line's alerts,
+// so the pill and the order read an alert the same way. The order here differs
+// from the rank's in one place on purpose: a headway or a stop pattern outranks
+// the delay it is phrased alongside, because it says more about the trip.
 export const STATUS_RULES = [
-  { re: /\breroute[ds]?\b/i, label: 'Reroute' },
-  { re: /\blocal (?:stops|service)\b/i, label: 'Local stops' },
-  { re: /\b(?:skip(?:s|ped|ping)?|stops? at|stopping at)\b/i, label: 'Skipped stops' },
-  { re: /\brunning every (\d+) minutes?\b/i, label: 'Every $1 min' },
-  { re: /\bdelay(?:s|ed|ing)?\b/i, label: 'Delays' },
-  { re: /\bsuspended\b/i, label: 'Suspended' },
+  { re: SUSPENDED_RE, label: 'Suspended' },
+  { re: REROUTE_RE, label: 'Reroute' },
+  { re: LOCAL_RE, label: 'Local stops' },
+  { re: SKIPPED_RE, label: 'Skipped stops' },
+  { re: HEADWAY_RE, label: 'Every $1 min' },
+  { re: DELAYS_RE, label: 'Delays' },
 ];
 export const STATUS_FALLBACK = 'Service alert';
 

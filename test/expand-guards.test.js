@@ -7,7 +7,7 @@
  * reaching two destinations, and keep the tap that DISMISSES a full-screen view
  * from opening the next one.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { initTextViewer, openTextViewer, closeTextViewer } from '../site/js/textviewer.js';
 import {
   initExpand,
@@ -18,12 +18,13 @@ import {
 import { isOverlayOpen, registeredSurfaces } from '../site/js/surfaces.js';
 // A surface signs the register when its module loads, so the inventory is only
 // the whole inventory if every owner has been imported. These four own the
-// surfaces this file does not otherwise touch. (expand.js and textviewer.js
-// are imported above for their own sake.)
-import '../site/js/imageshow.js';
+// remaining surfaces, and three of them are also driven by the last block
+// below. (expand.js and textviewer.js are imported above for their own sake.)
+import { renderImageCard } from '../site/js/imageshow.js';
 import '../site/js/screensaver.js';
-import '../site/js/widgets/iptv.js';
-import '../site/js/settings/settings.js';
+import * as iptv from '../site/js/widgets/iptv.js';
+import { closeSettings } from '../site/js/settings/settings.js';
+import { cardFor } from '../site/js/card.js';
 import { tap as pointer } from './helpers/board.js';
 
 const LINESTATUS =
@@ -290,5 +291,104 @@ describe('the surfaces register is what the guards read', () => {
     surface.remove();
     pointer(row, 'click', 300, 200);
     expect(readerShown()).toBe(false);
+  });
+});
+
+// Three kinds of card open their own view rather than going through the
+// expand engine's grid listener: an image card (its picture, full screen), Live
+// Video (its stream, full screen) and any card showing a setup prompt (Settings
+// at that section). They used to ask only whether a view was up at the moment
+// of the click, so the tap that CLOSED a view, retargeted onto one of them once
+// the view was gone, opened that card's view instead. They ask what the grid
+// asks now (surfaceOwnsTap), and the keyboard still opens them.
+describe('the cards that open their own view answer to the same guards', () => {
+  // The finger goes down on a full-screen view, the view closes, and the
+  // trailing click is hit-tested onto `target`.
+  const dismissOnto = (target) => {
+    const view = document.createElement('div');
+    view.id = 'art-viewer';
+    document.body.appendChild(view);
+    pointer(view, 'pointerdown', 300, 200);
+    view.remove();
+    pointer(target, 'click', 300, 200);
+  };
+  const cleanTap = (target) => {
+    pointer(target, 'pointerdown', 300, 200);
+    pointer(target, 'pointerup', 300, 200);
+    pointer(target, 'click', 300, 200);
+  };
+
+  it('an image card', () => {
+    const { card } = board('', { expandable: false });
+    let opened = 0;
+    renderImageCard(card.querySelector('.card__body'), { src: 'https://x.test/a.jpg', onOpen: () => { opened += 1; } });
+    dismissOnto(card);
+    expect(opened).toBe(0);
+    cleanTap(card);
+    expect(opened).toBe(1);
+  });
+
+  it('an image card still opens from the keyboard after a dismissal', () => {
+    const { card } = board('', { expandable: false });
+    let opened = 0;
+    renderImageCard(card.querySelector('.card__body'), { src: 'https://x.test/a.jpg', onOpen: () => { opened += 1; } });
+    const view = document.createElement('div');
+    view.id = 'art-viewer';
+    document.body.appendChild(view);
+    pointer(view, 'pointerdown', 300, 200);
+    view.remove(); // the record still says a view was up when the finger went down
+    card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(opened).toBe(1); // a key press has no finger to inherit
+  });
+
+  it('Live Video, going in (coming out is its own tap)', () => {
+    const { card } = board('', { expandable: false });
+    const body = card.querySelector('.card__body');
+    try {
+      iptv.render(body, { url: 'https://x.test/live.mp4', label: '' }, {});
+      const wrap = body.querySelector('.iptv');
+      dismissOnto(wrap);
+      expect(wrap.classList.contains('iptv--full')).toBe(false);
+      cleanTap(wrap);
+      expect(wrap.classList.contains('iptv--full')).toBe(true);
+      cleanTap(wrap); // its own surface is up, and the tap that leaves it still works
+      expect(wrap.classList.contains('iptv--full')).toBe(false);
+    } finally {
+      iptv.render(body, { url: '', label: '' }, {});
+    }
+  });
+
+  it('Live Video showing a camera share, through its expand button', () => {
+    const { card } = board('', { expandable: false });
+    const body = card.querySelector('.card__body');
+    try {
+      iptv.render(body, { url: 'https://monitor.ui.com/e1d0e73e-8d15-4ab0-8c25-27bdc824b8be', label: '' }, {});
+      const btn = body.querySelector('.iptv__expand');
+      dismissOnto(btn);
+      expect(body.querySelector('.iptv--full')).toBeNull();
+      cleanTap(btn);
+      expect(body.querySelector('.iptv--full')).not.toBeNull();
+      cleanTap(btn);
+      expect(body.querySelector('.iptv--full')).toBeNull();
+    } finally {
+      iptv.render(body, { url: '', label: '' }, {});
+    }
+  });
+
+  it('a setup prompt', async () => {
+    document.body.innerHTML = '<div id="grid"></div><div id="settings-root"></div><div id="edit-root"></div>';
+    initExpand(document.querySelector('#grid'));
+    const card = cardFor({ meta: { id: 'weather', title: 'Weather' } }, null);
+    card.querySelector('.card__body').innerHTML = '<p class="empty" data-setup="weather">Tap to choose a place</p>';
+    const prompt = card.querySelector('[data-setup]');
+    try {
+      dismissOnto(prompt);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(document.querySelector('.settings')).toBeNull();
+      cleanTap(prompt);
+      await vi.waitFor(() => expect(document.querySelector('.settings')).not.toBeNull());
+    } finally {
+      closeSettings();
+    }
   });
 });

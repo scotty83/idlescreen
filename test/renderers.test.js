@@ -350,8 +350,93 @@ describe('widget renderers', () => {
 
   it('weather omits the alert banner when there is none', () => {
     const host = el();
-    weather.render(host, { ...DEMO_VMS.weather, alert: null }, CFG);
+    weather.render(host, { ...DEMO_VMS.weather, alerts: [] }, CFG);
     expect(host.querySelector('.alert')).toBeNull();
+  });
+
+  // A warning used to stay on the card until a fetch replaced it, so a board
+  // whose refreshes failed, or one restored from its cache, kept a warning
+  // that ended hours ago.
+  describe('weather warnings come down when they end', () => {
+    const T0 = Date.parse('2026-12-17T15:00:00Z');
+    const MIN = 60 * 1000;
+    // The demo fixture is frozen at its own instant; these are live payloads.
+    const live = (alerts) => {
+      const { demoNowMs: _frozen, ...vm } = DEMO_VMS.weather;
+      return { ...vm, alerts };
+    };
+    const STORM = { event: 'Winter Storm Warning', headline: '', ends: T0 + 5 * MIN };
+    const WIND = { event: 'Wind Advisory', headline: '', ends: T0 + 60 * MIN };
+    const banner = (card) => card.querySelector('.alert')?.textContent.trim() ?? null;
+    let card;
+    beforeAll(() => {
+      vi.useFakeTimers();
+    });
+    afterAll(() => {
+      vi.useRealTimers();
+    });
+    const mount = () => {
+      vi.clearAllTimers(); // a previous case's card is gone, and so is its timer
+      vi.setSystemTime(T0);
+      card?.remove();
+      card = mountCard(weather, { w: 4, h: 5 });
+      return card.querySelector('.card__body');
+    };
+
+    it('by itself on a board sitting still, and the next warning down takes its place', () => {
+      const body = mount();
+      weather.render(body, live([STORM, WIND]), CFG);
+      expect(banner(card)).toBe('Winter Storm Warning');
+      expect(card.querySelector('.wx-trend--banner')).not.toBeNull();
+      vi.advanceTimersByTime(5 * MIN - 1000);
+      expect(banner(card)).toBe('Winter Storm Warning');
+      vi.advanceTimersByTime(1000); // no fetch, no tick: the card's own timer
+      expect(banner(card)).toBe('Wind Advisory');
+      vi.advanceTimersByTime(55 * MIN);
+      expect(banner(card)).toBeNull();
+      expect(card.querySelector('.wx-trend--banner')).toBeNull(); // the tall layout without it
+      expect(vi.getTimerCount()).toBe(0); // and nothing left waiting
+    });
+
+    it('arms one timer per card, replaced by each draw', () => {
+      const body = mount();
+      weather.render(body, live([STORM]), CFG);
+      weather.render(body, live([STORM]), CFG);
+      expect(vi.getTimerCount()).toBe(1);
+      // A newer payload without the warning: the old timer must not bring the
+      // old payload back when it fires.
+      weather.render(body, live([]), CFG);
+      expect(vi.getTimerCount()).toBe(0);
+      weather.render(body, live([{ ...WIND, event: 'Dense Fog Advisory' }]), CFG);
+      vi.advanceTimersByTime(5 * MIN);
+      expect(banner(card)).toBe('Dense Fog Advisory');
+    });
+
+    it('drops an ended warning when a saved payload is drawn at boot', () => {
+      const body = mount();
+      vi.setSystemTime(T0 + 10 * MIN); // the storm ended while the board was off
+      weather.render(body, live([STORM, WIND]), CFG, { nowMs: Date.now(), stale: true });
+      expect(banner(card)).toBe('Wind Advisory');
+    });
+
+    it('shows a warning with no time only while the payload is not stale', () => {
+      const body = mount();
+      // The shape a cache saved before warnings carried their end.
+      const { alerts: _none, ...old } = live([]);
+      const legacy = { ...old, alert: { event: 'Flood Watch', headline: 'Flood Watch until 8 AM' } };
+      weather.render(body, legacy, CFG, { nowMs: T0, stale: true });
+      expect(banner(card)).toBeNull();
+      weather.render(body, legacy, CFG, { nowMs: T0, stale: false });
+      expect(banner(card)).toBe('Flood Watch');
+    });
+
+    it('leaves the demo board on its frozen instant, with no timer', () => {
+      const body = mount();
+      weather.render(body, DEMO_VMS.weather, CFG);
+      expect(banner(card)).toBe('Extreme Heat Watch');
+      expect(vi.getTimerCount()).toBe(0);
+      card.remove();
+    });
   });
 
   it('weather adds the hourly precip row only on tall cards, and only with data', () => {
@@ -383,7 +468,7 @@ describe('widget renderers', () => {
     // The NWS banner shifts the tall-card height budget, so the trend block is
     // flagged for the measured-fit chart heights that account for it.
     expect(card.querySelector('.wx-trend').classList.contains('wx-trend--banner')).toBe(true);
-    weather.render(body, { ...DEMO_VMS.weather, alert: null }, CFG);
+    weather.render(body, { ...DEMO_VMS.weather, alerts: [] }, CFG);
     expect(card.querySelector('.wx-trend__row--precip')).not.toBeNull();
     expect(card.querySelector('.wx-trend').classList.contains('wx-trend--banner')).toBe(false);
 
@@ -1762,6 +1847,34 @@ describe('iptv render', () => {
     }
   });
 
+  // A stream that errored used to keep its player behind the message: the
+  // <video> held its src (and with it the connection), and its next error event
+  // still counted, opening a second message and a second retry beside the first.
+  it('lets go of a stream that fails, keeps one retry, and comes back on it', async () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    try {
+      iptv.render(el, { url: 'https://x.test/live.mp4', label: '' }, CFG);
+      const video = el.querySelector('video');
+      video.dispatchEvent(new Event('error'));
+      expect(el.textContent).toContain('Stream unavailable');
+      expect(video.getAttribute('src')).toBeNull(); // released, not left connected behind the message
+      const timers = vi.getTimerCount();
+      video.dispatchEvent(new Event('error')); // the old player's last word
+      expect(vi.getTimerCount()).toBe(timers); // no second retry
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+      const again = el.querySelector('video');
+      expect(again).not.toBeNull(); // the self-heal remounted the stream
+      expect(again).not.toBe(video);
+      expect(again.getAttribute('src')).toBe('https://x.test/live.mp4');
+    } finally {
+      iptv.render(el, { url: '', label: '' }, CFG);
+      el.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it('mounts a muted video shell for a configured stream and survives re-render', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
@@ -1958,6 +2071,39 @@ describe('amtrak render', () => {
 // (stamped into the vm by fetchData), not the day the card happens to be tapped.
 // A board left on across midnight still shows yesterday's rows until the next
 // fetch, and labelling them "today" is exactly the mismatch this closes.
+// The feed numbers BC years as negatives, and the card printed them as such:
+// "-497" for the first Saturnalia on December 17. They read as the Wikipedia
+// page reads them now, in a year column widened for them on that day only.
+describe('history prints a year before year 1 as BC', () => {
+  it('labels negative years BC and leaves the rest alone', () => {
+    expect(history.yearLabel(-497)).toBe('497 BC');
+    expect(history.yearLabel(1776)).toBe('1776');
+    expect(history.yearLabel(69)).toBe('69');
+  });
+
+  it('draws the BC year on the card and in the day view, with the wider column', () => {
+    const vm = { events: [{ year: -497, text: 'The first Saturnalia festival is celebrated in ancient Rome.' }, { year: 1903, text: 'The Wright brothers fly.' }] };
+    const { card } = board(history, { rect: { w: 6, h: 4 }, vm });
+    expect(card.querySelector('.history__year').textContent).toBe('497 BC');
+    expect(card.querySelector('.history').classList.contains('history--bc')).toBe(true);
+    card.querySelector('.card__body').click();
+    const view = document.querySelector('#expand-view .history-board');
+    expect(view.classList.contains('history--bc')).toBe(true);
+    expect([...view.querySelectorAll('.history__year')].map((y) => y.textContent)).toEqual(['497 BC', '1903']);
+  });
+
+  it('keeps the four-digit column on a day with no BC year', () => {
+    const { card } = board(history, { rect: { w: 6, h: 4 }, vm: { events: [{ year: 1903, text: 'The Wright brothers fly.' }] } });
+    expect(card.querySelector('.history').classList.contains('history--bc')).toBe(false);
+  });
+
+  it('has the wider column to wear, on the card and in the day view', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../site/css/main.css'), 'utf8');
+    expect(css).toMatch(/\.history--bc \.history__item\s*\{[^}]*grid-template-columns:\s*76px 1fr/);
+    expect(css).toMatch(/\.history-board\.history--bc \.history__item\s*\{[^}]*grid-template-columns:\s*104px 1fr/);
+  });
+});
+
 describe('history labels its expanded view by the events’ date', () => {
   const overlayNote = () => document.querySelector('#expand-view .expand__note')?.textContent ?? '';
 

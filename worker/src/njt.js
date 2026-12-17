@@ -204,6 +204,11 @@ export function mapNjtMessages(json) {
         // unambiguous damage; real questions ("delayed? call ahead") keep
         // their mark. Repaired to an en dash, the character they meant.
         .replace(/ \? /g, ' – ')
+        // The same charset loses the curly apostrophe: "New Year?s Day",
+        // "don?t". A mark between a letter and a contraction's tail (s, t,
+        // re, ve, ll, d, m) that ends the word is that apostrophe; a real
+        // question runs into a whole word ("delayed?call") and keeps its mark.
+        .replace(/([A-Za-z])\?(s|t|re|ve|ll|d|m)\b/gi, '$1\u2019$2')
         .trim(),
     }))
     .filter((m) => m.header.length > 0)

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
-import { mapMtaAlerts } from '../worker/src/alerts.js';
+import { mapMtaAlerts, MAX_ALERTS } from '../worker/src/alerts.js';
 import { mapNjtMessages } from '../worker/src/njt.js';
 import { filterByCats } from '../site/js/widgets/art.js';
 
@@ -66,6 +66,33 @@ describe('mapMtaAlerts', () => {
     const bare = { entity: [{ alert: { informed_entity: [], header_text: { translation: [{ text: 'Delays everywhere today.', language: 'en' }] } } }] };
     expect(mapMtaAlerts(bare, 0)[0].body).toBe('');
   });
+  it('ranks the digest before capping it, so a cap drops station notices first', () => {
+    // A meltdown's worth of station notices listed ahead of one suspension:
+    // the old cut kept the first thirty in feed order and lost the suspension.
+    const notice = (i) => ({ alert: {
+      'transit_realtime.mercury_alert': { alert_type: 'Station Notice' },
+      informed_entity: [{ route_id: 'A', stop_id: `A${i}` }],
+      header_text: { translation: [{ text: `The elevator at station ${i} is out of service.`, language: 'en' }] },
+    } });
+    const service = (text) => ({ alert: {
+      informed_entity: [{ route_id: 'A' }],
+      header_text: { translation: [{ text, language: 'en' }] },
+    } });
+    const entity = [
+      ...Array.from({ length: 70 }, (_, i) => notice(i)),
+      service('[A] trains are running with delays.'),
+      service('No [A] trains between Jay St-MetroTech and Euclid Av.'),
+    ];
+    const out = mapMtaAlerts({ entity }, 0);
+    expect(MAX_ALERTS).toBe(60);
+    expect(out).toHaveLength(60);
+    expect(out[0].header).toBe('No [A] trains between Jay St-MetroTech and Euclid Av.');
+    expect(out[1].header).toBe('trains are running with delays.'); // its leading route token stripped
+    // The notices that remain are the first 58 the feed listed, in its order.
+    expect(out.slice(2).map((a) => a.header)).toEqual(
+      Array.from({ length: 58 }, (_, i) => `The elevator at station ${i} is out of service.`),
+    );
+  });
   it('unions stops for entities sharing a header, like routes', () => {
     const entity = (stop) => ({ alert: { informed_entity: [{ stop_id: stop }], header_text: { translation: [{ text: 'Elevator outage at this station.', language: 'en' }] } } });
     const out = mapMtaAlerts({ entity: [entity('55'), entity('89'), entity('55')] }, 0);
@@ -86,6 +113,17 @@ describe('mapNjtMessages', () => {
     ] });
     expect(out[0].header).toBe('Rail Service for BTS Concerts – Saturday, August 1, 2026');
     expect(out[1].header).toBe('Have questions? Visit njtransit.com for details.');
+  });
+  it('repairs NJT\'s lost apostrophes, and leaves a question that runs on alone', () => {
+    // The same charset damage, live 2026-12: "New Year?s".
+    const out = mapNjtMessages({ STATIONMSGS: [
+      { MSG_TEXT: 'New Year?s Day schedule in effect. Don?t forget: we?re, you?ve, we?ll, it?d, I?m.' },
+      { MSG_TEXT: 'NEW YEAR?S EVE SERVICE' },
+      { MSG_TEXT: 'Train delayed?call 973-275-5555. Questions?Visit njtransit.com' },
+    ] });
+    expect(out[0].header).toBe('New Year\u2019s Day schedule in effect. Don\u2019t forget: we\u2019re, you\u2019ve, we\u2019ll, it\u2019d, I\u2019m.');
+    expect(out[1].header).toBe('NEW YEAR\u2019S EVE SERVICE');
+    expect(out[2].header).toBe('Train delayed?call 973-275-5555. Questions?Visit njtransit.com');
   });
   it('strips html and empty messages', () => {
     const out = mapNjtMessages({ STATIONMSGS: [

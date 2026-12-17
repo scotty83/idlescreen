@@ -12,7 +12,7 @@ import {
 } from '../site/js/imageshow.js';
 import { stripData, stripHtml, setStripSourceStale, isStripSourceStale, onStripStaleChange } from '../site/js/ambient.js';
 import { ambientSource } from '../site/js/modes.js';
-import { resolvePhotosManifest } from '../site/js/photos-manifest.js';
+import { resolvePhotosManifest, bypassHttpCache, FORCE_SPACING_MS } from '../site/js/photos-manifest.js';
 import { DEMO_VMS, DEMO_NOW_MS } from '../site/demo/fixtures.js';
 
 const MANIFEST = [
@@ -756,6 +756,72 @@ describe('photos screensaver cold-boot — manifest resolution', () => {
     // so slideshow stays null and the next applyMode() retry can recover.
     expect(manifest).toHaveLength(0);
     expect(fetchDataMock).toHaveBeenCalled(); // tried, but album was empty
+  });
+
+  // The screensaver forces a renewal when a picture from the list would not
+  // load. Before, the force stopped at the screensaver: a list rendered in the
+  // last twenty minutes came straight back, and a fetch that did go out could be
+  // answered from the browser's HTTP cache, the very copy that had failed.
+  it('fetches a fresh list anyway when forced, past the browser HTTP cache', async () => {
+    const net = { fetchJSON: vi.fn().mockResolvedValue({ photos: [{ url: 'https://example.com/renewed.jpg', ar: 1.5 }] }) };
+    const cfg = { gdrivephotos: { album: 'folder' } };
+    const widget = createPhotoWidget({ id: 'gdrivephotos', cfgKey: 'gdrivephotos', endpoint: '/gdrive/album?folder=' });
+    widget.render(document.createElement('div'), { photos: [{ img: 'https://example.com/dead.jpg', ar: 1.5, title: '' }] }, cfg, { stale: false });
+
+    const manifest = await resolvePhotosManifest(cfg, net, widget, { force: true });
+    expect(manifest[0].img).toBe('https://example.com/renewed.jpg');
+    expect(net.fetchJSON).toHaveBeenCalledTimes(1);
+    expect(net.fetchJSON.mock.calls[0][1]).toMatchObject({ cache: 'reload' });
+
+    // An unforced call on a fresh list still asks nothing.
+    net.fetchJSON.mockClear();
+    widget.render(document.createElement('div'), { photos: manifest }, cfg, { stale: false });
+    await resolvePhotosManifest(cfg, net, widget);
+    expect(net.fetchJSON).not.toHaveBeenCalled();
+  });
+
+  it('spaces forced fetches a minute apart per album, whoever asks', async () => {
+    const photo = { img: 'https://example.com/a.jpg', ar: 1.5, title: '' };
+    const fetchDataMock = vi.fn().mockResolvedValue({ photos: [photo] });
+    const photosMod = { photoManifest: () => [photo], photoManifestAt: () => Date.now(), fetchData: fetchDataMock };
+    const t0 = Date.now();
+    await resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { force: true, now: t0 });
+    await resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { force: true, now: t0 + FORCE_SPACING_MS - 1 });
+    expect(fetchDataMock).toHaveBeenCalledTimes(1); // the second answered from the fresh list
+    await resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { force: true, now: t0 + FORCE_SPACING_MS });
+    expect(fetchDataMock).toHaveBeenCalledTimes(2);
+    expect(FORCE_SPACING_MS).toBe(60 * 1000);
+  });
+
+  it('a forced ask inside the minute answers with the renewed list, not the older one the card drew', async () => {
+    const dead = { img: 'https://example.com/dead.jpg', ar: 1.5, title: '' };
+    const good = { img: 'https://example.com/good.jpg', ar: 1.5, title: '' };
+    const t0 = Date.now();
+    const photosMod = { photoManifest: () => [dead], photoManifestAt: () => t0 - 1000, fetchData: vi.fn().mockResolvedValue({ photos: [good] }) };
+    const ask = (opts) => resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, opts);
+    expect(await ask({ force: true, now: t0 })).toEqual([good]);
+    expect(await ask({ force: true, now: t0 + 15_000 })).toEqual([good]);
+    expect(await ask({ now: t0 + 30_000 })).toEqual([good]);
+    expect(photosMod.fetchData).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a forced refetch that fails reject, so the screensaver holds its renewals', async () => {
+    const photo = { img: 'https://example.com/a.jpg', ar: 1.5, title: '' };
+    const photosMod = {
+      photoManifest: () => [photo],
+      photoManifestAt: () => Date.now(),
+      fetchData: vi.fn().mockRejectedValue(new Error('502')),
+    };
+    await expect(resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { force: true })).rejects.toThrow('502');
+  });
+
+  it('bypassHttpCache adds cache: reload to every JSON request and keeps the rest of net', async () => {
+    const net = { fetchJSON: vi.fn().mockResolvedValue({}), other: 1 };
+    const via = bypassHttpCache(net);
+    await via.fetchJSON('/x', { timeoutMs: 5 });
+    await via.fetchJSON('/y');
+    expect(net.fetchJSON.mock.calls).toEqual([['/x', { timeoutMs: 5, cache: 'reload' }], ['/y', { cache: 'reload' }]]);
+    expect(via.other).toBe(1);
   });
 });
 

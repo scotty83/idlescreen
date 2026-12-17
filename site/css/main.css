@@ -720,6 +720,11 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
    the bold years were the last numerals on the board not thinned to 300). */
 .history__year { color: var(--accent); font-variant-numeric: tabular-nums; text-align: right; }
 .history__text { color: var(--ink-dim); }
+/* A list that reaches back before year 1 ("497 BC", history.js yearLabel) needs
+   a wider year column, or the year wraps onto two lines. Browser-measured on
+   the fallback face: 70px at the card's 22px; 76 leaves the board's own face
+   some room. The reading view's column is under .history-board below. */
+.history--bc .history__item { grid-template-columns: 76px 1fr; }
 
 .quote { display: flex; flex-direction: column; justify-content: center; height: 100%; gap: 12px; }
 .quote__text { font-size: 24px; line-height: 1.4; font-style: italic; }
@@ -845,6 +850,9 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
   display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
   -webkit-line-clamp: var(--board-clamp);
 }
+/* The BC column at reading size: "497 BC" measures 95px at the resting 30px
+   year (fallback face), and the fit ladder only shrinks it from there. */
+.history-board.history--bc .history__item { grid-template-columns: 104px 1fr; }
 
 /* (Swiped photo surfaces need no further CSS: swipeFadeThrough in
    imageshow.js fades the existing layer itself with inline transitions —

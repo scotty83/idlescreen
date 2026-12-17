@@ -60,7 +60,7 @@ import * as apod from './widgets/apod.js';
 import * as chart from './widgets/chart.js';
 import * as citibike from './widgets/citibike.js';
 import * as tfl from './widgets/tfl.js';
-import { resolvePhotosManifest } from './photos-manifest.js';
+import { resolvePhotosManifest, bypassHttpCache } from './photos-manifest.js';
 import { fetchCuratedManifest, fetchBackdropList } from './curated.js';
 
 // Every widget module the board can run, and the id lookup the layout walks to
@@ -254,12 +254,16 @@ function renderStrip() {
 // Which pictures the ambient slideshow shows for a given source. It stays in
 // the boot script rather than moving into the engine because every branch of it
 // is boot-script knowledge: the demo fixtures, the photo widgets' own album
-// resolution, and the art manifest that ships with the site.
-async function ambientPhotos(src) {
+// resolution, and the art manifest that ships with the site. `force` is the
+// screensaver renewing a list whose pictures failed: the album is fetched
+// whatever its age, and past the browser's HTTP cache, which would otherwise
+// hand back the copy that failed (photos-manifest.js). Art's links do not
+// expire, so the screensaver never forces it.
+async function ambientPhotos(src, { force = false } = {}) {
   if (DEMO) return [(await loadFixtures()).DEMO_VMS.art];
-  if (src === 'photos') return resolvePhotosManifest(cfg, net, photos);
-  if (src === 'gdrivephotos') return resolvePhotosManifest(cfg, net, gdrivephotos);
-  if (CURATED_SOURCES[src]) return fetchCuratedManifest(src, net);
+  if (src === 'photos') return resolvePhotosManifest(cfg, net, photos, { force });
+  if (src === 'gdrivephotos') return resolvePhotosManifest(cfg, net, gdrivephotos, { force });
+  if (CURATED_SOURCES[src]) return fetchCuratedManifest(src, force ? bypassHttpCache(net) : net);
   return art.filterByCats(await fetchJSON('data/art-manifest.json'), cfg.art?.cats);
 }
 
@@ -529,7 +533,9 @@ async function boot() {
 // to be: the ambient nodes are in index.html, so they exist by now.
 initScreensaver({
   photos: ambientPhotos,
-  backdrops: () => fetchBackdropList(net),
+  // A forced ask follows a backdrop link that would not load: past the HTTP
+  // cache, like the slideshow's (ambientPhotos).
+  backdrops: ({ force = false } = {}) => fetchBackdropList(force ? bypassHttpCache(net) : net),
   // A fallback takes the screen (or hands it back) between the minute ticks,
   // and the strip's time has to follow it there and then.
   onShownChange: () => renderStrip(),

@@ -7,7 +7,13 @@ A status board for the subway lines you pick: each line's colored bullet with
 either **Good Service** or the current alert. Lines with problems float above
 the quiet ones, so trouble is always at the top of the card.
 
-**Tap the card** for the full status board with every alert's complete text.
+When a line has more than one alert, the most serious comes first: suspended
+service, then reroutes, delays, less frequent trains, and skipped or local
+stops. Station notices, such as an elevator or entrance closure, come last.
+The card shows each line's first alert.
+
+**Tap the card** for the full status board, with the complete text of up to
+four alerts per line.
 On a morning with too many alerts to fit the screen, each alert is shortened
 to the same number of lines, ending in an ellipsis, so every affected line
 stays on the board.

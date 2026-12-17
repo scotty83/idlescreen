@@ -126,9 +126,12 @@ let backdropsFor = async () => [];
 let shownChanged = () => {};
 let swipeHost = null; // the element the swipe is wired to, so it is wired once
 
-// `photos(src)` answers with the slideshow manifest for an ambient source and
-// `backdrops()` with the clock-backdrop set, both for the config the boot
-// script is holding (which owns it, and replaces it wholesale on every save).
+// `photos(src, { force })` answers with the slideshow manifest for an ambient
+// source and `backdrops({ force })` with the clock-backdrop set, both for the
+// config the boot script is holding (which owns it, and replaces it wholesale
+// on every save). `force` says a picture from the list in use would not load,
+// so a copy the boot script or the browser holds as still fresh must be
+// fetched again regardless.
 // Either may reject, and a rejection is treated as "nothing to show" rather
 // than as a broken screensaver. `onShownChange()` is told whenever the source
 // on the glass changes, which can happen between the minute calls (a fallback
@@ -398,7 +401,7 @@ async function refreshManifest({ force = false } = {}) {
   const bornGen = slideshowGen;
   let next = null;
   try {
-    next = await photosFor(src);
+    next = await photosFor(src, { force });
   } catch (err) { console.error('[signage] manifest refresh failed', err); }
   finally { manifestRefreshing = false; }
   if (slideshow !== engine || showing !== src || slideshowGen !== bornGen) return;
@@ -433,7 +436,8 @@ function paintBackdrop(url) {
 // the minute re-entry that keeps today's picture up asks nothing of the
 // network. A failed request keeps the old list, whose other links may still
 // load, and the folder is not asked again for RETRY_MS. Answers whether the
-// list was replaced.
+// list was replaced. A list that is held but dated 0 was declared old by a
+// dead link (loadBackdrop), so that renewal is forced, as the slideshow's is.
 function renewBackdrops() {
   if (backdropRenewal) return backdropRenewal;
   const now = Date.now();
@@ -441,8 +445,9 @@ function renewBackdrops() {
   if (now - backdropAskedAt < RETRY_MS) return Promise.resolve(false);
   backdropAskedAt = now;
   const was = backdropList;
+  const force = was.length > 0 && backdropAt === 0;
   const renewal = Promise.resolve()
-    .then(() => backdropsFor())
+    .then(() => backdropsFor({ force }))
     .then((list) => {
       if (backdropList !== was || !list?.length) return false; // torn down while fetching, or nothing
       if (sameLinks(list, was)) return false; // the worker's last good copy, or nothing new yet

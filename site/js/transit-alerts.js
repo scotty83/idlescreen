@@ -1,6 +1,7 @@
 // Shared rendering for transit service-alert rows (subway, LIRR, NJT cards).
 
 import { escapeHtml } from './util.js';
+import { rankAlerts } from './alert-rank.js';
 
 // The digest is fleet-shared; relevance is per card. Keep an alert when it
 // names a branch this card is showing (departure routeIds) or a station this
@@ -8,13 +9,16 @@ import { escapeHtml } from './util.js';
 // (systemwide). OR, not AND: a branch-tagged delay about an intermediate
 // station still affects the rider's train. An empty board skips the filter —
 // a suspension notice is exactly what explains the missing trains. Cap of 2
-// applies after filtering, so irrelevant rows never spend a banner slot.
+// applies after filtering and ranking (alert-rank.js), so irrelevant rows never
+// spend a banner slot and the two kept are the most serious of the relevant
+// ones; the ranking changes only which relevant alerts are shown, never which
+// are relevant.
 export function cardAlerts(alerts, departures, stopIds) {
   const all = alerts ?? [];
-  if (!departures?.length) return all.slice(0, 2);
+  if (!departures?.length) return rankAlerts(all).slice(0, 2);
   const routes = new Set(departures.map((d) => d.routeId).filter(Boolean));
   const stops = new Set(stopIds);
-  return all
+  return rankAlerts(all
     .filter((a) => {
       const rs = a.routes ?? [];
       const ss = a.stops ?? [];
@@ -26,7 +30,7 @@ export function cardAlerts(alerts, departures, stopIds) {
       // station still reaches every rider on the line.
       if (a.kind === 'station') return ss.some((s) => stops.has(s));
       return rs.some((r) => routes.has(r)) || ss.some((s) => stops.has(s));
-    })
+    }))
     .slice(0, 2);
 }
 

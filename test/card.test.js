@@ -119,6 +119,18 @@ describe('freshness marks', () => {
     expect(stampOf(card).textContent).toBe('');
   });
 
+  // A card stamped from one payload and then marked stale for one with no time
+  // kept the first stamp, so it claimed an "as of" the payload on it did not
+  // have.
+  it('takes an earlier stamp down when the stale payload has no time of its own', () => {
+    const card = cardFor(mod, { x: 0, y: 0, w: 3, h: 2 });
+    markStale(card, STAMP_EPOCH);
+    markStale(card, null);
+    expect(card.classList.contains('is-stale')).toBe(true);
+    expect(stampOf(card).hidden).toBe(true);
+    expect(stampOf(card).textContent).toBe('');
+  });
+
   it('reads clock24 off the board config LIVE, so a save is honored', () => {
     let cfg = { clock24: false };
     setCardConfigSource(() => cfg);

@@ -5,7 +5,10 @@ description: "Current conditions, an hourly trend, a multi-day forecast, and sev
 
 Current conditions, an hourly temperature trend line, and a multi-day forecast
 strip, for anywhere in the world. US locations also get a National Weather
-Service alert banner when a watch or warning is active.
+Service alert banner when a watch or warning is active. The banner shows the
+most serious one, and comes down at the time the Weather Service gives for it
+to end, even if the card has not refreshed since; a lesser warning still in
+effect takes its place.
 
 **Tap the card** for the fuller picture: a wider forecast with more days and
 more detail.

@@ -9,8 +9,9 @@
 // that made a rotating card yank the eye across the room.
 
 import { escapeHtml } from './util.js';
-import { isOverlayOpen, registerSurface, whileShown } from './surfaces.js';
+import { registerSurface, whileShown } from './surfaces.js';
 import { markExpandable } from './card.js';
+import { surfaceOwnsTap } from './expand.js';
 import { attachGesture } from './gesture.js';
 import { stripData, stripHtml, onStripStaleChange } from './ambient.js';
 import { stripCaches } from './stripcaches.js';
@@ -164,12 +165,13 @@ export function loadImage(img, src) {
   });
 }
 
-// loadImage with a deadline, for the ambient screen only. A request that never
-// answers (a stalled connection, a server that accepts and goes quiet) would
-// otherwise never count as a miss: no retry, a swipe left dark, a recovery
-// that waits for ever. Past the deadline it counts as a failure, and the
-// request is let go. The cards, the viewer and F1 keep plain loadImage: a card
-// keeps its own face while it waits, and nothing there is left dark by a wait.
+// loadImage with a deadline, for the ambient screen and the viewer's swipe. A
+// request that never answers (a stalled connection, a server that accepts and
+// goes quiet) would otherwise never count as a miss: no retry, a swipe left
+// dark, a recovery that waits for ever. Past the deadline it counts as a
+// failure, and the request is let go. The cards and F1 keep plain loadImage: a
+// card keeps its own face while it waits, and nothing there is left dark by a
+// wait. (The viewer passes its own, shorter deadline: VIEWER_LOAD_MS.)
 // Thirty seconds, because a full-size museum original runs to several MB and a
 // board's Wi-Fi can be slow; a picture this late is better treated as dead.
 export const AMBIENT_LOAD_TIMEOUT_MS = 30 * 1000;
@@ -353,9 +355,13 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
     tapWired.add(target);
     target.addEventListener('click', () => {
       // One tap, one destination: a tap that lands here while something is
-      // already full screen is that view's dismissal leaking through, never an
-      // invitation to stack a second one.
-      if (isOverlayOpen()) return;
+      // already full screen, or that began on one (the tap that closed it,
+      // retargeted onto this card by the browser once it was gone), is that
+      // view's dismissal leaking through, never an invitation to open this
+      // card's. The same question the grid's own listener asks (expand.js); a
+      // key press clears the press record before it clicks, so Enter still
+      // opens the card.
+      if (surfaceOwnsTap()) return;
       cardState.get(el)?.open?.();
     });
   }
@@ -425,7 +431,8 @@ let stripUnsub = null; // the open viewer's stale-flip subscription (ambient.js)
 let viewerFit = 'contain'; // this session's fit, which caption placement reads
 let viewerList = null; // photo list for the open viewer session
 let viewerCaption = true; // whether this session shows captions at all (chart: false)
-let viewerIndex = -1;
+let viewerIndex = -1; // the picture on the glass
+let viewerAim = -1; // where the newest swipe is headed; viewerIndex once it lands
 let viewerGen = 0; // bumped per open; session identity for a deferred swipe
 let viewerNav = 0; // bumped per navigation (swipe) and per open/close: a slow
                    // decode from an earlier swipe must not land after a later one
@@ -540,6 +547,7 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
   // Seed the session list synchronously — no fetch here; callers pass the list.
   viewerList = Array.isArray(list) ? list : [];
   viewerIndex = viewerList.findIndex((a) => a.img === current.img);
+  viewerAim = viewerIndex;
   viewer.hidden = false;
   // The caption is placed against the box, so only once the viewer is shown
   // (a hidden box measures 0). The opening photo was usually decoded by the
@@ -573,12 +581,27 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
 // nothing. Every caller already drops a superseded swap by its own guard, so
 // what this adds is that a stale completion can no longer lift the stage in
 // the middle of the newer one's dark beat.
+//
+// `apply` is handed what `ready` resolved to, so a caller whose decode decides
+// WHAT to show (the viewer, which may skip a picture that will not load) learns
+// it in the dark beat.
 export const SWIPE_OUT_MS = 350;
+const RISE_MS = 600;
 const fades = new WeakMap(); // element -> the fade it is in, while one is pending
+// element -> the timer that hands the element's transition back once its rise
+// is over. Tracked, so a newer swipe on the same element (or a cancel) clears
+// it: left to run, it wiped the newer fade's transition in the middle of its
+// fade-out and the picture dropped to dark at once.
+const rises = new WeakMap();
+const clearRise = (el) => {
+  clearTimeout(rises.get(el));
+  rises.delete(el);
+};
 export function swipeFadeThrough(el, ready, apply) {
   if (reducedMotion()) { Promise.resolve(ready).then(apply); return; }
   const fade = {};
   fades.set(el, fade);
+  clearRise(el);
   // Release the mount animation (backdrop-in) before touching opacity: a
   // FILLED keyframe animation outranks inline styles in the cascade, which
   // made the first cut of this fade a silent no-op on every device (the swipe
@@ -589,14 +612,17 @@ export function swipeFadeThrough(el, ready, apply) {
   el.style.transition = `opacity ${SWIPE_OUT_MS}ms ease-out`;
   el.style.opacity = '0';
   const dark = new Promise((r) => setTimeout(r, SWIPE_OUT_MS + 30));
-  Promise.all([ready, dark]).then(() => {
+  Promise.all([ready, dark]).then(([value]) => {
     if (fades.get(el) !== fade) return;
     fades.delete(el);
-    apply();
+    apply(value);
     void el.offsetWidth; // flush the dark frame, so the rise starts from 0
-    el.style.transition = 'opacity 600ms ease-out'; // the unhurried half, like backdrop-in
+    el.style.transition = `opacity ${RISE_MS}ms ease-out`; // the unhurried half, like backdrop-in
     el.style.opacity = '';
-    setTimeout(() => { el.style.transition = ''; }, 650);
+    rises.set(el, setTimeout(() => {
+      rises.delete(el);
+      el.style.transition = '';
+    }, RISE_MS + 50));
   });
 }
 
@@ -606,17 +632,29 @@ export function swipeFadeThrough(el, ready, apply) {
 // the stage at opacity 0, and it stayed dark across leaving and re-entering
 // ambient, because the next engine reuses the same host.
 export function cancelSwipeFade(el) {
-  if (!el || !fades.has(el)) return;
+  if (!el) return;
+  clearRise(el);
+  if (!fades.has(el)) return;
   fades.delete(el);
   el.style.transition = '';
   el.style.opacity = '';
 }
 
+// A swipe in the viewer looks for a picture that loads, in the swipe's
+// direction, trying at most VIEWER_TRIES of them within VIEWER_LOAD_MS all
+// told. One that will not load (a signed link that expired while the viewer
+// sat open) is passed over rather than swapped in as a broken picture, and when
+// none of them loads in time the picture already up simply rises again. The
+// wait is the dark beat the person is looking at, so it is bounded as a whole,
+// not per picture.
+export const VIEWER_TRIES = 3;
+export const VIEWER_LOAD_MS = 10 * 1000;
+
 function step(viewer, dir) {
   if (!viewerList?.length) return;
   userStepped = true;
-  viewerIndex = (viewerIndex + dir + viewerList.length) % viewerList.length;
-  const item = viewerList[viewerIndex];
+  const list = viewerList;
+  const n = list.length;
   const imgEl = viewer.querySelector('.art-viewer__img');
   // Captured before the decode: a swipe toward B that loads slowly must not
   // land after a later swipe toward C already did, and neither may paint over a
@@ -625,16 +663,38 @@ function step(viewer, dir) {
   // and imgEl still being the live image all have to hold before the swap.
   const gen = viewerGen;
   const nav = ++viewerNav;
+  const live = () => gen === viewerGen && nav === viewerNav && !viewer.hidden
+    && viewer.querySelector('.art-viewer__img') === imgEl;
+  // From where the newest swipe was headed, so two quick swipes step two
+  // pictures even though the first has not landed.
+  const from = viewerAim < 0 ? viewerIndex : viewerAim;
+  const deadline = Date.now() + VIEWER_LOAD_MS;
+  const find = async () => {
+    for (let k = 1; k <= Math.min(VIEWER_TRIES, n); k++) {
+      const index = (((from + dir * k) % n) + n) % n;
+      viewerAim = index; // before the break, or a swipe back would leave the next one counting from here
+      if (index === viewerIndex) break; // all the way round to the picture already up
+      const probe = new Image(); // decoded off-glass; its natural size places the caption
+      const ok = await loadImageWithin(probe, list[index].img, Math.max(0, deadline - Date.now()));
+      if (!live()) return null; // superseded: whatever it found speaks for nothing
+      if (ok) return { index, probe };
+    }
+    return null;
+  };
   // The one swipe grammar (swipeFadeThrough): the photo dims at the gesture,
   // the src/caption swap happens in the dark, and the new photo rises. The
   // decode rides the dark beat; neighbors are pre-warmed so it rarely waits.
-  const probe = new Image(); // decoded off-glass; its natural size places the caption
-  swipeFadeThrough(imgEl, loadImage(probe, item.img), () => {
-    if (gen !== viewerGen || nav !== viewerNav || viewer.hidden) return;
-    if (viewer.querySelector('.art-viewer__img') !== imgEl) return;
+  swipeFadeThrough(imgEl, find(), (found) => {
+    if (!live()) return;
+    if (!found) {
+      viewerAim = viewerIndex; // nothing loaded: stay put, under the caption it has
+      return;
+    }
+    const item = list[found.index];
+    viewerIndex = viewerAim = found.index;
     imgEl.src = item.img;
     imgEl.alt = item.title ?? '';
-    renderViewerCaption(viewer, item, probe);
+    renderViewerCaption(viewer, item, found.probe);
     warmNeighbors();
   });
 }

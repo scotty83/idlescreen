@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import {
-  meta, mapWeather, wmoInfo, inUS, fetchData, trendSvg,
+  meta, mapWeather, liveAlert, wmoInfo, inUS, fetchData, trendSvg,
   hourLabel, timeLabel, compass, fmtWind, fmtAmount, meteoBoard, meteoCanvas,
 } from '../site/js/widgets/weather.js';
 import { mapAqi, moonPhase } from '../site/js/widgets/aqi.js';
@@ -9,6 +9,10 @@ import { DEMO_VMS } from '../site/demo/fixtures.js';
 
 const fixture = async (name) =>
   JSON.parse(await readFile(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
+
+// The recorded NWS payload is from the morning of 2026-07-02 (its warnings end
+// on the 3rd and the 4th), so it is read at that morning.
+const FIXTURE_NOW = Date.parse('2026-07-02T08:00:00-04:00');
 
 // F09: the weather cache fingerprint keys on location alone. A move is a new
 // source (refetch), a unit or label change is presentation (re-render).
@@ -43,17 +47,18 @@ describe('mapWeather', () => {
     expect(vm.daily[0].lo).toBe(80);
     expect(vm.sunrise).toBe('2026-07-02T05:28');
     expect(vm.sunset).toBe('2026-07-02T20:30');
-    expect(vm.alert).toBeNull();
+    expect(vm.alerts).toEqual([]);
   });
 
   it('surfaces the most severe active alert', async () => {
     const vm = mapWeather(
       await fixture('open-meteo-forecast.json'),
       await fixture('nws-alerts.json'),
+      FIXTURE_NOW,
     );
-    expect(vm.alert).not.toBeNull();
-    expect(vm.alert.event).toMatch(/Heat/);
-    expect(typeof vm.alert.headline).toBe('string');
+    expect(vm.alerts.length).toBeGreaterThan(0);
+    expect(vm.alerts[0].event).toMatch(/Heat/);
+    expect(typeof vm.alerts[0].headline).toBe('string');
   });
 
   it('never banners a CAP test, exercise, or cancellation as a live warning', async () => {
@@ -68,12 +73,12 @@ describe('mapWeather', () => {
     });
     const forecast = await fixture('open-meteo-forecast.json');
     for (const fake of [{ status: 'Test' }, { status: 'Exercise' }, { messageType: 'Cancel' }]) {
-      expect(mapWeather(forecast, { features: [{ properties: props(fake) }] }).alert).toBeNull();
+      expect(mapWeather(forecast, { features: [{ properties: props(fake) }] }).alerts).toEqual([]);
     }
     // And the same alert marked Actual still banners: the filter is about
     // status, not about tsunamis.
     const vm = mapWeather(forecast, { features: [{ properties: props({}) }] });
-    expect(vm.alert?.event).toBe('Tsunami Warning');
+    expect(liveAlert(vm)?.event).toBe('Tsunami Warning');
   });
 
   it('carries the hourly chance of precipitation', async () => {
@@ -130,10 +135,70 @@ describe('mapWeather', () => {
     expect(vm.daily[0].sunrise).toBe('2026-07-02T05:28'); // this one WAS already requested
   });
 
+  it('keeps every live warning, so a minor one can take over however many end before it', async () => {
+    const forecast = await fixture('open-meteo-forecast.json');
+    const t = Date.parse('2026-12-17T12:00:00Z');
+    const f = (event, severity, ends) => ({ properties: { event, severity, ends, status: 'Actual', messageType: 'Alert' } });
+    const features = [...Array.from({ length: 6 }, (_, i) => f(`Severe ${i}`, 'Severe', '2026-12-17T13:00:00Z')), f('Wind Advisory', 'Minor', '2026-12-17T20:00:00Z')];
+    expect(liveAlert(mapWeather(forecast, { features }, t), t + 2 * 3600e3, true)?.event).toBe('Wind Advisory');
+  });
   it('tolerates malformed alerts payloads', async () => {
     const forecast = await fixture('open-meteo-forecast.json');
-    expect(mapWeather(forecast, {}).alert).toBeNull();
-    expect(mapWeather(forecast, { features: 'nope' }).alert).toBeNull();
+    expect(mapWeather(forecast, {}).alerts).toEqual([]);
+    expect(mapWeather(forecast, { features: 'nope' }).alerts).toEqual([]);
+  });
+});
+
+// A warning used to be kept as its name and headline alone, so a board whose
+// fetches failed (or one restored from its cache in the morning) went on
+// showing last night's Winter Storm Warning for as long as nothing replaced it.
+describe('weather warnings end', () => {
+  const at = (iso) => Date.parse(iso);
+  const feature = (event, severity, times) => ({ properties: {
+    event, severity, status: 'Actual', messageType: 'Alert', headline: `${event} headline`, ...times,
+  } });
+  const NWS = { features: [
+    feature('Winter Storm Warning', 'Severe', { ends: '2026-12-17T18:00:00-05:00', expires: '2026-12-17T10:00:00-05:00' }),
+    feature('Wind Advisory', 'Moderate', { ends: null, expires: '2026-12-17T22:00:00-05:00' }),
+    feature('Frost Advisory', 'Minor', { ends: '2026-12-17T07:00:00-05:00' }), // already over at 9 AM
+  ] };
+
+  it('keeps when each warning ends: NWS `ends`, else `expires`, as an instant', async () => {
+    const vm = mapWeather(await fixture('open-meteo-forecast.json'), NWS, at('2026-12-17T09:00:00-05:00'));
+    expect(vm.alerts.map((a) => a.event)).toEqual(['Winter Storm Warning', 'Wind Advisory']);
+    expect(vm.alerts[0].ends).toBe(at('2026-12-17T23:00:00Z'));
+    expect(vm.alerts[1].ends).toBe(at('2026-12-18T03:00:00Z')); // no `ends`: the message's expiry stands in
+    // The recorded payload: `ends` days after an `expires` that morning, and the
+    // later one is the one people mean.
+    const recorded = mapWeather(await fixture('open-meteo-forecast.json'), await fixture('nws-alerts.json'), FIXTURE_NOW);
+    expect(recorded.alerts.map((a) => a.ends)).toEqual([at('2026-07-04T21:00:00-04:00'), at('2026-07-03T21:00:00-04:00')]);
+  });
+
+  it('leaves out a warning that had already ended when it was fetched', async () => {
+    const forecast = await fixture('open-meteo-forecast.json');
+    expect(mapWeather(forecast, NWS, at('2026-12-17T20:00:00-05:00')).alerts.map((a) => a.event)).toEqual(['Wind Advisory']);
+    expect(mapWeather(forecast, NWS, at('2026-12-18T09:00:00-05:00')).alerts).toEqual([]);
+  });
+
+  it('shows the most severe warning still in force, and the next one down once it ends', async () => {
+    const vm = mapWeather(await fixture('open-meteo-forecast.json'), NWS, at('2026-12-17T09:00:00-05:00'));
+    expect(liveAlert(vm, at('2026-12-17T17:59:00-05:00'))?.event).toBe('Winter Storm Warning');
+    expect(liveAlert(vm, at('2026-12-17T18:00:00-05:00'))?.event).toBe('Wind Advisory');
+    expect(liveAlert(vm, at('2026-12-17T22:00:00-05:00'))).toBeNull();
+    // Old data changes nothing about a warning that carries its own end.
+    expect(liveAlert(vm, at('2026-12-17T12:00:00-05:00'), true)?.event).toBe('Winter Storm Warning');
+  });
+
+  it('shows a warning with no time only while the payload is not stale', () => {
+    // A payload cached before warnings carried an end, in the old shape.
+    const old = { alert: { event: 'Flood Watch', headline: 'Flood Watch until 8 AM' } };
+    expect(liveAlert(old, Date.now(), false)?.event).toBe('Flood Watch');
+    expect(liveAlert(old, Date.now(), true)).toBeNull();
+    // A product NWS sent with neither time, in the new shape: the same rule.
+    const untimed = { alerts: [{ event: 'Special Weather Statement', headline: '', ends: null }] };
+    expect(liveAlert(untimed, Date.now(), false)?.event).toBe('Special Weather Statement');
+    expect(liveAlert(untimed, Date.now(), true)).toBeNull();
+    expect(liveAlert({}, Date.now())).toBeNull();
   });
 });
 
@@ -382,9 +447,19 @@ describe('meteoBoard (the tap-for-detail view)', () => {
   it('gates the alert banner on there BEING one (the NWS source is US-only)', async () => {
     const vm = await nyc();
     expect(meteoBoard(vm, US)).not.toContain('class="alert"');
-    const alerted = { ...vm, alert: { event: 'Flood Watch', headline: 'Flood Watch until 8 AM' } };
+    const alerted = { ...vm, alerts: [{ event: 'Flood Watch', headline: 'Flood Watch until 8 AM', ends: null }] };
     expect(meteoBoard(alerted, US)).toContain('<div class="alert">');
     expect(meteoBoard(alerted, US)).toContain('Flood Watch');
+    // Asked at the tap: a warning that has ended since the card drew is not in
+    // the view, and the next one down is.
+    const ended = { ...vm, alerts: [
+      { event: 'Flood Warning', headline: '', ends: 1000 },
+      { event: 'Flood Watch', headline: '', ends: 3000 },
+    ] };
+    expect(meteoBoard(ended, US, { nowMs: 500 })).toContain('Flood Warning');
+    expect(meteoBoard(ended, US, { nowMs: 2000 })).not.toContain('Flood Warning');
+    expect(meteoBoard(ended, US, { nowMs: 2000 })).toContain('Flood Watch');
+    expect(meteoBoard(ended, US, { nowMs: 4000 })).not.toContain('class="alert"');
     // A non-US board never gets one, and nothing structural depends on it: the
     // London view renders the same sections without the banner.
     const uk = meteoBoard(await london(), UK);

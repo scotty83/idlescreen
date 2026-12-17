@@ -6,7 +6,7 @@ import { isLaunched, isAdvancedHidden, normalizeConfig, encodeConfig, ART_CATS, 
 import { WIDGET_LABELS } from '../catalog.js';
 import { loadCache, markPendingEdit, applyConfig } from '../store.js';
 import { fetchJSON, NetError } from '../net.js';
-import { mintCode, redeemCode, codeFailureText } from '../setupcode.js';
+import { mintCode, redeemCode, codeFailureText, forgetRedeemedCode } from '../setupcode.js';
 import { fetchDailyBackdrop } from '../curated.js';
 import { TFL_LINES, TFL_MODES } from '../tfl-lines.js';
 import { WORKER_URL } from '../env.js';
@@ -44,7 +44,7 @@ const removeSurface = (el) => el.remove();
 registerSurface('screensaver preview', '.ss-preview', undefined, { layer: 60, close: removeSurface });
 registerSurface('display test', '.displaytest', undefined, { layer: 60, close: removeSurface });
 
-let state = null; // { cfg, root, section, stack }
+let state = null; // { cfg, root, section, stack, appliedCodes (the setup codes this draft took, codeKeypad) }
 
 export async function openSettings(cfg, { focus } = {}) {
   if (state) closeSettings();
@@ -214,7 +214,10 @@ export function hasUnsavedChanges() {
 // layout and widget changes. All this panel adds is which config, and taking
 // itself off the screen afterwards.
 async function saveAndClose() {
+  const applied = state.appliedCodes;
   await applyConfig(state.cfg);
+  // Saved: the codes this draft took are spent for good (setupcode.js).
+  for (const code of applied ?? []) forgetRedeemedCode(code);
   closeSettings();
 }
 
@@ -677,82 +680,111 @@ export function wrongKeypadText(keypad, decoded) {
   return `That code is not a Live Video code; photo codes go under Settings \u2192 ${where}.`;
 }
 
+// One entry on a 6-character code keypad, as a value: the characters typed,
+// whether a redemption is in flight (`busy`), and whether the code went in
+// (`done`). Pure, so the three keypads (Setup code, the photo panes, Live
+// Video) share one set of rules, and exported for the tests:
+//   - nothing moves while a code is being checked, so the code on the display
+//     is the one being redeemed and an edit cannot be overwritten by its result;
+//   - a completed code is redeemed once: the old pad kept its six characters
+//     after a success, so the next key press of any kind redeemed it again and
+//     put it back over whatever had been edited since;
+//   - after a success the next key starts a fresh entry, a character as its
+//     first character and backspace as an empty one.
+// Answers the same object when the key changes nothing.
+export function codeKey(entry, k) {
+  if (entry.busy) return entry;
+  if (entry.done) return { code: k === '\u232b' ? '' : k, busy: false, done: false };
+  if (k === '\u232b') return entry.code ? { ...entry, code: entry.code.slice(0, -1) } : entry;
+  if (entry.code.length >= 6) return entry;
+  return { ...entry, code: entry.code + k };
+}
+
+// What a keypad does with its keys. `show(code)` redraws the display, and
+// `apply(decoded)` takes a redeemed code into the draft, answering whether it
+// went in (true) or putting its own refusal on the status line (false). Bound
+// to the Settings session and the pane that built it: a result that comes back
+// after Settings closed or reopened, after another section (or the notes) took
+// the pane, or after this pane re-rendered under it (its Remove, say) is
+// dropped, so it can never land in a different draft or undo an edit made while
+// it was out. Nothing is lost by dropping it: setupcode.js remembers the code,
+// so typing it again applies it without the worker.
+function codeKeypad({ status, show, apply }) {
+  const session = state;
+  const nav = navToken;
+  let entry = { code: '', busy: false, done: false };
+  return async (k) => {
+    const next = codeKey(entry, k);
+    if (next === entry) return;
+    entry = next;
+    show(entry.code);
+    if (entry.code.length < 6 || entry.done) return;
+    const typed = entry.code;
+    entry = { ...entry, busy: true };
+    setStatus(status, 'Checking\u2026', 'busy');
+    let decoded = null;
+    let failure = null;
+    try {
+      decoded = await redeemCode(typed);
+    } catch (err) {
+      failure = err;
+    }
+    if (state !== session || navStale(nav) || !status.isConnected || entry.code !== typed) return;
+    const applied = !failure && apply(decoded);
+    if (failure) setStatus(status, codeFailureText(failure));
+    if (applied) {
+      entry = { code: typed, busy: false, done: true };
+      // Saving this draft is what spends the code for good (saveAndClose).
+      (session.appliedCodes ??= new Set()).add(typed);
+    } else {
+      entry = { code: '', busy: false, done: false };
+      show('');
+    }
+  };
+}
+
 // Reveals a 6-char code keypad that redeems a photos-only setup code and merges
 // it into the photo blocks. Shared by both photo panes; src is the pane to
 // re-render on success.
 function wirePhotoCodeEntry(src, status) {
-  const host = pane().querySelector('.photo-code');
-  let code = '';
-  const paint = () => {
-    host.innerHTML = `<output class="osk__display code__display--pin" aria-live="polite">${code.padEnd(6, '·')}</output>`
-      + qwertyKeypad('ABCDEFGHJKMNPQRSTVWXYZ0123456789', [],
-        '<button class="key osk__key osk__key--wide" data-key="⌫">⌫</button>', { back: false });
-    host.querySelectorAll('[data-key]').forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const k = btn.dataset.key;
-        if (k === '⌫') code = code.slice(0, -1);
-        else if (code.length < 6) code += k;
-        paint();
-        if (code.length === 6) {
-          setStatus(status, 'Checking…', 'busy');
-          try {
-            const decoded = await redeemCode(code);
-            if (decoded.scope !== 'photos') { setStatus(status, wrongKeypadText('photos', decoded)); code = ''; paint(); return; }
-            const changed = applyPhotosPatch(decoded.patch);
-            if (!changed.length) { setStatus(status, "That code didn't carry a usable photo link."); code = ''; paint(); return; }
-            renderPhotoPane(src);
-            setStatus(pane().querySelector('.code__status'), `Applied ${changed.join(' + ')} photos. Press Save to finish.`, 'good');
-          } catch (err) {
-            setStatus(status, codeFailureText(err));
-            code = '';
-            paint();
-          }
-        }
-      }));
-  };
-  pane().querySelector('[data-code-reveal]').addEventListener('click', (e) => {
-    e.currentTarget.hidden = true;
-    paint();
-    host.hidden = false;
-    host.scrollIntoView({ block: 'end' });
+  wireRevealedKeypad(status, (decoded) => {
+    if (decoded.scope !== 'photos') { setStatus(status, wrongKeypadText('photos', decoded)); return false; }
+    const changed = applyPhotosPatch(decoded.patch);
+    if (!changed.length) { setStatus(status, "That code didn't carry a usable photo link."); return false; }
+    renderPhotoPane(src);
+    setStatus(pane().querySelector('.code__status'), `Applied ${changed.join(' + ')} photos. Press Save to finish.`, 'good');
+    return true;
   });
 }
 
 // Reveals the 6-char keypad that redeems a video-only setup code ('~V~')
 // into cfg.iptv. Mirrors wirePhotoCodeEntry.
 function wireVideoCodeEntry(status) {
+  wireRevealedKeypad(status, (decoded) => {
+    if (decoded.scope !== 'video') { setStatus(status, wrongKeypadText('video', decoded)); return false; }
+    if (!decoded.patch.url) { setStatus(status, "That code didn't carry a usable stream link."); return false; }
+    state.cfg.iptv = { ...state.cfg.iptv, ...decoded.patch };
+    renderIptv();
+    setStatus(pane().querySelector('.code__status'), 'Applied the stream. Press Save to finish.', 'good');
+    return true;
+  });
+}
+
+// The photo and video panes keep their keypad behind Enter code, and redraw it
+// whole on every key (the display sits inside the keypad host).
+function wireRevealedKeypad(status, apply) {
   const host = pane().querySelector('.photo-code');
-  let code = '';
-  const paint = () => {
+  const paint = (code) => {
     host.innerHTML = `<output class="osk__display code__display--pin" aria-live="polite">${code.padEnd(6, '\u00b7')}</output>`
       + qwertyKeypad('ABCDEFGHJKMNPQRSTVWXYZ0123456789', [],
         '<button class="key osk__key osk__key--wide" data-key="\u232b">\u232b</button>', { back: false });
     host.querySelectorAll('[data-key]').forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        const k = btn.dataset.key;
-        if (k === '\u232b') code = code.slice(0, -1);
-        else if (code.length < 6) code += k;
-        paint();
-        if (code.length === 6) {
-          setStatus(status, 'Checking\u2026', 'busy');
-          try {
-            const decoded = await redeemCode(code);
-            if (decoded.scope !== 'video') { setStatus(status, wrongKeypadText('video', decoded)); code = ''; paint(); return; }
-            if (!decoded.patch.url) { setStatus(status, "That code didn't carry a usable stream link."); code = ''; paint(); return; }
-            state.cfg.iptv = { ...state.cfg.iptv, ...decoded.patch };
-            renderIptv();
-            setStatus(pane().querySelector('.code__status'), 'Applied the stream. Press Save to finish.', 'good');
-          } catch (err) {
-            setStatus(status, codeFailureText(err));
-            code = '';
-            paint();
-          }
-        }
-      }));
+      btn.addEventListener('click', () => press(btn.dataset.key)));
   };
+  const press = codeKeypad({ status, show: paint, apply });
   pane().querySelector('[data-code-reveal]').addEventListener('click', (e) => {
     e.currentTarget.hidden = true;
-    paint();
+    paint('');
     host.hidden = false;
     host.scrollIntoView({ block: 'end' });
   });
@@ -1886,47 +1918,36 @@ function renderCode() {
     <button class="btn" data-qr>Show QR of current config</button>
     <div class="qr"></div>
     <p class="pane__hint">Setting up a non-touch device? Scan the QR code, click through the options to get a pre-configured <b>signage URL</b>.</p>`;
-  let code = '';
   const display = pane().querySelector('.code__display');
   const status = pane().querySelector('.code__status');
-  pane().querySelectorAll('[data-key]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      const k = btn.dataset.key;
-      if (k === '⌫') code = code.slice(0, -1);
-      else if (code.length < 6) code += k;
-      display.textContent = code.padEnd(6, '·');
-      if (code.length === 6) {
-        setStatus(status, 'Checking…', 'busy');
-        try {
-          const decoded = await redeemCode(code);
-          if (decoded.scope === 'photos') {
-            // A photos-only code merges just the photo blocks (Settings → Photos
-            // is the home for these, but redeeming here shouldn't dead-end).
-            const changed = applyPhotosPatch(decoded.patch);
-            if (changed.length) setStatus(status, `Applied ${changed.join(' + ')} photos. Press Save to finish.`, 'good');
-            else setStatus(status, "That code didn't carry a usable photo link.");
-          } else if (decoded.scope === 'video') {
-            if (decoded.patch.url) {
-              state.cfg.iptv = { ...state.cfg.iptv, ...decoded.patch };
-              setStatus(status, 'Applied the Live Video stream. Press Save to finish.', 'good');
-            } else {
-              setStatus(status, "That code didn't carry a usable stream link.");
-            }
-          } else {
-            state.cfg = decoded.cfg;
-            setStatus(status, 'Applied! Review the other sections, then press Save.', 'good');
-          }
-        } catch (err) {
-          // Only a real 404 means the code is wrong; anything else is the
-          // network or the service, and minting a fresh code won't help.
-          // setupcode.js owns that reading now, for all three keypads.
-          setStatus(status, codeFailureText(err));
-          code = '';
-          display.textContent = '······';
-        }
+  const press = codeKeypad({
+    status,
+    show: (code) => { display.textContent = code.padEnd(6, '·'); },
+    apply: (decoded) => {
+      if (decoded.scope === 'photos') {
+        // A photos-only code merges just the photo blocks (Settings → Photos
+        // is the home for these, but redeeming here shouldn't dead-end).
+        const changed = applyPhotosPatch(decoded.patch);
+        if (!changed.length) { setStatus(status, "That code didn't carry a usable photo link."); return false; }
+        setStatus(status, `Applied ${changed.join(' + ')} photos. Press Save to finish.`, 'good');
+        return true;
       }
-    }),
-  );
+      if (decoded.scope === 'video') {
+        if (!decoded.patch.url) { setStatus(status, "That code didn't carry a usable stream link."); return false; }
+        state.cfg.iptv = { ...state.cfg.iptv, ...decoded.patch };
+        setStatus(status, 'Applied the Live Video stream. Press Save to finish.', 'good');
+        return true;
+      }
+      state.cfg = decoded.cfg;
+      setStatus(status, 'Applied! Review the other sections, then press Save.', 'good');
+      return true;
+    },
+  });
+  // Only a real 404 means the code is wrong; anything else is the network or
+  // the service, and minting a fresh code won't help. setupcode.js owns that
+  // reading, for all three keypads (codeKeypad puts it on the status line).
+  pane().querySelectorAll('[data-key]').forEach((btn) =>
+    btn.addEventListener('click', () => press(btn.dataset.key)));
   pane().querySelector('[data-qr]').addEventListener('click', async () => {
     const { default: qrcode } = await import('../vendor/qrcode.js');
     const encoded = await encodeConfig(normalizeConfig(state.cfg));

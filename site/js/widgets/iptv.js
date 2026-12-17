@@ -8,6 +8,7 @@ import { setupPrompt, escapeHtml } from '../util.js';
 import { setCardNote } from '../card.js';
 import { isAmbient } from '../screensaver.js';
 import { registerSurface } from '../surfaces.js';
+import { surfaceOwnsTap } from '../expand.js';
 
 // whileAmbient: the runtime stops drawing cards behind the screensaver
 // (runplan.js), but this card's render is the thing that tears the stream down
@@ -116,6 +117,22 @@ function exitFull(m, _el) {
   m.wrap.classList.remove('iptv--full'); // in place, so nothing to reparent back
 }
 
+// Stop the player and let go of the stream. The generation moves first, so
+// anything the old player still has to say (an hls.js error, the <video>'s own
+// error event as it empties) is about a player that no longer counts, and
+// cannot open a second error or a second retry. hls.js detaches the media
+// itself; a progressive stream is a connection the <video> holds for as long as
+// it has a src, which a detached element otherwise keeps until it is collected.
+function releasePlayer(m) {
+  m.gen++; // invalidates any in-flight async attach, and the old player's events
+  try { m.hls?.destroy(); } catch { /* already torn down */ }
+  m.hls = null;
+  if (m.video) {
+    m.video.removeAttribute('src');
+    try { m.video.load(); } catch { /* nothing left to release */ }
+  }
+}
+
 function destroyMount(el) {
   const m = mounts.get(el);
   if (!m) return;
@@ -126,8 +143,7 @@ function destroyMount(el) {
   }
   clearTimeout(m.retryTimer);
   m.ro?.disconnect();
-  m.gen++; // invalidates any in-flight async attach
-  try { m.hls?.destroy(); } catch { /* already torn down */ }
+  releasePlayer(m);
   mounts.delete(el);
 }
 
@@ -135,9 +151,13 @@ function sweep() {
   for (const el of [...mounts.keys()]) if (!el.isConnected) destroyMount(el);
 }
 
+// The player is torn down with the message, not left running behind it, and
+// there is one retry at a time: an error while one is waiting replaces it.
 function showError(el, m, msg) {
+  releasePlayer(m);
   el.innerHTML = `<div class="empty">${msg}</div>`;
   // Live feeds drop and come back; signage should self-heal unattended.
+  clearTimeout(m.retryTimer);
   m.retryTimer = setTimeout(() => {
     if (el.isConnected && mounts.get(el) === m) {
       destroyMount(el);
@@ -183,6 +203,7 @@ function mountFrame(el, url) {
   }
   const btn = el.querySelector('.iptv__expand');
   btn.addEventListener('click', () => {
+    if (!m.full && surfaceOwnsTap()) return; // another view's dismissal, not a tap here
     m.full = !m.full;
     wrap.classList.toggle('iptv--full', m.full);
     btn.innerHTML = m.full ? COLLAPSE_ICON : EXPAND_ICON;
@@ -207,10 +228,14 @@ function mount(el, url) {
   const m = { url, hls: null, video, wrap, retryTimer: 0, gen: 0, full: false };
   mounts.set(el, m);
   // Tap in for full screen (with the mute control), tap the video to leave.
+  // Going in asks what every card tap asks (expand.js surfaceOwnsTap): the tap
+  // that closed another full-screen view, retargeted onto this card once that
+  // view was gone, is not a tap here. Coming out is never asked, since this
+  // view is itself one of the surfaces that question sees.
   wrap.addEventListener('click', (ev) => {
     if (ev.target.closest('.iptv__mute')) return;
     if (m.full) exitFull(m, el);
-    else enterFull(m);
+    else if (!surfaceOwnsTap()) enterFull(m);
   });
   const gen = m.gen;
 

@@ -185,6 +185,21 @@ describe('a code this board already redeemed', () => {
     await redeemCode('ZZZZZZ').then(() => null, (e) => e);
     expect((await redeemCode('AAAAAA')).scope).toBe('photos');
   });
+  // Saving a draft that took a code forgets that code (Settings' saveAndClose),
+  // and only that code: if another one has been redeemed since, it stays.
+  it('forgets a named code only while it is the one remembered', async () => {
+    vi.stubGlobal('fetch', answers(200, { cfg: await encodePhotosCode({ icloud: 'B0xYzabc123' }) }));
+    await redeemCode('AAAAAA');
+    await redeemCode('BBBBBB');
+    forgetRedeemedCode('AAAAAA'); // not the remembered one: nothing changes
+    const gone = answers(404);
+    vi.stubGlobal('fetch', gone);
+    expect((await redeemCode('BBBBBB')).scope).toBe('photos');
+    expect(gone).not.toHaveBeenCalled();
+    forgetRedeemedCode('BBBBBB');
+    expect(await redeemCode('BBBBBB').then(() => null, (e) => e.kind)).toBe('not_found');
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the sentence a failure gets', () => {

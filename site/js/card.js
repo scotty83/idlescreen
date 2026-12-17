@@ -15,6 +15,10 @@
 // walks .closest('.card') from a body element to reach exactly this article.
 
 import { fmtClock } from './util.js';
+// expand.js imports this module back (markExpandable). The ring is safe because
+// neither side calls the other while loading: surfaceOwnsTap is read only when
+// a card is tapped. Keep it that way; a module-scope call across it throws.
+import { surfaceOwnsTap } from './expand.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -53,6 +57,9 @@ export function buildCard(mod) {
 // article, not a live route into the settings pane.
 function wireSetupTap(card) {
   card.addEventListener('click', async () => {
+    // The tap that closed a full-screen view is not a tap on the prompt the
+    // browser retargets it onto (expand.js surfaceOwnsTap).
+    if (surfaceOwnsTap()) return;
     // Retired-card prompt: straight into edit mode to swap the widget.
     if (card.querySelector('[data-edit]')) { $('#edit').click(); return; }
     const prompt = card.querySelector('[data-setup]');
@@ -123,6 +130,11 @@ export function markStale(card, cachedAtSec) {
     // the transit schedule times in the card body).
     stamp.textContent = `as of ${fmtClock(cachedAtSec, readConfig()?.clock24)}`;
     stamp.hidden = false;
+  } else {
+    // No time to give: the card is dimmed with no stamp, rather than under an
+    // earlier payload's "as of" that is not this one's.
+    stamp.textContent = '';
+    stamp.hidden = true;
   }
 }
 

@@ -466,6 +466,30 @@ describe('a long-running photo screensaver renews its signed URLs', () => {
     expect(shownSource()).toBe('landscapes');
   });
 
+  // The list's age cannot know that a fresh list's links died, and neither can
+  // the browser's HTTP cache, so the renewal says why it is asking: forced by a
+  // picture that would not load, or not (the TTL). The boot script fetches a
+  // forced one whatever its age, past the cache (photos-manifest.js).
+  it('tells the source a renewal is forced by a dead picture, and a timed one is not', async () => {
+    vi.setSystemTime(new Date(2026, 7, 11, 22, 0));
+    const asked = [];
+    initScreensaver({
+      photos: async (src, opts) => { asked.push(Boolean(opts?.force)); return asked.length === 1 ? v1 : v2; },
+      backdrops: async () => [],
+    });
+    setMode('ambient', PHOTOS_CFG);
+    await flush();
+    await vi.advanceTimersByTimeAsync(21 * 60 * 1000);
+    setMode('ambient', PHOTOS_CFG); // past the TTL: a timed renewal
+    await flush();
+    expect(asked).toEqual([false, false]);
+
+    isDead = (v) => v.includes('-v2');
+    await vi.advanceTimersByTimeAsync(30 * 60 * 1000); // the next advance meets a dead link
+    await flush();
+    expect(asked[2]).toBe(true);
+  });
+
   it('a running slideshow keeps its picture through a renewal that fails', async () => {
     vi.setSystemTime(new Date(2026, 7, 11, 22, 0));
     let call = 0;
@@ -952,6 +976,20 @@ describe('the backdrop renews its expiring links', () => {
     await flush();
     expect(asks).toBe(2);
     expect(bgOf($('#backdrop'))).toContain('fresh');
+  });
+
+  it('forces the renewal a dead backdrop link asked for, and only that one', async () => {
+    vi.setSystemTime(new Date(2026, 7, 11, 22, 0));
+    const asked = [];
+    const fresh = BACKDROPS.map((b) => ({ ...b, img: b.img.replace('/b', '/fresh-b') }));
+    initScreensaver({ photos: async () => PHOTOS, backdrops: async (opts) => { asked.push(Boolean(opts?.force)); return asked.length === 1 ? BACKDROPS : fresh; } });
+    isDead = (v) => !v.includes('fresh');
+    setMode('ambient', CLOCK);
+    await flush();
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    setMode('ambient', CLOCK);
+    await flush();
+    expect(asked).toEqual([false, true]); // the first list, then the one its dead link forced
   });
 
   it('a swipe onto a dead backdrop rises again on the picture it had', async () => {

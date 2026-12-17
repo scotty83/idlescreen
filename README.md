@@ -564,7 +564,8 @@ Actions workflow, `.github/workflows/test.yml`, does the rest:
   worker bundle changed** since the previous `ci` run on `main`, because
   the API worker changes far less often than the site. The bundle is `worker/`
   plus the site modules the worker imports (`site/js/gtfs.js`,
-  `site/js/espn-scores.js`) and `package.json` with `package-lock.json`;
+  `site/js/espn-scores.js`, `site/js/alert-rank.js`) and `package.json` with
+  `package-lock.json`;
   `tools/worker-changed.js` holds that list and makes the call, and anything
   doubtful (the previous run was not green, a failed lookup, a git error)
   deploys. So a worker change whose push failed still ships with the push that

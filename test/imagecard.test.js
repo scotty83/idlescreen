@@ -6,7 +6,10 @@
 // undecoded bitmap on the glass and must not rebuild the <img> for a photo that
 // has not changed.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderImageCard, clearImageCard, loadImage, CARD_FADE_MS, openImageViewer, SWIPE_OUT_MS } from '../site/js/imageshow.js';
+import {
+  renderImageCard, clearImageCard, loadImage, CARD_FADE_MS, openImageViewer, SWIPE_OUT_MS,
+  VIEWER_TRIES, VIEWER_LOAD_MS, swipeFadeThrough, cancelSwipeFade,
+} from '../site/js/imageshow.js';
 import * as art from '../site/js/widgets/art.js';
 import * as landscapes from '../site/js/widgets/landscapes.js';
 import * as apod from '../site/js/widgets/apod.js';
@@ -763,6 +766,22 @@ describe('the photo viewer: a late swipe cannot overwrite a newer one', () => {
     vi.useRealTimers();
   });
 
+  it('next, back, next in quick succession lands one picture on, not two', async () => {
+    vi.useFakeTimers();
+    document.querySelector('#art-viewer')?.remove();
+    const list = ['One', 'Two', 'Three'].map((title, i) => ({ img: `https://x.test/r${i + 1}.jpg`, title }));
+    openImageViewer(list[0], CFG, { list });
+    const viewer = document.querySelector('#art-viewer');
+    const img = viewer.querySelector('.art-viewer__img');
+    pending = [];
+    for (const dir of [1, -1, 1]) { swipe(viewer, dir); await vi.advanceTimersByTimeAsync(100); }
+    for (const d of pending.splice(0)) d.resolve();
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+    expect(img.getAttribute('src')).toBe('https://x.test/r2.jpg');
+    document.querySelector('#art-viewer')?.remove();
+    vi.useRealTimers();
+  });
+
   it('a swipe still decoding when the viewer reopens cannot caption the new album', async () => {
     // Reopen rebuilds the <img>, so an orphaned swipe's src write lands on a
     // detached element harmlessly — but its CAPTION write targets the live
@@ -791,6 +810,120 @@ describe('the photo viewer: a late swipe cannot overwrite a newer one', () => {
 
     document.querySelector('#art-viewer')?.remove();
     vi.useRealTimers();
+  });
+});
+
+// A swipe used to swap in whatever its decode produced, so a signed link that
+// expired while the viewer sat open put a broken picture on the glass under a
+// caption for it, and a request that never answered left the viewer dark for
+// good. It now looks for a picture that loads, a bounded number of steps on and
+// within a bounded wait, and otherwise rises again on the picture it had.
+describe('the photo viewer: a swipe lands on a picture that loads', () => {
+  const list = [
+    { img: 'https://x.test/w1.jpg', title: 'One' },
+    { img: 'https://x.test/w2.jpg', title: 'Two' },
+    { img: 'https://x.test/w3.jpg', title: 'Three' },
+    { img: 'https://x.test/w4.jpg', title: 'Four' },
+    { img: 'https://x.test/w5.jpg', title: 'Five' },
+  ];
+  const swipeNext = (viewer) => {
+    viewer.dispatchEvent(new PointerEvent('pointerdown', { clientX: 300, bubbles: true }));
+    viewer.dispatchEvent(new PointerEvent('pointerup', { clientX: 100, bubbles: true }));
+  };
+  // Answer the pending decode for `match` (loadImage sets src before decode()).
+  const answer = async (match, how = 'resolve') => {
+    const i = pending.findIndex((d) => String(d.img.src ?? '').includes(match));
+    if (i < 0) throw new Error(`no pending decode for ${match}`);
+    const [d] = pending.splice(i, 1);
+    if (how === 'resolve') d.resolve(); else d.reject(new Error('decode failed'));
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const tried = () => pending.map((d) => String(d.img.src).split('/').pop());
+  let viewer;
+  let img;
+  const caption = () => viewer.querySelector('.slide-caption__title')?.textContent ?? '';
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    document.querySelector('#art-viewer')?.remove();
+    openImageViewer(list[0], CFG, { list });
+    viewer = document.querySelector('#art-viewer');
+    img = viewer.querySelector('.art-viewer__img');
+    pending = []; // the neighbors warmed at open
+  });
+  afterEach(() => {
+    document.querySelector('#art-viewer')?.remove();
+  });
+
+  it('passes over a picture that will not load and captions the one it lands on', async () => {
+    swipeNext(viewer);
+    await answer('w2.jpg', 'reject'); // an expired link
+    await answer('w3.jpg');
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+    expect(img.getAttribute('src')).toBe('https://x.test/w3.jpg');
+    expect(caption()).toBe('Three');
+    expect(img.style.opacity).toBe('');
+
+    // The next swipe goes on from the picture showing.
+    pending = [];
+    swipeNext(viewer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tried()).toEqual(['w4.jpg']);
+  });
+
+  it(`tries ${VIEWER_TRIES} pictures at most, then rises again on the one it had`, async () => {
+    swipeNext(viewer);
+    for (const n of [2, 3, 4]) await answer(`w${n}.jpg`, 'reject');
+    expect(tried()).toEqual([]); // the fifth is never asked for
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+    expect(img.getAttribute('src')).toBe('https://x.test/w1.jpg');
+    expect(caption()).toBe('One');
+    expect(img.style.opacity).toBe('');
+    expect(VIEWER_TRIES).toBe(3);
+  });
+
+  it('gives up on a request that never answers, and ignores it when it finally does', async () => {
+    swipeNext(viewer);
+    await vi.advanceTimersByTimeAsync(VIEWER_LOAD_MS + SWIPE_OUT_MS + 50);
+    expect(img.getAttribute('src')).toBe('https://x.test/w1.jpg');
+    expect(img.style.opacity).toBe(''); // not left dark
+    expect(caption()).toBe('One');
+    expect(VIEWER_LOAD_MS).toBe(10 * 1000);
+
+    for (const d of pending.splice(0)) d.resolve(); // the stalled decode, much too late
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+    expect(img.getAttribute('src')).toBe('https://x.test/w1.jpg');
+    expect(caption()).toBe('One');
+  });
+});
+
+// The rise hands the element's transition back 650 ms after it starts. That
+// timer was not tracked, so a second swipe inside it lost its fade-out halfway:
+// the stale timer cleared the new transition and the picture cut to dark.
+describe('swipeFadeThrough: a newer swipe keeps its own fade', () => {
+  it('clears the previous rise before it starts', async () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    swipeFadeThrough(el, Promise.resolve(), () => {});
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 30); // landed, rising
+    expect(el.style.transition).toContain('600ms');
+    await vi.advanceTimersByTimeAsync(100);
+    swipeFadeThrough(el, new Promise(() => {}), () => {}); // the next swipe, mid-rise
+    expect(el.style.transition).toContain(`${SWIPE_OUT_MS}ms`);
+    await vi.advanceTimersByTimeAsync(700); // past where the old rise would have ended
+    expect(el.style.transition).toContain(`${SWIPE_OUT_MS}ms`);
+    expect(el.style.opacity).toBe('0');
+  });
+
+  it('cancelSwipeFade clears a rise in progress too', async () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    swipeFadeThrough(el, Promise.resolve(), () => {});
+    await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 30);
+    cancelSwipeFade(el);
+    el.style.transition = 'opacity 2s'; // the owner's own transition, set after the cancel
+    await vi.advanceTimersByTimeAsync(700);
+    expect(el.style.transition).toBe('opacity 2s');
   });
 });
 
