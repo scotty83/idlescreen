@@ -3,6 +3,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { openEditMode } from '../site/js/edit.js';
+import { RETRY_PAUSE_MS } from '../site/js/savebutton.js';
 import { WIDGET_IDS, WIDGET_GROUPS, isRetired, isAddable } from '../site/js/config.js';
 import { writeProbe, spotKey } from '../site/js/surf-gate.js';
 import { installLocalStorage } from './stubs/localstorage.js';
@@ -100,6 +101,61 @@ describe('openEditMode', () => {
     root.querySelector('[data-cancel]').click();
     expect(onCancel).toHaveBeenCalled();
     expect(root.innerHTML).toBe('');
+  });
+
+  it('keeps the editor and the new layout when the save fails, and saves them on Try again', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const onDone = vi.fn().mockRejectedValueOnce(new Error('quota')).mockRejectedValueOnce(new Error('quota')).mockResolvedValue();
+      const editor = openEditMode(CFG, { root, cellSize: { w: 100, h: 100 }, onDone });
+      editor._test.move('aqi', 10, 6);
+      const done = root.querySelector('[data-done]');
+      done.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(root.querySelector('.savefail').textContent).toBe("Couldn't save. Your changes are still here.");
+      expect(done.textContent).toBe('Try again');
+      expect(editor.layout().find((r) => r.id === 'aqi')).toMatchObject({ x: 10, y: 6 });
+
+      // Still failing: the message blinks off, then says it again, once.
+      done.click();
+      expect(root.querySelector('.savefail').style.visibility).toBe('hidden');
+      done.click(); // an impatient second tap is the same attempt
+      await vi.advanceTimersByTimeAsync(RETRY_PAUSE_MS);
+      expect(onDone).toHaveBeenCalledTimes(2);
+      expect(root.querySelectorAll('.savefail')).toHaveLength(1);
+      expect(root.querySelector('.savefail').style.visibility).toBe('');
+
+      editor._test.move('aqi', 8, 6); // editing on is allowed, and is what gets saved
+      done.click();
+      await vi.advanceTimersByTimeAsync(RETRY_PAUSE_MS);
+      expect(onDone).toHaveBeenLastCalledWith(
+        expect.arrayContaining([expect.objectContaining({ id: 'aqi', x: 8, y: 6 })]),
+      );
+      expect(root.innerHTML).toBe('');
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('Cancel during a retry drops the save', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const onDone = vi.fn().mockRejectedValue(new Error('quota'));
+      openEditMode(CFG, { root, cellSize: { w: 100, h: 100 }, onDone });
+      root.querySelector('[data-done]').click();
+      await vi.advanceTimersByTimeAsync(0);
+      root.querySelector('[data-done]').click();
+      root.querySelector('[data-cancel]').click();
+      await vi.advanceTimersByTimeAsync(RETRY_PAUSE_MS);
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(root.innerHTML).toBe('');
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 
   it('moves a widget through a pointer drag sequence with live placeholder', () => {

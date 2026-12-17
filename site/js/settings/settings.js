@@ -4,7 +4,8 @@
 
 import { isLaunched, isAdvancedHidden, normalizeConfig, encodeConfig, ART_CATS, NJT_LINES, CURATED_SOURCES } from '../config.js';
 import { WIDGET_LABELS } from '../catalog.js';
-import { loadCache, markPendingEdit, applyConfig } from '../store.js';
+import { loadCache, markPendingEdit, takePendingEdit, applyConfig } from '../store.js';
+import { saveButton } from '../savebutton.js';
 import { fetchJSON, NetError } from '../net.js';
 import { mintCode, redeemCode, codeFailureText, forgetRedeemedCode } from '../setupcode.js';
 import { fetchDailyBackdrop } from '../curated.js';
@@ -76,7 +77,10 @@ export async function openSettings(cfg, { focus } = {}) {
       <section class="settings__pane"></section>
     </div>`;
   state.root.querySelector('.settings__close').addEventListener('click', closeSettings);
-  state.root.querySelector('.settings__save').addEventListener('click', saveAndClose);
+  const save = state.root.querySelector('.settings__save');
+  state.attemptSave = saveButton(save);
+  // Wrapped: the click event must not arrive as saveAndClose's options.
+  save.addEventListener('click', () => saveAndClose());
   state.root.querySelector('[data-whatsnew]').addEventListener('click', openWhatsNew);
   attachScrollIndicator(state.root.querySelector('.settings__nav'), state.root.querySelector('.settings__rail'), 8);
   attachScrollIndicator(state.root.querySelector('.settings__pane'), state.root.querySelector('.settings'), 14);
@@ -170,6 +174,9 @@ function attachScrollIndicator(scrollEl, host, right) {
   // (attributes; transitionend re-measures once the height settles).
   new MutationObserver(update).observe(scrollEl, { childList: true, subtree: true, attributes: true });
   scrollEl.addEventListener('transitionend', update, { passive: true });
+  // The list can also be squeezed from outside: the failed-save message makes
+  // the footer under the nav taller.
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(update).observe(scrollEl);
   update();
   const addSquish = (amount) => {
     squish = Math.min(48, squish + amount);
@@ -212,13 +219,34 @@ export function hasUnsavedChanges() {
 // What "saving" means is store.js's applyConfig, in full: the fresh timestamp,
 // the write, and the reload that is still the simplest correct way to apply
 // layout and widget changes. All this panel adds is which config, and taking
-// itself off the screen afterwards.
-async function saveAndClose() {
-  const applied = state.appliedCodes;
-  await applyConfig(state.cfg);
+// itself off the screen afterwards. A save that fails leaves the panel up with
+// every change in it, and says so above the button (savebutton.js).
+//
+// `thenEdit` is the Widgets pane's way through to the layout editor. It is kept
+// after a failure so Try again still ends up where the person was going, and
+// read when the write starts, so asking for the editor during a retry counts.
+async function saveAndClose({ thenEdit = state.thenEdit ?? false } = {}) {
+  const draft = state;
+  draft.thenEdit = thenEdit;
+  let codes = [];
+  const saved = await draft.attemptSave(async () => {
+    const { thenEdit } = draft;
+    // The codes in THIS write; one accepted while it runs is not in it.
+    codes = [...(draft.appliedCodes ?? [])];
+    if (thenEdit) markPendingEdit();
+    try {
+      await applyConfig(draft.cfg);
+    } catch (err) {
+      // Nothing reloads now, so the mark must not outlive this attempt and
+      // open the editor on some later, unrelated reload.
+      if (thenEdit) takePendingEdit();
+      throw err;
+    }
+  });
+  if (!saved) return;
   // Saved: the codes this draft took are spent for good (setupcode.js).
-  for (const code of applied ?? []) forgetRedeemedCode(code);
-  closeSettings();
+  for (const code of codes) forgetRedeemedCode(code);
+  if (state === draft) closeSettings();
 }
 
 // Collapsible nav model: pinned items + collapsible category groups (one open
@@ -446,8 +474,7 @@ async function enterEditMode() {
     document.querySelector('#edit')?.click();
     return;
   }
-  markPendingEdit();
-  await saveAndClose();
+  await saveAndClose({ thenEdit: true });
 }
 
 /* ---------- shared: the switch ---------- */

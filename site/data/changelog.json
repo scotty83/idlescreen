@@ -9,6 +9,10 @@
       {
         "lead": "F1 and NYC Ferry are back",
         "text": "Both cards had stopped showing data. NYC Ferry now also lists sailings up to about three hours ahead."
+      },
+      {
+        "lead": "Alerts and photos",
+        "text": "The Subway card now puts the most serious alert first, and tapping it shows more alerts for each line. Weather warnings disappear once they end. Full-screen photos skip any that won't load."
       }
     ]
   },

@@ -5,6 +5,7 @@
 // (green = will commit, red = unsolvable) and neighbor blocks preview their
 // pushed positions live. The drag ghost moves via transform only.
 
+import { saveButton } from './savebutton.js';
 import { GRID, MIN_SIZE, MAX_SIZE, minAlternatives, firstFit, firstFitAny, placeWithPush, contentMaxH } from './layout.js';
 import { capacityLabel } from './capacity.js';
 import { WIDGET_GROUPS, isAddable } from './config.js';
@@ -410,10 +411,12 @@ export function openEditMode(cfg, { root, onDone, onCancel, cellSize } = {}) {
     tog.querySelector('.edit-tray__caret').textContent = open ? '▾' : '▸';
   });
 
-  root.querySelector('[data-done]').addEventListener('click', () => {
-    const result = layout;
-    destroy();
-    onDone?.(result);
+  // The editor stays up until the save has happened: closing first meant a
+  // failed save took the new layout with it (savebutton.js).
+  const done = root.querySelector('[data-done]');
+  const attemptSave = saveButton(done);
+  done.addEventListener('click', async () => {
+    if (await attemptSave(() => onDone?.(layout)) && done.isConnected) destroy();
   });
   root.querySelector('[data-cancel]').addEventListener('click', () => {
     destroy();

@@ -1488,6 +1488,48 @@ describe('Settings → Widgets (hand-off to edit mode)', () => {
     expect(takePendingEdit()).toBe(true);
     reload.mockRestore();
   });
+
+  it('a save that fails keeps Settings and the draft, and Try again finishes the same trip', async () => {
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const saved = new Map();
+    let full = true;
+    vi.stubGlobal('localStorage', {
+      length: 0,
+      key: () => null,
+      getItem: (k) => saved.get(k) ?? null,
+      setItem: (k, v) => { if (full) throw new Error('quota'); saved.set(k, v); },
+      removeItem: (k) => saved.delete(k),
+    });
+    try {
+      await open();
+      nav('display');
+      await settle();
+      const was = document.querySelector('.seg.is-active').dataset.set;
+      [...document.querySelectorAll('.seg')].find((s) => s.dataset.set !== was).click();
+      await settle();
+      nav('widgets');
+      await settle();
+      pane().querySelector('[data-open-edit]').click();
+      await until(() => expect(document.querySelector('.settings__railfoot .savefail')).not.toBeNull());
+      const save = document.querySelector('.settings__save');
+      expect(save.textContent).toBe('Try again');
+      expect(hasUnsavedChanges()).toBe(true);
+      expect(reload).not.toHaveBeenCalled();
+      expect(takePendingEdit()).toBe(false); // no reload came, so nothing may open the editor later
+
+      full = false;
+      save.click();
+      await until(() => expect(document.querySelector('.settings')).toBeNull());
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(saved.has('sgn.cfg')).toBe(true);
+      expect(takePendingEdit()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      reload.mockRestore();
+      quiet.mockRestore();
+    }
+  });
 });
 
 // The Check key on the follow panes. Substack used to answer every failure with

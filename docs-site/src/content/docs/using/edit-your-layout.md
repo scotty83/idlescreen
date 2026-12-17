@@ -37,3 +37,7 @@ Larger groups fold into drawers to keep the tray compact.
 
 **Done** saves the layout to the board. **Cancel** puts everything back the
 way it was, no matter how much you moved.
+
+If the board can't save, the editor stays open with your changes and shows
+"Couldn't save" above the buttons. Tap **Try again** to save once more.
+Settings does the same when you tap **Save**.
