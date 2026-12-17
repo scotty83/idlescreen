@@ -3,6 +3,8 @@ import { describe, it, expect } from 'vitest';
 import { logoUrl } from '../site/js/widgets/sports.js';
 import { mapTeamSummary, digestSchedule, pickLogo, LEAGUE_PATHS } from '../worker/src/sports.js';
 import { mapPosts } from '../site/js/widgets/posts.js';
+import { fetchHeadlines } from '../site/js/widgets/newscore.js';
+import { fetchData as substackFetch } from '../site/js/widgets/substack.js';
 import { parseRss, mergeNews, ageLabel } from '../site/js/widgets/news.js';
 import { renderHeadlines } from '../site/js/widgets/newscore.js';
 
@@ -333,6 +335,53 @@ describe('mergeNews non-ASCII dedupe', () => {
     const items = ['🔥', '🎉🎉', 'こんにちは世界', 'Привет мир', 'Hello world'].map((t, i) => ({ title: t, t: 1000 - i, source: 'x' }));
     const out = mergeNews([items], 2000);
     expect(out).toHaveLength(5);
+  });
+});
+
+describe('old stories say so (feedAge)', () => {
+  const xml = (title) => `<rss><channel><item><title>${title}</title><link>https://x.test/${title}</link><pubDate>Tue, 15 Dec 2026 12:00:00 GMT</pubDate></item></channel></rss>`;
+  const SRC = Object.fromEntries(['a', 'b', 'c'].map((id) => [id, [id, id.toUpperCase(), 'proxy', id, 'x']]));
+  const net = (answers) => ({
+    fetchJSON: async (url) => {
+      const a = answers[url.split('/').pop()];
+      if (!a) throw new Error('down');
+      return a;
+    },
+  });
+  const get = (answers, ids = ['a', 'b']) => fetchHeadlines(ids, SRC, net(answers));
+
+  it('marks the card when every source with stories is old, as of the newest of them', async () => {
+    const vm = await get({
+      a: { xml: xml('One'), stale: true, updatedAt: 1000 }, b: { xml: xml('Two'), stale: true, updatedAt: 2000 },
+    });
+    expect(vm).toMatchObject({ stale: true, updatedAt: 2000 });
+    expect(vm.items).toHaveLength(2);
+  });
+  it('leaves a card with one current source alone', async () => {
+    const vm = await get({ a: { xml: xml('One'), stale: true, updatedAt: 1000 }, b: { xml: xml('Two'), stale: false, updatedAt: 2000 } });
+    expect(Object.keys(vm).sort()).toEqual(['items', 'nowMs']);
+  });
+  it('counts neither a source that is down nor a current one with no stories', async () => {
+    const vm = await get({ a: { xml: xml('One'), stale: true, updatedAt: 1000 }, b: { xml: '', stale: false, updatedAt: 2000 } }, ['a', 'b', 'c']);
+    expect(vm).toMatchObject({ stale: true, updatedAt: 1000 });
+  });
+  it('asks only the sources whose stories are on the card, not ones filtered or deduplicated away', async () => {
+    const answers = { a: { xml: xml('Mets'), stale: true, updatedAt: 1000 }, b: { xml: xml('Yankees'), stale: false, updatedAt: 2000 } };
+    const mets = await fetchHeadlines(['a', 'b'], SRC, net(answers), { filter: (i) => i.title === 'Mets' });
+    expect(mets).toMatchObject({ stale: true, updatedAt: 1000 });
+    // Nothing left to show: the current source did say so just now.
+    const none = await fetchHeadlines(['a', 'b'], SRC, net(answers), { filter: () => false });
+    expect(none.items).toEqual([]);
+    expect(none.stale).toBeUndefined();
+  });
+  it('does the same for Substack, whose worker route serves its last good copy', async () => {
+    const digest = (stale, updatedAt) => ({ posts: [{ title: `P${updatedAt}`, t: 1_797_000_000, url: '', subtitle: '' }], stale, updatedAt });
+    const run = (one, two) => substackFetch(
+      { substack: { pubs: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }] } },
+      { fetchJSON: async (url) => (url.endsWith('=one') ? one : two) },
+    );
+    expect(await run(digest(true, 10), digest(true, 20))).toMatchObject({ stale: true, updatedAt: 20 });
+    expect((await run(digest(true, 10), digest(false, 20))).stale).toBeUndefined();
   });
 });
 

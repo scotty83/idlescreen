@@ -319,22 +319,44 @@ export function renderHeadlines(el, vm, { widgetId, emptyHint, title = '' }) {
 // fetched feed, before mergeNews trims to the newest 30 — a narrow filter over
 // an already-trimmed list would only ever find its subject while that subject
 // happened to be among the freshest stories in the whole feed.
+// Whether a merged feed is old, from the items it kept and what each source
+// answered: [{ rows, stale, updatedAt }]. The worker answers with its last good copy,
+// flagged stale, when an outlet is down, and that flag used to be dropped here,
+// so a card could show yesterday's stories as today's.
+//
+// The card is old only when EVERY source that put stories on it is. One dead
+// outlet among six leaves a card that is still current (its own rows carry
+// their own ages), and dimming all of it for that would say something false
+// about the other five. "On it" means the merged items, so a current source
+// whose stories were all filtered out or dropped as repeats vouches for
+// nothing; with no items at all, every answer counts. The time is the newest of the stale copies': nothing on
+// the card is more recent than that. Answers {} for a current feed, so a fresh
+// view-model keeps its shape.
+export function feedAge(items, answers) {
+  const shown = new Set(items); // mergeNews keeps the rows themselves, never copies
+  const counted = items.length ? answers.filter((a) => a.rows.some((r) => shown.has(r))) : answers;
+  if (!counted.length || !counted.every((a) => a.stale)) return {};
+  const times = counted.map((a) => a.updatedAt).filter(Number.isFinite);
+  return { stale: true, ...(times.length ? { updatedAt: Math.max(...times) } : {}) };
+}
+
 export async function fetchHeadlines(ids, sourceById, net, { filter } = {}) {
   const settled = await Promise.allSettled(
     ids.map(async (id) => {
       const src = sourceById[id];
-      if (!src) return [];
+      if (!src) return { rows: [] };
       const [, label, kind, ref] = src;
       if (kind === 'direct') {
         // net.fetchText applies the 15s timeout — a bare fetch() on a hung
         // NYT connection would stall the whole refresh cycle indefinitely.
-        return parseRss(await net.fetchText(ref), label);
+        return { rows: parseRss(await net.fetchText(ref), label) };
       }
       const payload = await net.fetchJSON(`${WORKER_URL}/news/${ref}`);
-      return parseRss(payload.xml ?? '', label);
+      return { rows: parseRss(payload.xml ?? '', label), stale: payload.stale, updatedAt: payload.updatedAt };
     }),
   );
-  const perSource = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value);
+  const answers = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value);
+  const perSource = answers.map((a) => a.rows);
   // Every source failed (not merely empty): throw so the stale cache survives.
   if (ids.length && !perSource.some((p) => p.length) && settled.some((s) => s.status === 'rejected')) {
     throw new Error('news: all sources failed');
@@ -343,5 +365,6 @@ export async function fetchHeadlines(ids, sourceById, net, { filter } = {}) {
   // Filter AFTER that check: a filter matching nothing is an empty card, not a
   // dead source, and must not be mistaken for a total upstream failure.
   const kept = filter ? perSource.map((items) => items.filter(filter)) : perSource;
-  return { items: mergeNews(kept, nowMs), nowMs };
+  const items = mergeNews(kept, nowMs);
+  return { items, nowMs, ...feedAge(items, answers) };
 }

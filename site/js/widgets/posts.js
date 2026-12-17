@@ -8,7 +8,7 @@
 // exactly as they do on the Headlines and Markets News cards.
 
 import { WORKER_URL } from '../env.js';
-import { mergeNews } from './news.js';
+import { mergeNews, feedAge } from './newscore.js';
 
 export const BSKY_API = 'https://public.api.bsky.app/xrpc';
 
@@ -46,25 +46,32 @@ export async function fetchSubstackRows(acct, net) {
   const digest = await net.fetchJSON(
     `${WORKER_URL}/posts/substack?pub=${encodeURIComponent(acct.id)}`,
   );
+  // With the worker's freshness flag, since a throttled publication is answered
+  // from its last good copy (fetchAll, newscore.js feedAge).
   // Title on the card (like a Headlines row); subtitle becomes the story-view
   // summary above the QR; canonical url is the "read the full story" link.
-  return (digest.posts ?? []).map((p) => ({
+  const rows = (digest.posts ?? []).map((p) => ({
     title: p.title,
     desc: p.subtitle || '',
     link: p.url || '',
     t: p.t * 1000,
     source: acct.label,
   }));
+  return { rows, stale: digest.stale, updatedAt: digest.updatedAt };
 }
 
 // One dead account never blanks a card. But a TOTAL failure (every account
 // rejected) must throw, not resolve empty — otherwise it overwrites the good
 // stale cache and shows "add accounts" though accounts are configured.
+// `fetchRows` answers an account's rows, or { rows, stale, updatedAt } when its
+// source can say how old they are (Substack's does; Bluesky is read directly).
 export async function fetchAll(accounts, fetchRows, net) {
   const settled = await Promise.allSettled(accounts.map((a) => fetchRows(a, net)));
-  const ok = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value);
+  const ok = settled.filter((s) => s.status === 'fulfilled')
+    .map(({ value }) => (Array.isArray(value) ? { rows: value } : value));
   if (accounts.length && !ok.length && settled.some((s) => s.status === 'rejected')) {
     throw new Error('posts: all account fetches failed');
   }
-  return mapPosts(ok, Date.now());
+  const vm = mapPosts(ok.map((a) => a.rows), Date.now());
+  return { ...vm, ...feedAge(vm.items, ok) };
 }

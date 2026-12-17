@@ -32,7 +32,8 @@ what's behind the tap where it's interesting.
 
 A card that can't refresh dims slightly and shows "as of …" with the time of
 its last good data, then recovers when its source does. A failed feed never
-leaves an empty card.
+leaves an empty card. A news card that merges several sources dims only when
+every story on it is from saved data.
 
 ## While a card loads
 
