@@ -1131,11 +1131,17 @@ body.mode-ambient .gear--edit { display: none; }
 .settings__navchild { padding-left: 34px; font-size: 21px; }
 /* Accordion expand/collapse: grid-template-rows 0fr↔1fr animates to exact height
    (degrades to an instant snap on older engines). The inner clips during collapse. */
+/* visibility takes a closed group's buttons out of the Tab order and away from
+   a screen reader, which zero height alone does not. It waits out the collapse
+   (0s, 0.2s delay) and is immediate on opening. */
 .settings__navkids {
-  display: grid; grid-template-rows: 0fr;
-  transition: grid-template-rows 0.2s cubic-bezier(0.22, 1, 0.36, 1), margin 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  display: grid; grid-template-rows: 0fr; visibility: hidden;
+  transition: grid-template-rows 0.2s cubic-bezier(0.22, 1, 0.36, 1), margin 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.2s;
 }
-.settings__navkids.is-open { grid-template-rows: 1fr; }
+.settings__navkids.is-open {
+  grid-template-rows: 1fr; visibility: visible;
+  transition: grid-template-rows 0.2s cubic-bezier(0.22, 1, 0.36, 1), margin 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
+}
 /* A CLOSED group's wrapper is zero-height but still takes the nav's 4px flex
    gap on both sides, so every collapsed category sat 8px from its neighbour
    while every other pair of rows sat 4px — the rail's spacing was uneven and
@@ -1148,7 +1154,7 @@ body.mode-ambient .gear--edit { display: none; }
 .settings__navkids__inner { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 4px; }
 .settings__navkids.is-open .settings__navkids__inner { padding-top: 4px; }
 @media (prefers-reduced-motion: reduce) {
-  .settings__chev, .settings__navkids { transition: none; }
+  .settings__chev, .settings__navkids, .settings__navkids.is-open { transition: none; }
 }
 .settings__railfoot { display: flex; flex-direction: column; gap: 8px; flex: none; }
 /* Brand wordmark beneath the footer buttons, set apart by space alone

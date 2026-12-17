@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
@@ -893,11 +893,26 @@ import { openSettings, closeSettings } from '../site/js/settings/settings.js';
 import { normalizeConfig } from '../site/js/config.js';
 import { CHART_TOPICS } from '../site/js/widgets/chart-topics.js';
 
+// Several panes import a module when they open, and a slow runner can take any
+// length of time over the first load (a fixed 30 ms wait failed a promote in
+// keyboard.test.js, 2026-12-15). Load every one of them up front, read off the
+// source so a new one is covered too; after that a pane renders without waiting
+// on anything but promises, which one timer turn outlasts however slow the
+// machine is. What really does take time (a Response body, the config's
+// compression on save) is waited FOR, with until().
+beforeAll(async () => {
+  const src = await readFile(resolve('site/js/settings/settings.js'), 'utf8');
+  const paths = [...new Set([...src.matchAll(/\bimport\('(\.[^']+)'\)/g)].map((m) => m[1]))];
+  expect(paths.length).toBeGreaterThan(5);
+  for (const p of paths) await import(/* @vite-ignore */ resolve('site/js/settings', p));
+}, 30_000);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const until = (check) => vi.waitFor(check, { timeout: 4000, interval: 5 });
+
 describe('Chart of the Day pane (all topics on by default)', () => {
   // The pane is rendered for real (openSettings → renderChart) so the default
   // and the "Select all" mapping are verified against the DOM users touch,
   // not a re-implementation of the toggle logic.
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const pills = () => [...document.querySelectorAll('.settings__pane [data-topic]')];
   const lit = () => pills().filter((p) => p.classList.contains('is-on')).length;
   const allBtn = () => document.querySelector('.settings__pane [data-topic-all]');
@@ -953,7 +968,6 @@ describe('Chart of the Day pane (all topics on by default)', () => {
 });
 
 describe('Markets pane (the ordered ticker list)', () => {
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const POOL = ['^DJI', '^IXIC', '^GSPC', 'AAPL', 'MSFT', 'NVDA', 'CSCO', 'TSLA', 'AMZN', 'CBG.L',
     'SAP.DE', '7203.T', 'GOOGL', 'META', 'NFLX', 'AMD', 'INTC', 'ORCL', 'CRM', 'ADBE'];
   const open = async (n, rect = { w: 4, h: 4 }) => {
@@ -1072,13 +1086,18 @@ describe('Markets pane (the ordered ticker list)', () => {
 const shippedLog = JSON.parse(await readFile(resolve(process.cwd(), 'site/data/changelog.json'), 'utf8'));
 
 describe('Settings → What’s new', () => {
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const entry = () => document.querySelector('[data-whatsnew]');
   const open = async () => {
     document.body.innerHTML = '<div id="settings-root"></div>';
     window.__signage = { version: 'fa395c8b41d2' };
     await openSettings(normalizeConfig({}), {});
     await settle();
+  };
+
+  // The notes are a fetch and a JSON body away: wait for either ending of them.
+  const openNotes = async () => {
+    entry().click();
+    await until(() => expect(document.querySelector('.settings__pane .log__group, .settings__pane .log__empty')).not.toBeNull());
   };
 
   beforeEach(() => {
@@ -1111,8 +1130,7 @@ describe('Settings → What’s new', () => {
     expect(entry().querySelector('.settings__lockup').getAttribute('aria-hidden')).toBe('true');
     expect(entry().querySelector('.settings__wnline').textContent.trim()).toBe('What’s new');
     expect(entry().textContent).not.toMatch(/[0-9a-f]{7}/); // no build id on the rail
-    entry().click();
-    await settle();
+    await openNotes();
     // …and the board still answers "what version am I running", one tap in.
     expect(document.querySelector('.log__foot').textContent).toContain('fa395c8b41d2');
   });
@@ -1120,8 +1138,7 @@ describe('Settings → What’s new', () => {
   it('opens the notes as a pane with a back control, and back returns to the section', async () => {
     await open();
     expect(document.querySelector('.settings__pane .pane__title').textContent).toBe('Display');
-    entry().click();
-    await settle();
+    await openNotes();
     expect(document.querySelector('.settings__pane .pane__title').textContent).toBe('What’s new');
     expect(document.querySelectorAll('.settings__pane .log__group').length).toBe(shippedLog.length);
     expect(entry().classList.contains('is-active')).toBe(true);
@@ -1141,8 +1158,7 @@ describe('Settings → What’s new', () => {
     window.__signage = { version: 'fa395c8b41d2' };
     await openSettings(normalizeConfig({}), { focus: 'citibike' });
     await settle();
-    entry().click();
-    await settle();
+    await openNotes();
     expect(document.querySelector('.settings__nav .is-active')).toBeNull();
     document.querySelector('[data-wn-back]').click();
     await settle();
@@ -1152,8 +1168,7 @@ describe('Settings → What’s new', () => {
 
   it('drops the active mark when the reader picks a nav section instead of backing out', async () => {
     await open();
-    entry().click();
-    await settle();
+    await openNotes();
     document.querySelector('.settings__nav [data-section="widgets"]').click();
     await settle();
     expect(entry().classList.contains('is-active')).toBe(false);
@@ -1163,8 +1178,7 @@ describe('Settings → What’s new', () => {
 
   it('leaves Save and Cancel working after a trip through the notes', async () => {
     await open();
-    entry().click();
-    await settle();
+    await openNotes();
     document.querySelector('[data-wn-back]').click();
     await settle();
     document.querySelector('.settings__close').click();
@@ -1174,8 +1188,7 @@ describe('Settings → What’s new', () => {
   it('renders one quiet line, never an error, when the notes cannot be fetched', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     await open();
-    entry().click();
-    await settle();
+    await openNotes();
     // NOT the pane-level "Couldn't load this section" copy: loadChangelog's
     // never-throw contract turns a dead network into an absence, not an error.
     expect(document.querySelector('.pane__empty')).toBeNull();
@@ -1192,7 +1205,6 @@ describe('Settings → What’s new', () => {
 const css = await readFile(resolve(process.cwd(), 'site/css/main.css'), 'utf8');
 
 describe('destructive buttons arm visibly', () => {
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const btn = (attr) => document.querySelector(`.settings__pane [${attr}]`);
 
   afterEach(() => {
@@ -1277,7 +1289,6 @@ describe('the Weather pane credits Open-Meteo', () => {
 });
 
 describe('the keypad status line has three registers, not one', () => {
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const status = () => document.querySelector('.settings__pane .code__status');
   const key = (k) => [...document.querySelectorAll('.settings__pane [data-key]')]
     .find((b) => b.dataset.key === k);
@@ -1317,7 +1328,6 @@ describe('the keypad status line has three registers, not one', () => {
 // take their wording from setupcode.js now, so the distinction cannot drift
 // back out of one of them.
 describe('a keypad names the failure it actually hit', () => {
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const status = () => document.querySelector('.settings__pane .code__status');
   const key = (k) => [...document.querySelectorAll('.settings__pane [data-key]')]
     .find((b) => b.dataset.key === k);
@@ -1388,7 +1398,6 @@ import { hasUnsavedChanges } from '../site/js/settings/settings.js';
 import { takePendingEdit } from '../site/js/store.js';
 
 describe('Settings → Widgets (hand-off to edit mode)', () => {
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const pane = () => document.querySelector('.settings__pane');
   const nav = (id) => document.querySelector(`.settings__nav [data-section="${id}"]`).click();
   // The pencil FAB has to be in the document: the hand-off taps it rather than
@@ -1468,7 +1477,7 @@ describe('Settings → Widgets (hand-off to edit mode)', () => {
     let taps = 0;
     document.querySelector('#edit').addEventListener('click', () => { taps += 1; });
     pane().querySelector('[data-open-edit]').click();
-    await settle();
+    await until(() => expect(document.querySelector('.settings')).toBeNull());
     // The Save path, not a discard and not a silent keep: it saves and reloads,
     // so the editor opens on the far side of that reload (main.js
     // takePendingEdit) rather than over an overlay, against a config the
@@ -1486,7 +1495,6 @@ describe('Settings → Widgets (hand-off to edit mode)', () => {
 // that were right. The worker now answers 404 only for a publication Substack
 // says does not exist; anything else is Substack, not the name.
 describe('follow panes say whether the name or the service is the problem', () => {
-  const settle = () => new Promise((r) => setTimeout(r, 30));
   const statusText = () => document.querySelector('.settings__pane .code__status').textContent;
   const respond = (status, body) => vi.fn(async () => new Response(JSON.stringify(body), {
     status, headers: { 'Content-Type': 'application/json' },
@@ -1499,7 +1507,7 @@ describe('follow panes say whether the name or the service is the problem', () =
     document.querySelector('.settings__pane [data-add]').click();
     for (const ch of id) document.querySelector(`.settings__pane [data-key="${ch}"]`).click();
     document.querySelector('.settings__pane [data-key="Check"]').click();
-    await settle();
+    await until(() => expect(statusText()).not.toBe('Checking…'));
     return statusText();
   };
 

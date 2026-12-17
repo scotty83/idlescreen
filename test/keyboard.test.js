@@ -407,6 +407,77 @@ describe('Settings switches say what they switch', () => {
     },
   );
 
+  it('keeps a keyboard user on the control they pressed, though the pane is rebuilt around it', async () => {
+    await open('screensaver');
+    const row = (id) => document.querySelector(`.settings__pane [data-ss-src="${id}"]`);
+    expect(row('clock').tagName).toBe('BUTTON'); // Enter and Space are the browser's
+    const before = row('clock');
+    key(before, 'Enter');
+    before.focus();
+    before.click();
+    await settle();
+    expect(before.isConnected).toBe(false);
+    expect(row('clock').getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(row('clock'));
+
+    const nav = () => document.querySelector('.settings__nav [data-section="display"]');
+    nav().focus();
+    nav().click();
+    await settle();
+    expect(document.activeElement).toBe(nav());
+  });
+
+  it('goes to the pane when the control pressed is gone for good', async () => {
+    await open('screensaver');
+    const pane = document.querySelector('.settings__pane');
+    key(document.body, 'Enter');
+    document.querySelector('[data-ss-strip]').focus();
+    pane.innerHTML = '<button data-other>Next</button>';
+    await settle();
+    expect(document.activeElement).toBe(pane);
+    expect(pane.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('never lands on the next item\'s remove button, where a second Enter would take it too', async () => {
+    board();
+    await openSettings(normalizeConfig({ substack: { pubs: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }] } }), { focus: 'substack' });
+    await settle();
+    const chips = () => [...document.querySelectorAll('[data-rm-acct]')];
+    const before = chips().length;
+    key(chips()[0], 'Enter');
+    chips()[0].focus();
+    chips()[0].click();
+    await settle();
+    expect(chips()).toHaveLength(before - 1);
+    expect(document.activeElement).toBe(document.querySelector('.settings__pane'));
+  });
+
+  it('does not take a picker\'s next step for the one just answered', async () => {
+    await open('diag');
+    const pane = document.querySelector('.settings__pane');
+    pane.innerHTML = '<button data-i="0">BM1</button><button data-i="1">▲</button>';
+    key(document.body, 'Enter');
+    pane.querySelector('[data-i="0"]').focus();
+    pane.innerHTML = '<button data-i="0">Downtown</button><button data-i="1">▲</button>';
+    await settle();
+    expect(document.activeElement).toBe(pane);
+    // A stepper is numbered too, and reads the same after its own press.
+    pane.querySelector('[data-i="1"]').focus();
+    pane.innerHTML = '<button data-i="0">Downtown</button><button data-i="1">▲</button>';
+    await settle();
+    expect(document.activeElement).toBe(pane.querySelector('[data-i="1"]'));
+  });
+
+  it('moves no focus for a finger', async () => {
+    await open('screensaver');
+    const clock = document.querySelector('[data-ss-src="clock"]');
+    clock.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    clock.focus();
+    clock.click();
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('gives every switch on a pane its own label, never a neighbour\'s', async () => {
     await open('chart');
     const ids = [...document.querySelectorAll('.settings__pane .toggle')].map((sw) => sw.getAttribute('aria-labelledby'));

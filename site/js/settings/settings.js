@@ -35,6 +35,7 @@ import { symbolKnown } from '../widgets/markets.js';
 import { stripData, stripHtml } from '../ambient.js';
 import { stripCaches } from '../stripcaches.js';
 import { registerSurface } from '../surfaces.js';
+import { keyboardDriven } from '../keyboard.js';
 
 // The two full-screen surfaces Settings puts up. Both are built on demand and
 // removed on the tap that dismisses them, so matching at all is being up, and
@@ -79,8 +80,55 @@ export async function openSettings(cfg, { focus } = {}) {
   state.root.querySelector('[data-whatsnew]').addEventListener('click', openWhatsNew);
   attachScrollIndicator(state.root.querySelector('.settings__nav'), state.root.querySelector('.settings__rail'), 8);
   attachScrollIndicator(state.root.querySelector('.settings__pane'), state.root.querySelector('.settings'), 14);
+  keepKeyboardPlace(state.root.querySelector('.settings'));
   renderNav();
   renderSection();
+}
+
+// Nearly every control in Settings re-renders the pane (or the nav) it sits in,
+// which destroys the control along with the rest. A finger never notices; a
+// keyboard user's focus fell back to the page behind Settings on every press.
+// So when the focused control is replaced, focus goes to its replacement, the
+// one carrying the same data hooks, or to the pane itself when there is none (a
+// picker's next step, a removed item), so Tab goes on from there.
+//
+// Some hooks hold a position in a list, and the list may have moved on. A
+// remove button is therefore never matched, or a second Enter would remove the
+// next item too, and any other numbered control must also read the same.
+//
+// The same gate as keyboard.js: only while the last input was a key, so on a
+// board, which has none, focus is never moved. Watching the result rather than
+// wrapping each render covers the panes that render after an await.
+function keepKeyboardPlace(panel) {
+  const pane = panel.querySelector('.settings__pane');
+  let last = null; // { el, region, hooks } of the control that had focus
+  panel.addEventListener('focusin', ({ target: el }) => {
+    const region = el.closest('.settings__nav, .settings__pane');
+    // data-armed is a two-tap button's state, not its identity.
+    const hooks = [...el.attributes].filter((a) => a.name.startsWith('data-') && a.name !== 'data-armed');
+    const numbered = hooks.some((h) => /^\d+$/.test(h.value));
+    const text = numbered ? el.textContent : null;
+    const removes = hooks.some((h) => /^data-(rm|remove)/.test(h.name));
+    last = region ? { el, region, hooks: removes ? [] : hooks, text } : null;
+  });
+  new MutationObserver(() => {
+    if (!last || last.el.isConnected || !panel.isConnected || !keyboardDriven()) return;
+    const at = document.activeElement;
+    if (at && at !== document.body) return; // focus already went somewhere
+    const { region, hooks, text } = last;
+    const twin = hooks.length
+      ? [...region.querySelectorAll('button, input, [tabindex]')]
+        .find((n) => !n.disabled && hooks.every((h) => n.getAttribute(h.name) === h.value)
+          && (text === null || n.textContent === text))
+      : null;
+    if (!twin) pane.setAttribute('tabindex', '-1'); // focusable by script only, and no ring (main.css)
+    (twin ?? pane).focus({ preventScroll: true });
+    // In view inside its own scroller, and only there (revealActiveNav says why
+    // not scrollIntoView): a station list scrolls itself to the picked station.
+    if (!twin) return;
+    const next = nearestScrollTop(region.scrollTop, region.getBoundingClientRect(), twin.getBoundingClientRect());
+    if (next !== region.scrollTop) region.scrollTop = next;
+  }).observe(panel, { childList: true, subtree: true });
 }
 
 // Custom RoomOS-style scroll indicator: an overlay thumb we fully control —
@@ -1315,7 +1363,8 @@ async function openSsPreview(source) {
     // so the preview leaves it out, as the board's own strip will.
     const caches = stripCaches(state.cfg);
     const showTime = !['clock', 'worldclocks', 'clockrow'].includes(source);
-    return `<div class="strip">${stripHtml(stripData(caches, state.cfg), new Date(), { showTime })}</div>`;
+    const { clock24 } = state.cfg;
+    return `<div class="strip">${stripHtml(stripData(caches, state.cfg), new Date(), { showTime, clock24 })}</div>`;
   })();
   // Mirrors ambient's has-strip: reserves the strip's space so a two-row clock
   // grid centers above it in the preview too.
@@ -1372,9 +1421,9 @@ async function renderScreensaver() {
       (Settings → Display). To have no screensaver, set Display to <b>Always dashboard</b>.</p>
     <div class="rows">${OPTIONS.map(([id, label, note]) => `
       <div class="ss-opt">
-        <div class="row row--tap row--pill ${ss.source === id ? 'is-selected' : ''}" data-ss-src="${id}" role="button" tabindex="0">
+        <button class="row row--tap row--pill ${ss.source === id ? 'is-selected' : ''}" data-ss-src="${id}" aria-pressed="${ss.source === id}">
           <span class="row__label">${label}${note ? ` <small>· ${note}</small>` : ''}</span>
-        </div>
+        </button>
         <button class="btn btn--ghost ss-prev" data-ss-prev="${id}">Preview</button>
       </div>
       ${CLOCK_IDS.includes(id) && ss.source === id ? `
