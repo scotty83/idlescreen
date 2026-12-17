@@ -11,7 +11,7 @@ import worker, { guardFetch } from '../../worker/src/index.js';
 import { resetNjtToken, nyDate, fetchNjtSchedule } from '../../worker/src/njt.js';
 import { mapRidePath } from '../../worker/src/path.js';
 import GtfsRt from 'gtfs-realtime-bindings';
-import { mapFerryFeed } from '../../worker/src/ferry.js';
+import { makeZip, plausibleFiles } from './fixtures/ferry-gtfs.js';
 import { mapSubstackPosts, mapSubstackFeed } from '../../worker/src/posts.js';
 import { mapIcloudAlbum } from '../../worker/src/icloud.js';
 import { newsFeedUrl } from '../../worker/src/news.js';
@@ -40,6 +40,14 @@ const clearCache = (key) =>
 // /markets keeps a fleet-wide per-symbol quote map underneath its per-watchlist
 // entries (see sharedmap.js). Cleared after every case, so a quote one case
 // fetched can never answer another case's symbol.
+// The ferry route reads NYC Ferry's schedule zip beside its live feed and keeps
+// it in a cache entry of its own (see worker/src/ferryschedule.js). The sweeps
+// below hand it a plausible, empty schedule, and clear the entry after.
+const FERRY_ZIP = await makeZip(plausibleFiles());
+const ferryScheduleKeys = ['gtfs/nycferry', 'fail/gtfs-nycferry'].map((k) => new Request(`https://api.test/__cache/${k}`));
+const clearFerrySchedule = () => Promise.all(ferryScheduleKeys.map((k) => caches.default.delete(k)));
+const ferryUpstream = (feed) => [{ match: /gtfs\.zip/, body: FERRY_ZIP, raw: true, times: 12 }, { match: /./, body: feed, raw: true, times: 12 }];
+
 const quoteMapKey = new Request('https://api.test/__cache/map/mkt%3Aquotes');
 // /services/status keeps the same kind of per-provider row map under its
 // per-set entries, cleared after every case for the same reason.
@@ -2070,76 +2078,7 @@ describe('/path/realtime', () => {
   });
 });
 
-describe('/ferry/departures', () => {
-  const { FeedMessage } = GtfsRt.transit_realtime;
-  const FERRY_BUF = FeedMessage.encode(
-    FeedMessage.create({
-      header: { gtfsRealtimeVersion: '2.0', timestamp: 1783123914 },
-      entity: [
-        { id: '1', tripUpdate: { trip: { tripId: '52' }, stopTimeUpdate: [
-          { stopId: '88', departure: { time: 1783123756 } },
-          { stopId: '118', arrival: { time: 1783126301 } },
-        ] } },
-        { id: '2', tripUpdate: { trip: { tripId: '96' }, stopTimeUpdate: [] } }, // no stops -> dropped
-      ],
-    }),
-  ).finish();
-  beforeEach(() => clearCache('ferry'));
-
-  it('decodes the protobuf and returns a JSON trip digest', async () => {
-    stubFetch([{ match: /gtfsrealtime\.aspx/, body: FERRY_BUF, raw: true }]);
-    const res = await call('/ferry/departures');
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.updatedAt).toBe(1783123914);
-    expect(body.trips).toEqual([
-      { tripId: '52', stops: [{ stopId: '88', t: 1783123756 }, { stopId: '118', t: 1783126301 }] },
-    ]);
-  });
-
-  it('mapFerryFeed prefers departure over arrival and drops timeless stops', () => {
-    const out = mapFerryFeed({ timestamp: null, trips: [
-      { tripId: '9', routeId: '', stops: [
-        { stopId: '4', arrival: 100, departure: 110 },
-        { stopId: '8', arrival: null, departure: null },
-      ] },
-    ] }, 500);
-    expect(out.updatedAt).toBe(500); // header timestamp fallback
-    expect(out.trips).toEqual([{ tripId: '9', stops: [{ stopId: '4', t: 110 }] }]);
-  });
-
-  it('leaves out cancelled sailings and skipped landings', async () => {
-    const { TripDescriptor, TripUpdate } = GtfsRt.transit_realtime;
-    const buf = FeedMessage.encode(FeedMessage.create({
-      header: { gtfsRealtimeVersion: '2.0', timestamp: 1783123914 },
-      entity: [
-        { id: '1', tripUpdate: { trip: { tripId: '52', scheduleRelationship: TripDescriptor.ScheduleRelationship.CANCELED }, stopTimeUpdate: [
-          { stopId: '88', departure: { time: 1783123756 } },
-        ] } },
-        { id: '2', tripUpdate: { trip: { tripId: '53' }, stopTimeUpdate: [
-          { stopId: '88', departure: { time: 1783123800 } },
-          { stopId: '4', departure: { time: 1783124400 }, scheduleRelationship: TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED },
-          { stopId: '118', arrival: { time: 1783126301 } },
-        ] } },
-        { id: '3', isDeleted: true, tripUpdate: { trip: { tripId: '54' }, stopTimeUpdate: [
-          { stopId: '88', departure: { time: 1783123900 } },
-        ] } },
-        { id: '4', tripUpdate: { trip: { tripId: '55' }, stopTimeUpdate: [
-          { stopId: '88', departure: { time: 1783124000 } },
-          { stopId: '4', departure: { time: 1783124600 } },
-          { stopId: '118', scheduleRelationship: TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED },
-        ] } },
-      ],
-    })).finish();
-    stubFetch([{ match: /gtfsrealtime\.aspx/, body: buf, raw: true }]);
-    const body = await (await call('/ferry/departures')).json();
-    expect(body.trips).toEqual([
-      { tripId: '53', stops: [{ stopId: '88', t: 1783123800 }, { stopId: '118', t: 1783126301 }] },
-      // skips its last landing: flagged, so the board drops the headsign
-      { tripId: '55', stops: [{ stopId: '88', t: 1783124000 }, { stopId: '4', t: 1783124600 }], short: true },
-    ]);
-  });
-});
+// /ferry/departures has its own file: test/worker/ferry.test.js.
 
 describe('/posts/substack', () => {
   const SUB = [
@@ -3894,7 +3833,7 @@ describe('every feed route carries the digest envelope', () => {
   const ROUTES = [
     ['/markets?symbols=aapl', 'markets:AAPL', any(YAHOO), {}],
     ['/path/realtime', 'path', any({}), {}],
-    ['/ferry/departures', 'ferry', any(FERRY, { raw: true }), {}],
+    ['/ferry/departures', 'ferry2', ferryUpstream(FERRY), {}],
     ['/posts/substack?pub=acx', 'sub:acx', any([]), {}],
     ['/services/status?ids=zoom', 'svc:zoom', any(STATUSPAGE), {}],
     ['/golf', 'golf', any({}), {}],
@@ -3919,6 +3858,7 @@ describe('every feed route carries the digest envelope', () => {
 
   it.each(ROUTES)('%s', async (path, key, routes, extraEnv) => {
     await clearCache(key);
+    await clearFerrySchedule();
     stubFetch(routes);
     const res = await call(path, {}, extraEnv);
     expect(res.status).toBe(200);
@@ -3957,7 +3897,7 @@ describe('route TTLs sit above the card poll interval', () => {
   const TTLS = [
     // [path, cache key, upstream, env, TTL] — poller and its refreshMs alongside
     ['/amtrak/departures', 'amtrak', any({}), {}, 90], // amtrak.js 60s
-    ['/ferry/departures', 'ferry', any(FERRY, { raw: true }), {}, 90], // ferry.js 60s
+    ['/ferry/departures', 'ferry2', ferryUpstream(FERRY), {}, 90], // ferry.js 60s
     ['/path/realtime', 'path', any({}), {}, 90], // path.js 60s
     // markets.js 5 min. A quote that cannot say its market is closed is judged
     // trading: 240s, UNDER the poll on purpose. See 'quote freshness by trading'.
@@ -3979,6 +3919,7 @@ describe('route TTLs sit above the card poll interval', () => {
 
   it.each(TTLS)('%s', async (path, key, routes, extraEnv, ttl) => {
     await clearCache(key);
+    await clearFerrySchedule();
     stubFetch(routes);
     const res = await call(path, {}, extraEnv);
     expect(res.status).toBe(200);
@@ -4152,7 +4093,9 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     ['sports:mlb:nyy', { row: { lg: 'mlb', abbr: 'NYY' } }],
     ['path', { stations: { NWK: { ToNY: [], ToNJ: [] } } }],
     ['alerts:subway', { alerts: [] }],
-    ['ferry', { trips: [] }],
+    // Midday, a schedule edition and its landings; no ferries in the feed
+    // excuses the empty board whatever hour the suite runs at.
+    ['ferry2', { trips: [], landings: [{ id: '17', name: 'East 34th Street' }], liveMatched: 0, liveTotal: 0, schedule: { version: '20261217', trips: 1460 } }],
     ['apod', { photo: {
       url: 'https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/september/m33m14_rasa3NM.jpg?w=1280',
       title: 'Messier 33: The Triangulum Galaxy',
@@ -4167,6 +4110,12 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
       topics: ['consumer goods', 'retail'], // and wants a topic on at least one chart served
     }] }],
     ['sub:astralcodexten', { posts: [{ title: 'Highlights From The Comments On Prediction Markets', subtitle: '', url: '', t: 1 }] }],
+    ['f1', { season: '2026', next: null, drivers: [{ pos: 1, name: 'Antonelli' }], teams: [] }],
+    ['tfl', { lines: [{ id: 'central', name: 'Central', status: 'Good Service' }] }],
+    ['citibike:66dc120f-0aca-11e7-82f6-3863bb44ef7c', { stations: [{ id: '66dc120f-0aca-11e7-82f6-3863bb44ef7c', bikes: 3 }] }],
+    ['golf', { name: null, state: 'none', round: null, players: [] }],
+    ['tennis', { name: null, rows: [] }],
+    ['news:npr', { xml: '<rss><channel><item><title>A story</title></item></channel></rss>' }],
   ];
   const feedKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fresh/${encodeURIComponent(key)}`);
   const seedGreenFeeds = () => Promise.all(GREEN_FEEDS.map(([key, body]) => caches.default.put(

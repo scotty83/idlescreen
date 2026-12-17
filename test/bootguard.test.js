@@ -261,6 +261,54 @@ describe('bootguard', () => {
     expect(store.get('sgn.bootfail')).toBeUndefined(); // counter cleared too
   });
 
+  // The notice is a black sheet over the whole screen. A boot that lands after
+  // it went up must take it down at once, not when the pending retry would
+  // have fired (up to ten minutes away in the slow phase), and never leave it
+  // over a working board for good.
+  it('takes the notice down within a second of a late boot in the slow phase', () => {
+    const { reloads, store } = loadGuard();
+    store.set('sgn.bootfail', JSON.stringify({ n: 3, at: Date.now() }));
+    vi.advanceTimersByTime(10_000);
+    expect(notice()).not.toBeNull();
+    expect(window.__signageBootGuard.phase).toBe('slow');
+
+    vi.advanceTimersByTime(60_000); // a minute under the notice, still booting
+    window.__signageLoaded = true;
+    vi.advanceTimersByTime(1000);
+    expect(notice()).toBeNull();
+    expect(store.get('sgn.bootfail')).toBeUndefined();
+    vi.advanceTimersByTime(1_800_000);
+    expect(reloads.n).toBe(0);
+    expect(notice()).toBeNull();
+  });
+
+  it('takes the notice down within a second of a late boot in the fast phase', () => {
+    const { reloads, store } = loadGuard();
+    vi.advanceTimersByTime(10_000);
+    expect(notice()).not.toBeNull();
+    expect(window.__signageBootGuard.phase).toBe('fast');
+
+    window.__signageLoaded = true; // inside the 3 s backoff
+    vi.advanceTimersByTime(1000);
+    expect(notice()).toBeNull();
+    expect(store.get('sgn.bootfail')).toBeUndefined();
+    vi.advanceTimersByTime(60_000);
+    expect(reloads.n).toBe(0);
+  });
+
+  it('also takes the notice down when the retry timer is what finds the page alive', () => {
+    // The path that cleared the counter and dropped the retry, but used to leave
+    // the sheet where it was.
+    const { reloads } = loadGuard();
+    vi.advanceTimersByTime(10_000);
+    expect(notice()).not.toBeNull();
+    window.__signageLoaded = true;
+    window.__signageBootGuard.check();
+    expect(notice()).toBeNull();
+    vi.advanceTimersByTime(60_000);
+    expect(reloads.n).toBe(0);
+  });
+
   it('records the failure so a later session can see it happened', () => {
     const { store } = loadGuard();
     window.dispatchEvent(new ErrorEvent('error', { message: 'boom' }));

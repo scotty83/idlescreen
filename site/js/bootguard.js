@@ -17,7 +17,10 @@
  * statement, i.e. after every import resolved AND all synchronous setup ran.
  * An async boot() failure after that point is NOT this guard's job — main.js
  * has its own boot().catch reload — so the flag is the honest signal for
- * "the page's code is alive".
+ * "the page's code is alive". Nothing in main.js calls the guard: while a
+ * notice is up the guard looks for the flag itself, about once a second, so a
+ * slow boot that lands after the notice takes it down at once, whatever copy
+ * of main.js the board is running.
  *
  * Recovery slows down but never stops. A reload fixes the mid-propagation case,
  * and an unconditional reload loop would hammer a board (and the worker) on a
@@ -75,6 +78,7 @@
   var BACKOFF_MS = [3000, 10000, 30000];
   var SLOW_RETRY_MS = 600000;       // 10 min between eternal retries (6/hour cap)
   var STALE_MS = 1800000;           // 30 min: an older failure is not this boot's
+  var ALIVE_POLL_MS = 1000;         // while the notice is up, how often to look for the flag
 
   var lastError = '';
   var timer = null;
@@ -82,6 +86,7 @@
   var deferrals = 0;
   var pending = false;              // one reload in flight at a time, never a queue
   var reloadTimer = null;
+  var alivePoll = null;
 
   function loaded() {
     return window.__signageLoaded === true;
@@ -135,15 +140,43 @@
     timer = setTimeout(check, SETTLE_MS);
   }
 
+  // Whatever path learns the page is alive ends here, and so does the notice:
+  // a slow boot that finishes after the notice went up would otherwise leave
+  // the black "Reloading the display…" sheet over a working board for good.
   function disarm() {
     armed = false;
     if (timer) clearTimeout(timer);
     timer = null;
     if (reloadTimer) clearTimeout(reloadTimer);
     reloadTimer = null;
+    if (alivePoll) clearInterval(alivePoll);
+    alivePoll = null;
     pending = false;
     window.removeEventListener('error', onError, true);
     window.removeEventListener('unhandledrejection', onError);
+    try {
+      var el = document.getElementById('bootguard');
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    } catch (e) {
+      /* a notice we cannot remove is still better than a throw */
+    }
+  }
+
+  // The page came alive: forget the failures and stand down.
+  function alive() {
+    clearState();
+    disarm();
+  }
+
+  // The pending retry can be up to SLOW_RETRY_MS away, far too long for a board
+  // that booted to sit under the notice, so while one is showing the guard
+  // looks for the flag on its own clock. It runs only while a notice is up and
+  // stops with disarm().
+  function watchForAlive() {
+    if (alivePoll) return;
+    alivePoll = setInterval(function () {
+      if (loaded()) alive();
+    }, ALIVE_POLL_MS);
   }
 
   // Minimal, dependency-free notice. Inline styles because the CSP allows
@@ -181,6 +214,7 @@
     el.appendChild(h);
     el.appendChild(p);
     el.appendChild(s);
+    watchForAlive();
   }
 
   // One reload in flight at a time, so repeated error events can never queue a
@@ -196,8 +230,7 @@
       // boot, or a propagation window that closed). Never reload a board that
       // is already showing the dashboard, and never leave the chain running.
       if (loaded()) {
-        clearState();
-        disarm();
+        alive();
         return;
       }
       guard.reload();
@@ -212,8 +245,7 @@
     if (loaded()) {
       // Healthy boot: drop the retry counter so a future failure gets a full
       // budget again, and stop listening.
-      clearState();
-      disarm();
+      alive();
       return;
     }
     // Don't mistake SLOW for BROKEN. On a cold cache over a poor connection the

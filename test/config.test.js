@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  FERRY_LANDING_MOVED,
   isAddable,
   isAdvancedHidden,
   isBetaHost,
@@ -18,6 +19,7 @@ import {
   RETIRED_AFTER,
   MAX_INFLATED_BYTES,
 } from '../site/js/config.js';
+import { LANDING_MOVED } from '../site/js/widgets/ferry.js';
 import { CHART_TOPICS } from '../site/js/widgets/chart-topics.js';
 
 describe('normalizeConfig', () => {
@@ -325,6 +327,13 @@ describe('path/ferry/wotd config (v3 additive)', () => {
     const bad = normalizeConfig({ path: { station: 'X;DROP', dir: 'sideways' }, ferry: { landing: 'x' } });
     expect(bad.path).toEqual({ station: '33S', dir: 'ToNJ' });
     expect(bad.ferry.landing).toBe('17');
+  });
+  it('moves a board saved on Governors Island\'s old landing id to its new one', () => {
+    // The December 2026 schedule renumbered the landing 111 -> 65; Settings
+    // lists 65, so a saved 111 has to become 65 to show as selected.
+    expect(normalizeConfig({ ferry: { landing: '111' } }).ferry.landing).toBe('65');
+    expect(normalizeConfig({ ferry: { landing: '65' } }).ferry.landing).toBe('65');
+    expect(LANDING_MOVED).toEqual(FERRY_LANDING_MOVED); // ferry.js keeps its own copy, see there
   });
   it('accepts the new ids in layouts', () => {
     const cfg = normalizeConfig({ layout: [

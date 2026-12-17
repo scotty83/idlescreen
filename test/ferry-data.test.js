@@ -15,15 +15,15 @@ describe('ferry.json', () => {
     // Shuttle-bus stops must be filtered out (route_type 3).
     expect(names.some((n) => /Beach 96th/.test(n))).toBe(false);
   });
-  it('joins trips to routes with colors', () => {
-    expect(Object.keys(data.trips).length).toBeGreaterThanOrEqual(500);
-    for (const [routeId, hs] of Object.values(data.trips).slice(0, 50)) {
-      expect(data.routes[routeId]).toBeTruthy();
-      expect(typeof hs).toBe('string');
-    }
-    for (const r of Object.values(data.routes)) {
-      expect(r.name.length).toBeGreaterThan(0);
-      expect(r.color).toMatch(/^[0-9A-F]{6}$/i);
-    }
+  it('names Governors Island by its current id, so Settings can select a moved board', () => {
+    // The December 2026 schedule moved the landing from 111 to 65; config.js
+    // moves a saved 111 to 65, which must be on the list to show as selected.
+    expect(data.stops.some((s) => s.id === '65' && /Governors Island/.test(s.name))).toBe(true);
+    expect(data.stops.some((s) => s.id === '111')).toBe(false);
+  });
+  it('bundles the landing list only: trips and routes come with the departures now', () => {
+    // NYC Ferry reassigns trip ids between schedule editions, so a bundled trips
+    // map goes quietly wrong; the worker joins the schedule itself.
+    expect(Object.keys(data)).toEqual(['stops']);
   });
 });

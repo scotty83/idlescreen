@@ -2,6 +2,9 @@
 // TfL Unified API. One fleet-wide digest, cached at the route. An optional
 // TFL_KEY only raises rate limits. See spec 2026-07-12-tfl-status-widget-design.md.
 
+// The route's cache life (index.js): 180s ≈ 1.5x the TfL card's 2-minute poll.
+export const TFL_TTL_S = 180;
+
 export function mapTfl(json) {
   const lines = (Array.isArray(json) ? json : []).map((l) => {
     // Pick the MOST severe status when a line has several (TfL doesn't order

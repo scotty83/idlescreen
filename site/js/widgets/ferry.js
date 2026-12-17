@@ -1,8 +1,10 @@
-// NYC Ferry departure board for one landing, from the Worker's GTFS-RT
-// digest joined against bundled static data (data/ferry.json). The realtime
-// feed has no route ids, so trip identity comes from the static trips map;
-// when that map is stale (schedule change), destination falls back to the
-// trip's final stop name and the route chip is omitted — labels degrade,
+// NYC Ferry departure board for one landing, from the Worker's digest: NYC
+// Ferry's schedule joined with its live feed (worker/src/ferry.js), each trip
+// carrying its route and headsign. The bundled data/ferry.json is only the
+// landing list, for Settings and for naming the landing before the first
+// digest arrives. A trip with no route draws no chip, and one with no headsign
+// (a sailing that skips its last landing, or a digest from before the worker
+// joined the schedule) goes by its last landing's name: labels degrade,
 // correctness doesn't.
 
 import { escapeHtml, fmtMin, fmtTime } from '../util.js';
@@ -12,6 +14,12 @@ import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
 import { metaLine } from '../lines.js';
 import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
+
+// The same map as FERRY_LANDING_MOVED in config.js, repeated on purpose: Pages
+// propagates file by file, and importing an export that the previous config.js
+// lacks would stop every board from booting mid-deploy, ferry card or not.
+// test/config.test.js holds the two together.
+export const LANDING_MOVED = Object.freeze({ 111: '65' });
 
 export const meta = {
   id: 'ferry', title: 'NYC Ferry', refreshMs: 60 * 1000,
@@ -23,32 +31,52 @@ export const meta = {
   noun: 'departures',
   // The landing as Settings lists it, once the first fetch has loaded the
   // static stops.
-  settingLabel: (cfg) => dataCache?.stops?.find((s) => s.id === cfg?.ferry?.landing)?.name ?? '',
+  settingLabel: (cfg) => {
+    const ids = landingIds(cfg?.ferry?.landing);
+    return dataCache?.stops?.find((s) => ids.has(s.id))?.name ?? '';
+  },
 };
 
+// The ids one saved landing answers to: itself, and the id it had or has on
+// the other side of a schedule change (see LANDING_MOVED),
+// so a board saved on Governors Island's old id still finds its boats.
+function landingIds(landing) {
+  const ids = new Set([landing]);
+  for (const [was, now] of Object.entries(LANDING_MOVED)) {
+    if (landing === was || landing === now) { ids.add(was); ids.add(now); }
+  }
+  return ids;
+}
+
 export function mapFerry(digest, data, landing, nowSec) {
-  const stopName = (id) => data?.stops?.find((s) => s.id === id)?.name ?? '';
+  // The digest's landing list is the schedule's own and comes first; the
+  // bundled one covers a digest from before the worker sent names.
+  const stopName = (id) => digest?.landings?.find?.((s) => s.id === id)?.name
+    ?? data?.stops?.find((s) => s.id === id)?.name ?? '';
+  const here = landingIds(landing);
   const departures = [];
   for (const trip of digest?.trips ?? []) {
-    const idx = trip.stops.findIndex((s) => s.stopId === landing);
+    const stops = Array.isArray(trip?.stops) ? trip.stops : [];
+    const idx = stops.findIndex((s) => here.has(s.stopId));
     if (idx === -1) continue;
-    const t = trip.stops[idx].t;
+    const t = stops[idx].t;
     if (!t || t <= nowSec) continue;
-    const onward = trip.stops.slice(idx + 1);
+    const onward = stops.slice(idx + 1);
     if (!onward.length) continue; // terminating here: an arrival, not a departure
-    const known = data?.trips?.[trip.tripId];
-    const route = known ? data?.routes?.[known[0]] : null;
+    const route = trip.route?.name ? { name: trip.route.name, color: trip.route.color } : null;
     departures.push({
       // The fetch-time reading. The card counts from `t` (countdown.js).
       min: Math.max(1, Math.round((t - nowSec) / 60)),
       t,
-      // A sailing cut short goes by its real last landing, not its headsign.
-      dest: (!trip.short && known?.[1]) || stopName(onward[onward.length - 1].stopId) || 'Ferry',
-      route: route ? { name: route.name, color: route.color } : null,
+      // No headsign is the worker's way of saying not to trust one (a sailing
+      // cut short goes by its real last landing), or an older digest's.
+      dest: trip.headsign || stopName(onward[onward.length - 1].stopId) || 'Ferry',
+      route,
     });
   }
   departures.sort((a, b) => a.t - b.t);
-  return { landing, landingName: stopName(landing), departures: departures.slice(0, 12) };
+  const named = [...here].map(stopName).find(Boolean) ?? '';
+  return { landing, landingName: stopName(landing) || named, departures: departures.slice(0, 12) };
 }
 
 export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {

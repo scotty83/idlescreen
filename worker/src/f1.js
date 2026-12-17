@@ -12,9 +12,19 @@
 // than assuming it is there.
 
 const JOLPICA = 'https://api.jolpi.ca/ergast/f1/current';
-// Full browser UA — thin datacenter agents get bounced by some hosts.
-const UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+// An honest agent, never a browser's. Jolpica started answering 403 to the
+// Chrome string this route used to send (2026-12-17, the card went 502 on
+// every board), while from Cloudflare's edge both this name and no agent at
+// all get a 200: the host refuses a client that claims to be a browser. That
+// is the opposite of the AWS status rule (svcstatus.js sends a full browser
+// UA because CloudFront wants one) and the same direction as ESPN's
+// (espn.js), so keep each host's agent with its own module and never unify
+// them.
+export const F1_UA = 'idlescreen/1.0';
+
+// The route's cache life (index.js). F1 data changes on race weekends, not by
+// the minute; the health check's age window is built on it.
+export const F1_TTL_S = 3600;
 
 // Four SEQUENTIAL fetches at 10s each could stack to ~40s — far past the board's
 // 15s fetch (site/js/net.js) and health's 13s self-probe (worker/src/health.js),
@@ -138,18 +148,24 @@ function mapDrivers(j) {
   }));
 }
 
-// The season the digest describes. The /next payload carries it on the race;
-// the standings carry it on the list. Either will do — whichever block came
-// back — and a digest with neither simply has no season to name.
-function seasonOf(...jsons) {
-  for (const j of jsons) {
-    const s = j?.MRData?.RaceTable?.Races?.[0]?.season
-      ?? j?.MRData?.RaceTable?.season
-      ?? j?.MRData?.StandingsTable?.StandingsLists?.[0]?.season
-      ?? j?.MRData?.StandingsTable?.season;
-    if (s) return String(s);
-  }
-  return null;
+// The season the digest describes, which the season view prints over the
+// standings ("2026 season"). So the season of a block that has something in it
+// comes first, the standings' before the races': off season /next has moved on
+// to an empty next year (Races: [], season 2027) while the standings are still
+// this year's final table, and the note has to name the year those rows are
+// from. Early in a year it runs the other way: a new season with no standings
+// yet has its first race, and the race names the year. Only when no block has
+// a row does a table's own season header count, and a digest with nothing at
+// all simply has no season to name.
+function seasonOf(drivers, teams, next, last) {
+  const listed = [drivers, teams].map((j) => j?.MRData?.StandingsTable?.StandingsLists?.[0])
+    .filter((l) => l?.DriverStandings?.length || l?.ConstructorStandings?.length)
+    .map((l) => l.season)
+    .concat([next, last].map((j) => j?.MRData?.RaceTable?.Races?.[0]?.season));
+  const headers = [drivers, teams].map((j) => j?.MRData?.StandingsTable?.season)
+    .concat([next, last].map((j) => j?.MRData?.RaceTable?.season));
+  const s = [...listed, ...headers].find(Boolean);
+  return s ? String(s) : null;
 }
 
 function mapConstructors(j) {
@@ -166,7 +182,7 @@ function mapConstructors(j) {
 // failed to fetch). Null blocks degrade to null/[] rather than throwing.
 export function mapF1(nextJson, lastJson, driversJson, teamsJson) {
   return {
-    season: seasonOf(nextJson, driversJson, teamsJson, lastJson),
+    season: seasonOf(driversJson, teamsJson, nextJson, lastJson),
     next: mapNext(nextJson),
     ...mapLast(lastJson),
     drivers: mapDrivers(driversJson),
@@ -182,7 +198,7 @@ export async function fetchF1({ deadlineMs = F1_DEADLINE_MS } = {}) {
     // Shrink each fetch's timeout to the remaining budget so the last block
     // can't outlive the overall deadline.
     const res = await fetch(`${JOLPICA}/${path}/?format=json`, {
-      headers: { 'User-Agent': UA },
+      headers: { 'User-Agent': F1_UA },
       signal: AbortSignal.timeout(Math.min(10000, deadline - Date.now())),
     });
     if (!res.ok) throw new Error(`jolpica ${path} ${res.status}`);
@@ -234,5 +250,10 @@ export function mendF1(fresh, stale) {
     if (k === 'updatedAt' || k === 'stale' || k === 'partial' || k === 'mended') continue;
     if (empty(out[k])) out[k] = v;
   }
+  // The season names the standings (see seasonOf), so borrowed standings bring
+  // their own: /next alone, off season, would label last year's table with the
+  // next year.
+  const tables = (d) => !empty(d?.drivers) || !empty(d?.teams);
+  if (!tables(fresh) && tables(stale) && stale.season) out.season = stale.season;
   return { ...out, mended: true };
 }

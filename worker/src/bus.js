@@ -5,6 +5,9 @@
 
 const BASE = 'https://bustime.mta.info/api/siri/stop-monitoring.json';
 
+// The route's cache life (index.js): ≈ 1.5x the card's 60s poll.
+export const BUS_TTL_S = 90;
+
 export function mapSiriStop(json, stopId) {
   const delivery = json?.Siri?.ServiceDelivery?.StopMonitoringDelivery?.[0];
   const visits = delivery?.MonitoredStopVisit ?? [];

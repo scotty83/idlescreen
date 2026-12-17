@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { env } from 'cloudflare:test';
 import worker from '../../worker/src/index.js';
-import { mapF1, fetchF1 } from '../../worker/src/f1.js';
+import { mapF1, mendF1, fetchF1, F1_UA } from '../../worker/src/f1.js';
 import nextFx from './fixtures/f1-next.json';
 import lastFx from './fixtures/f1-last.json';
 import driversFx from './fixtures/f1-drivers.json';
@@ -46,6 +46,28 @@ describe('mapF1', () => {
     const empty = mapF1(null, null, null, null);
     expect(empty).toMatchObject({ next: null, lastRace: null, podium: null, drivers: [], teams: [] });
   });
+  it('borrowed standings bring their own season when only next year\'s empty calendar loaded', () => {
+    const fresh = { ...mapF1({ MRData: { RaceTable: { season: '2027', Races: [] } } }, null, null, null), partial: true };
+    expect(fresh.season).toBe('2027');
+    const mended = mendF1(fresh, mapF1(nextFx, lastFx, driversFx, teamsFx));
+    expect(mended.drivers[0].name).toBe('Antonelli');
+    expect(mended.season).toBe('2026');
+  });
+  it('names the standings\' season off season, not the empty next year /next has moved to', () => {
+    // Live 2026-12-17: /next answers Races: [] for 2027 while the standings are
+    // 2026's final table. The view's note sits over those rows.
+    const offNext = { MRData: { RaceTable: { season: '2027', Races: [] } } };
+    const off = mapF1(offNext, lastFx, driversFx, teamsFx);
+    expect(off.next).toBeNull();
+    expect(off.season).toBe('2026');
+    // A new year before its first race: no standings rows yet, so the race
+    // that is coming names the season.
+    const emptyTable = { MRData: { StandingsTable: { season: '2027', StandingsLists: [] } } };
+    const opener = { MRData: { RaceTable: { season: '2027', Races: [{ season: '2027', round: '1', raceName: 'Australian Grand Prix', date: '2027-03-14' }] } } };
+    expect(mapF1(opener, null, emptyTable, emptyTable).season).toBe('2027');
+    // Nothing but headers: a header still names a season.
+    expect(mapF1(offNext, null, null, null).season).toBe('2027');
+  });
 });
 
 describe('GET /f1', () => {
@@ -65,6 +87,22 @@ describe('GET /f1', () => {
     expect(digest.podium[0].driver).toBe('Leclerc');
     expect(digest.drivers[0].name).toBe('Antonelli');
     expect(digest.teams[0].cid).toBe('mercedes');
+  });
+
+  it('asks Jolpica as itself, never as a browser (the host 403s a browser agent)', async () => {
+    // 2026-12-17: Jolpica answered 403 to the Chrome string and the card went
+    // 502 on every board; an honest agent and no agent both got a 200.
+    const agents = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      agents.push(new Headers(init?.headers).get('User-Agent'));
+      return new Response(JSON.stringify(nextFx), { status: 200 });
+    }));
+    await fetchF1();
+    expect(agents).toHaveLength(4);
+    for (const ua of agents) {
+      expect(ua).toBe(F1_UA);
+      expect(ua).not.toMatch(/Mozilla|Chrome|Safari|AppleWebKit|Gecko/i);
+    }
   });
 
   it('survives a partial upstream failure (one block null, digest still served)', async () => {

@@ -11,7 +11,9 @@
 // with `canary` runs code instead of probing an endpoint, for the dependency
 // that has no route to watch (the CODES KV setup-code service; see codeCanary).
 // A validator (`ok`) returns true to pass. Anything else fails, and a string is
-// the reason, which becomes the alert's detail in place of the generic one.
+// the reason, which becomes the alert's detail in place of the generic one. It
+// is called as ok(payload, { now }), now in epoch ms, for the checks whose
+// verdict depends on the hour (ferry, f1); a run can inject that clock.
 // `image` (optional): the URL of an image the payload hands a board. It is
 // fetched the way a board's <img> would and must answer as an image (see
 // imageFault): the payload can be perfect while the picture it points at is
@@ -21,7 +23,7 @@
 // catches two silent degradations: the worker serving last-good cache
 // (`stale: true`) while an upstream refresh keeps failing, AND a frozen upstream
 // that keeps answering 200 with `stale: false` but an ever-older feed clock (the
-// ferry feed does exactly this). A brief blip inside the window is tolerated;
+// ferry feed has done exactly this). A brief blip inside the window is tolerated;
 // past it the data is misleading — how the NJT token cap and similar show up.
 // Self-hosters: change the hosts/paths (or delete the [triggers] block in
 // wrangler.toml to turn the cron off).
@@ -29,6 +31,12 @@
 import { APOD_TTL_S } from './apod.js';
 import { CHART_TTL_S } from './chart.js';
 import { SUBSTACK_TTL_S } from './posts.js';
+import { F1_TTL_S } from './f1.js';
+import { TFL_TTL_S } from './tfl.js';
+import { CITIBIKE_TTL_S } from './citibike.js';
+import { BUS_TTL_S } from './bus.js';
+import { SCORES_TTL_S } from './scores.js';
+import { NEWS_TTL_S } from './news.js';
 
 const STALE_MAX = 3600; // 1h: past this, stale cache means the upstream is really down
 
@@ -59,6 +67,25 @@ const IMAGE_HEADERS = {
   Referer: BOARD_ORIGIN,
 };
 const IMAGE_TIMEOUT_MS = 8000;
+
+// New York's wall clock as minutes past midnight, for the checks that only
+// expect something during service hours.
+const NY_HM = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: 'numeric', minute: 'numeric' });
+function nyMinutes(ms) {
+  const p = Object.fromEntries(NY_HM.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return Number(p.hour) * 60 + Number(p.minute);
+}
+
+// When NYC Ferry is certainly sailing, every day of the year: its first boats
+// leave around 05:00 and its last around 21:40, so from 07:00 to 19:30 a board
+// with no onward departure anywhere on the system is broken, not quiet.
+const FERRY_DAY_FROM = 7 * 60;
+const FERRY_DAY_TO = 19 * 60 + 30;
+
+// A trip that still leaves somewhere after nowSec: a call in the future with
+// another call after it (the last call is an arrival, not a departure).
+const departsAfter = (trip, nowSec) => Array.isArray(trip?.stops)
+  && trip.stops.some((s, i) => i < trip.stops.length - 1 && Number(s?.t) > nowSec);
 
 export const CHECKS = [
   {
@@ -220,15 +247,35 @@ export const CHECKS = [
     ok: (j) => Array.isArray(j.alerts) && j.alerts.every((a) => typeof a?.header === 'string'),
   },
   {
-    // NYC Ferry has genuinely quiet periods (midday, overnight), and an empty
-    // board then is correct rather than broken, so the validator asserts shape
-    // only; a check that flapped every night would be worse than no check (same
-    // reasoning as espn's always-in-season team). maxStaleSec does the real
-    // work: a feed that stopped refreshing shows up as sustained staleness.
+    // NYC Ferry: the schedule joined with the live feed (worker/src/ferry.js).
+    // The card went dark at every landing in December 2026 while this check
+    // stayed green, because it asked only for a trips array: the feed had
+    // started listing just each boat's next landing, no row had an onward stop,
+    // and an empty board looked like a quiet one. So it now asks what a board
+    // needs, and each failure says which part is missing.
+    //   no landings / no schedule: the schedule half came back empty.
+    //   live feed matches nothing: three or more boats live and none found in
+    //     the schedule is the trip ids having moved under the join (a new
+    //     edition the worker has not read, or ids it cannot read any more).
+    //   no departures: between 07:00 and 19:30 in New York the system is
+    //     sailing, so some trip must still leave somewhere with a landing after
+    //     it. Excused when the feed lists no ferries at all: that is service
+    //     suspended (ice, a storm), and an empty board is then the truth.
+    // maxStaleSec still catches the frozen feed (stale:false over an ever-older
+    // feed clock, which the route reports as its updatedAt).
     name: 'ferry',
     path: '/ferry/departures',
     maxStaleSec: STALE_MAX,
-    ok: (j) => Array.isArray(j.trips),
+    ok: (j, { now = Date.now() } = {}) => {
+      if (!Array.isArray(j.trips)) return false;
+      if (!Array.isArray(j.landings) || !j.landings.length) return 'no landings';
+      if (!(Number(j.schedule?.trips) > 0)) return 'no schedule';
+      if (j.liveTotal >= 3 && j.liveMatched === 0) return 'live feed matches nothing in the schedule';
+      const hm = nyMinutes(now);
+      if (hm >= FERRY_DAY_FROM && hm <= FERRY_DAY_TO && j.liveTotal !== 0
+        && !j.trips.some((t) => departsAfter(t, now / 1000))) return 'no departures in service hours';
+      return true;
+    },
   },
   {
     // NASA Daily Photo. Added the day after APOD moved to science.nasa.gov
@@ -367,6 +414,88 @@ export const CHECKS = [
       && typeof j.posts[0]?.title === 'string' && j.posts[0].title.length > 0,
   },
   {
+    // Formula 1 (Jolpica). Added when Jolpica began refusing the browser agent
+    // the route sent (2026-12-17): the card answered 502 on every board and
+    // nothing paged, because nothing watched it. The card's backbone is the
+    // championship, so the drivers' table must have a named leader. `next` is
+    // allowed to be null (off season it is, with the final standings still
+    // served), and from January to March a new season can have a calendar and
+    // no table yet, so then a next race will do instead.
+    name: 'f1',
+    path: '/f1',
+    maxStaleSec: F1_TTL_S + STALE_MAX,
+    ok: (j, { now = Date.now() } = {}) => {
+      const leader = Array.isArray(j.drivers) ? j.drivers[0] : null;
+      if (typeof leader?.name === 'string' && leader.name) return true;
+      if (new Date(now).getUTCMonth() <= 2 && typeof j.next?.name === 'string' && j.next.name) return true;
+      return 'no championship leader';
+    },
+  },
+  {
+    // TfL line status, all 19 lines in one fleet-wide digest. A line whose
+    // status TfL stopped describing reads 'Unknown' (mapTfl), so a table of
+    // nothing but Unknown is the feed reshaped, not a quiet day.
+    name: 'tfl',
+    path: '/tfl/status',
+    maxStaleSec: TFL_TTL_S + STALE_MAX,
+    ok: (j) => {
+      if (!Array.isArray(j.lines) || !j.lines.length) return 'no lines';
+      if (!j.lines.every((l) => typeof l?.id === 'string' && l.id && typeof l.status === 'string' && l.status)) return 'a line lost its id or status';
+      return j.lines.some((l) => l.status !== 'Unknown') || 'every line Unknown';
+    },
+  },
+  {
+    // Citi Bike (GBFS). One large, long-standing Chelsea station (W 21 St &
+    // 6 Ave, from the bundled data/citibike-stations.json) must come back: the
+    // route drops an id the feed no longer lists, so an empty list is the feed
+    // reshaped or the ids renumbered, which would empty every card.
+    name: 'citibike',
+    path: '/citibike/status?ids=66dc120f-0aca-11e7-82f6-3863bb44ef7c',
+    maxStaleSec: CITIBIKE_TTL_S + STALE_MAX,
+    ok: (j) => (Array.isArray(j.stations) && j.stations.some((s) => s?.id === '66dc120f-0aca-11e7-82f6-3863bb44ef7c'))
+      || 'station missing from the feed',
+  },
+  {
+    // MTA Bus Time, one leg from the bundled data/express-bus.json (the X27 at
+    // its Shore Rd/4 Av stop). Express buses do not run all night, so an empty
+    // arrivals list is normal and only the shape is asserted. A worker without
+    // MTA_BUS_KEY answers 503 bus_not_configured, which probe() scores as a skip.
+    name: 'bus',
+    path: '/bus/stops?legs=308640:MTA%20NYCT_X27',
+    maxStaleSec: BUS_TTL_S + STALE_MAX,
+    ok: (j) => Array.isArray(j.stops) && j.stops.length === 1 && Array.isArray(j.stops[0]?.arrivals),
+  },
+  {
+    // Golf (ESPN's PGA scoreboard). Shape only: between tournaments and out of
+    // season there is no field, and the card says so. ESPN itself is watched
+    // by the espn check; this one catches the mapper or the route breaking.
+    name: 'golf',
+    path: '/golf',
+    maxStaleSec: SCORES_TTL_S + STALE_MAX,
+    ok: (j) => typeof j.state === 'string' && Array.isArray(j.players),
+  },
+  {
+    // Tennis (ESPN's ATP and WTA scoreboards). Shape only, as for golf: the
+    // seasons end, and an empty draw is then correct.
+    name: 'tennis',
+    path: '/tennis',
+    maxStaleSec: SCORES_TTL_S + STALE_MAX,
+    ok: (j) => Array.isArray(j.rows),
+  },
+  {
+    // News, through NPR's feed: the route hands the RSS text to the board, so
+    // what can rot is the feed answering 200 with something that is not one
+    // (a consent page, an empty channel). At least one titled <item> is the
+    // card's whole contract. Stands in for the other feeds, which share the route.
+    name: 'news',
+    path: '/news/npr',
+    maxStaleSec: NEWS_TTL_S + STALE_MAX,
+    ok: (j) => (typeof j.xml === 'string' && /<item[\s>][\s\S]*?<title>[\s\S]*?<\/item>/i.test(j.xml)) || 'no titled <item> in the feed',
+  },
+  // iCloud shared albums get no check: the route only reads an album a board
+  // owner shared, and there is no public album of our own to probe, so a check
+  // would watch someone else's photos or nothing.
+  {
     // The setup-code service is the one dependency with no route worth probing:
     // a broken namespace, an exhausted quota or a KV outage stays invisible
     // until somebody is standing at a board typing a code that will never work.
@@ -448,10 +577,10 @@ async function codeWriteCycle(selfFetch, sleepImpl = sleep) {
 // cached(), which stamps updatedAt as epoch seconds on the way out, so on a
 // `path` check this is never legitimately null (see probe). null when
 // absent/unparseable.
-function ageSeconds(updatedAt) {
+function ageSeconds(updatedAt, nowMs = Date.now()) {
   const n = Number(updatedAt);
   if (!Number.isFinite(n)) return null;
-  return Math.floor(Date.now() / 1000) - n;
+  return Math.floor(nowMs / 1000) - n;
 }
 
 // Rejects with a TimeoutError if p doesn't settle in ms; clears the timer on
@@ -511,11 +640,12 @@ async function probe(check, selfFetch, extFetch, ctx = {}) {
     const body = await res.text();
     let json;
     try { json = JSON.parse(body); } catch { return { name: check.name, ok: false, detail: 'unparseable response' }; }
-    const verdict = check.ok(json);
+    const now = ctx.now ? ctx.now() : Date.now();
+    const verdict = check.ok(json, { now });
     if (typeof verdict === 'string' || !verdict) {
       return { name: check.name, ok: false, detail: verdict || 'unexpected shape/content' };
     }
-    const age = ageSeconds(json.updatedAt);
+    const age = ageSeconds(json.updatedAt, now);
     // A body from one of OUR routes without a readable updatedAt is a broken
     // route, not a shrug. The old code let it pass: age came back null, the
     // staleness test below skipped on null, and the check reported ok. That
@@ -528,8 +658,9 @@ async function probe(check, selfFetch, extFetch, ctx = {}) {
     }
     // Age first, independent of the stale flag. A frozen upstream that keeps
     // answering 200 reports stale:false but an ever-older updatedAt (the ferry
-    // feed preserves the upstream feed clock and always clears stale on a live
-    // response); nesting this test inside the stale branch let that sail through
+    // feed keeps the upstream feed clock, and until it learned to flag a stopped
+    // clock it cleared stale on every live response); nesting this test inside
+    // the stale branch let that sail through
     // forever. Past maxStaleSec the data is misleading whether or not the worker
     // itself flagged the cache stale, so FAIL either way.
     if (check.maxStaleSec && age !== null && age > check.maxStaleSec) {
@@ -562,9 +693,11 @@ async function probe(check, selfFetch, extFetch, ctx = {}) {
 // for tests). opts.writeCycle opts the code canary into its full mint-and-redeem
 // path: the cron passes it, the public /health route must not (see codeCanary).
 // opts.sleep replaces the canary's throttle-retry wait, so a test can exercise
-// that path without spending 11 real seconds; production never passes it.
+// that path without spending 11 real seconds; opts.now (() => epoch ms) is the
+// clock the validators and the age test read, so a test can stand at 03:00 or
+// noon in New York. Production passes neither.
 export async function runHealthChecks(env, selfFetch, extFetch = fetch, opts = {}) {
-  const ctx = { env, selfFetch, writeCycle: opts.writeCycle === true, sleep: opts.sleep ?? sleep };
+  const ctx = { env, selfFetch, writeCycle: opts.writeCycle === true, sleep: opts.sleep ?? sleep, now: opts.now ?? Date.now };
   const results = await Promise.all(CHECKS.map((c) => probe(c, selfFetch, extFetch, ctx)));
   return { ok: results.every((r) => r.ok), at: new Date().toISOString(), results };
 }

@@ -8,6 +8,9 @@ import { ESPN_UA } from './espn.js';
 
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports';
 
+// The routes' cache life (index.js): ≈ 1.5x the cards' 5-minute poll.
+export const SCORES_TTL_S = 450;
+
 // scoreboard() is the ONLY thing in this file that reaches ESPN — golf and both
 // tennis tours all come through here — so the shared ESPN_UA belongs on this one
 // fetch. This used to send a full browser UA; ESPN's edge started 403ing that on

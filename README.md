@@ -875,7 +875,7 @@ welcome screen; re-enter a setup code to restore.
 | Met + AIC + Cleveland (art) | build-time manifest | CC0 works; `node tools/build-art-manifest.js` to refresh |
 | Wikimedia (history) | direct, keyless | |
 | PANYNJ RidePATH (PATH) | Worker, keyless | no CORS upstream; 30 s cached digest, projected epochs |
-| NYC Ferry GTFS-RT | Worker, keyless | protobuf decoded Worker-side; trip/route names from bundled `data/ferry.json` |
+| NYC Ferry GTFS + GTFS-RT | Worker, keyless | the live trip updates list only each boat's next landing, so the worker joins them with NYC Ferry's static schedule zip, which it keeps in the Cache API for 7 days and rechecks every 10 min with a conditional GET (`worker/src/ferryschedule.js`, `worker/src/ferry.js`). Sailings the feed has not reported yet come from the schedule, up to 3 h ahead. Each trip carries its route and headsign; bundled `data/ferry.json` is only the landing list Settings offers |
 | Citi Bike GBFS | Worker, keyless | live `station_status` proxied + cached **90 s**. GBFS publishes on a 60 s ttl and the card polls every 60 s, so a TTL at the poll interval expires just before every request and a lone board never hits the cache; ~1.5x the poll is what makes the entry actually get used. Station names from bundled `data/citibike-stations.json` (rebuild via `tools/build-citibike-data.js`) |
 | TfL Unified API | Worker, keyless | `Line/Mode/.../Status` proxied + cached 120 s; line names/colours in `site/js/tfl-lines.js`; optional `TFL_KEY` only raises rate limits |
 | Bundled words.json (word of the day) | none | curated 366+ list, zero network — shares `dailyPick` with quotes |
@@ -900,7 +900,7 @@ card's labels rather than breaking it.
 | Command | Rebuilds | Re-run when |
 |---|---|---|
 | `node tools/build-stations.js` | subway / LIRR / Metro-North / Amtrak station lists | MTA or Amtrak changes stations |
-| `node tools/build-ferry-data.js` | NYC Ferry landings + trips | the ferry schedule changes (a stale trips map only degrades destination labels; the widget falls back to each trip's last stop name) |
+| `node tools/build-ferry-data.js` | NYC Ferry landings | a landing opens, closes or is renamed (trips and routes come from the worker, which reads the schedule itself; a stale list only offers an old name in Settings) |
 | `node tools/build-citibike-data.js` | Citi Bike station names | docks are added or renamed |
 | `node tools/build-express-bus-data.js` | express-bus routes + stops from MTA GTFS | MTA reworks the QM/BM/SIM/X network (rare; a stale file means an occasional stop returns empty) |
 | `node tools/build-teams.js` | the pickable teams per league, from ESPN | a league's team set changes |
@@ -959,11 +959,22 @@ checks in `worker/src/health.js`:
 | `njt` | `/njt/departures` still has a *future* departure. NJT's schedule is a static daily timetable, so "old" is not "wrong", but a prior-day timetable is |
 | `path` | `/path/realtime` still carries its station map, every station with both `ToNY` and `ToNJ`. PATH runs 24/7, so a missing map means the RidePATH feed reshaped; the direction arrays themselves may be empty between trains |
 | `subway` | `/alerts/subway` returns an alerts array whose rows still carry a header. An empty array passes (a day with no alerts is good news). Stands in for the whole `/alerts/{subway,lirr,mnr}` family: one upstream, so three checks would page three times for one MTA outage |
-| `ferry` | `/ferry/departures` returns a trips array. Empty passes, since NYC Ferry has genuinely quiet hours, which leaves the stale window as the real watchdog for this route |
+| `ferry` | `/ferry/departures` carries the schedule's landings and edition; if three or more boats are live, at least one of them was found in the schedule (otherwise the trip ids moved under the join); and between 07:00 and 19:30 New York time some trip still leaves a landing with another after it. An empty board passes at night, and also by day when the feed lists no ferries at all (service suspended). Each failure names which of these it was. Added after the card went dark at every landing while the old shape-only check stayed green |
 | `apod` | `/apod` returns a titled photo whose URL is an https image on `assets.science.nasa.gov`, dated within the last few days. Its stale window is 2 h (the route's 1 h cache plus the usual hour), and the date catches a feed that froze while still answering 200. The image itself is not fetched. Added after APOD's move to science.nasa.gov went unnoticed |
 | `chart` | `/chart` returns a numbered, titled chart whose image is https on `cdn.statcdn.com` and dated within two weeks, with a description on at least one chart and a topic on at least one of the ten served (a topic comes from each chart's own page, a second upstream the list itself never needs). **The image is fetched**, the way a board's `<img>` would (browser agent, the app as referrer), and must answer as an image: the worker builds that URL from the chart's id, so nothing else would notice the CDN path moving or hotlinks being refused. A chart filed under an industry the topic rules do not know fails the check too, with the ids in the alert, which is how one industry added or renumbered shows up while the other topics look fine. Every failure of this check names what it found. Added after Statista's November 2026 redesign blanked the card unnoticed |
 | `substack` | `/posts/substack?pub=astralcodexten` returns at least one post, the newest with a title. Its stale window is the route's 10 min cache plus the usual hour. Added after the posts API changed shape and began answering the production worker with 429, which left every Substack card empty unnoticed; it is also what proves the RSS fallback works from production |
+| `f1` | `/f1` has a drivers' championship with a named leader. `next` may be empty off season; from January to March a next race is accepted in place of the table, since a new season starts without one. Added after Jolpica began refusing the browser agent the route sent |
+| `tfl` | `/tfl/status` returns lines with ids and status text, not every one of them `Unknown` |
+| `citibike` | `/citibike/status` returns one long-standing station (W 21 St & 6 Ave) from the bundled dataset, so a reshaped or renumbered feed shows up as that station missing |
+| `bus` | `/bus/stops` answers for one express leg from the bundled data (the X27 at Shore Rd/4 Av) in the right shape. Empty arrivals pass, since express buses do not run all night; a worker without `MTA_BUS_KEY` is skipped |
+| `golf`, `tennis` | `/golf` and `/tennis` answer in the scoreboard shape. Shape only, since seasons end and an empty draw is then correct; ESPN itself is the `espn` check's |
+| `news` | `/news/npr` returns an RSS body with at least one titled `<item>`. Stands in for the other feeds on the same route |
 | `code` | the setup-code service answers at all. A broken CODES namespace, an exhausted quota or a KV outage is otherwise invisible until somebody stands at a board typing a code that will never work |
+
+These newer route checks (`f1` through `news`) allow each route's own cache life
+plus the usual hour before an answer counts as stale. There is no iCloud check:
+the route only reads albums board owners shared, and there is no public album
+of our own to probe.
 
 The `m365` check earned its place: that row is the only one assembled from
 several feeds, and when its previous endpoint became a permanent 404 the card

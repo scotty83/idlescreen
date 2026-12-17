@@ -3,6 +3,10 @@
 // so this only returns live counts keyed by station id. See spec
 // docs/superpowers/specs/2026-07-12-citibike-widget-design.md.
 
+// The route's cache life (index.js): GBFS publishes on a 60s ttl and the card
+// polls every 60s, so ~1.5x the poll is what lets a lone board hit the entry.
+export const CITIBIKE_TTL_S = 90;
+
 export function mapCitibike(json, ids) {
   const byId = new Map();
   for (const s of json?.data?.stations ?? []) byId.set(s.station_id, s);

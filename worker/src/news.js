@@ -62,6 +62,10 @@ const FEEDS = {
   'guardian-sport-epl': 'https://www.theguardian.com/football/premierleague/rss',
 };
 
+// The route's cache life (index.js): ≈ 1.5x the card's 10-minute poll (600s
+// expired on every request).
+export const NEWS_TTL_S = 900;
+
 export function newsFeedUrl(id) {
   // Object.hasOwn so inherited keys ('constructor' matches the route regex)
   // don't resolve to a prototype member instead of null.

@@ -6,8 +6,8 @@ import { mapYahooChart, quoteFreshS, quoteTrading, QUOTE_ACTIVE_S } from './mark
 import { sharedMapGet, freshForEarliest, earliestFreshUntil, FRESH_UNTIL_MS } from './sharedmap.js';
 import { getNjtSchedule, fetchNjtAlerts, nyDate } from './njt.js';
 import { fetchMtaAlerts } from './alerts.js';
-import { fetchBusStops, parseLegs } from './bus.js';
-import { fetchNewsFeed, newsFeedUrl } from './news.js';
+import { fetchBusStops, parseLegs, BUS_TTL_S } from './bus.js';
+import { fetchNewsFeed, newsFeedUrl, NEWS_TTL_S } from './news.js';
 import { fetchTeamSummary, teamFreshS, LEAGUE_PATHS as SPORTS_LEAGUES } from './sports.js';
 import { fetchPathRealtime, WEDGED_S } from './path.js';
 import { fetchFerryDepartures } from './ferry.js';
@@ -16,12 +16,12 @@ import { fetchIcloudAlbum } from './icloud.js';
 import { fetchGdriveAlbum } from './gdrive.js';
 import { fetchServiceRows, serviceDigest, mendServiceStatuses, SERVICES, SVC_DEADLINE_MS } from './svcstatus.js';
 import { fetchApod, APOD_TTL_S } from './apod.js';
-import { fetchCitibike } from './citibike.js';
-import { fetchTfl } from './tfl.js';
+import { fetchCitibike, CITIBIKE_TTL_S } from './citibike.js';
+import { fetchTfl, TFL_TTL_S } from './tfl.js';
 import { parseBeacon, beaconDataPoint, deviceModel, originHost, MAX_BODY as BEACON_MAX_BYTES } from './fleet.js';
 import { fetchChart, resolveTopic, CHART_TTL_S } from './chart.js';
-import { fetchF1, mendF1 } from './f1.js';
-import { fetchGolf, fetchTennis } from './scores.js';
+import { fetchF1, mendF1, F1_TTL_S } from './f1.js';
+import { fetchGolf, fetchTennis, SCORES_TTL_S } from './scores.js';
 import { fetchAmtrak } from './amtrak.js';
 import { runHealthChecks, notify, alertPlan, nextFailingState, heartbeat } from './health.js';
 
@@ -770,8 +770,14 @@ const handlers = {
 
     if (path === '/ferry/departures' && request.method === 'GET') {
       // 90s ≈ 1.5x the card's 60s poll; stop times are absolute epochs the card
-      // counts down locally, so an older digest still reads right.
-      return cached(url.origin, 'ferry', 90, () => fetchFerryDepartures());
+      // counts down locally, so an older digest still reads right. The digest
+      // carries the feed's clock as updatedAt and stale once it stops, and, as
+      // for PATH, an entry never outlives the moment that clock counts as
+      // stopped. The schedule half keeps its own cache (ferryschedule.js).
+      const ttl = (d) => (d.stale ? 90 : Math.min(90, d.updatedAt + WEDGED_S + 1 - Date.now() / 1000));
+      // 'ferry2': entries under the old key hold the feed alone, without the
+      // landings and schedule the health check asks for.
+      return cached(url.origin, 'ferry2', ttl, () => fetchFerryDepartures(url.origin));
     }
 
     if (path === '/posts/substack' && request.method === 'GET') {
@@ -805,17 +811,17 @@ const handlers = {
 
     // Golf and Tennis: 450s ≈ 1.5x the cards' 5-minute poll.
     if (path === '/golf' && request.method === 'GET') {
-      return cached(url.origin, 'golf', 450, () => fetchGolf());
+      return cached(url.origin, 'golf', SCORES_TTL_S, () => fetchGolf());
     }
 
     if (path === '/tennis' && request.method === 'GET') {
-      return cached(url.origin, 'tennis', 450, () => fetchTennis());
+      return cached(url.origin, 'tennis', SCORES_TTL_S, () => fetchTennis());
     }
 
     if (path === '/f1' && request.method === 'GET') {
       // One global digest (next race + last podium + standings) from Jolpica,
       // fanned out and merged in fetchF1. 1h TTL — F1 data changes weekly.
-      return cached(url.origin, 'f1', 3600, () => fetchF1(), { mend: mendF1 });
+      return cached(url.origin, 'f1', F1_TTL_S, () => fetchF1(), { mend: mendF1 });
     }
 
     if (path === '/amtrak/departures' && request.method === 'GET') {
@@ -859,13 +865,13 @@ const handlers = {
       // GBFS publishes on a 60s ttl; cache 90s (~1.5x the card's 60s poll) so a
       // single board actually hits the entry instead of expiring it every time.
       // Sorted ids so permutations share a key.
-      return cached(url.origin, `citibike:${[...ids].sort().join(',')}`, 90, () => fetchCitibike(ids));
+      return cached(url.origin, `citibike:${[...ids].sort().join(',')}`, CITIBIKE_TTL_S, () => fetchCitibike(ids));
     }
 
     if (path === '/tfl/status' && request.method === 'GET') {
       // One fleet-wide digest of all 19 lines; the widget filters to the chosen
       // set. 180s ≈ 1.5x the TfL card's 2-minute poll.
-      return cached(url.origin, 'tfl', 180, () => fetchTfl(env));
+      return cached(url.origin, 'tfl', TFL_TTL_S, () => fetchTfl(env));
     }
 
     if (path === '/gdrive/album' && request.method === 'GET') {
@@ -908,7 +914,7 @@ const handlers = {
     if (newsMatch && request.method === 'GET') {
       if (!newsFeedUrl(newsMatch[1])) return json({ error: 'unknown_feed' }, 404);
       // 900s ≈ 1.5x the card's 10-minute poll (600s expired on every request).
-      return cached(url.origin, `news:${newsMatch[1]}`, 900, () => fetchNewsFeed(newsMatch[1]));
+      return cached(url.origin, `news:${newsMatch[1]}`, NEWS_TTL_S, () => fetchNewsFeed(newsMatch[1]));
     }
 
     if (path === '/bus/stops' && request.method === 'GET') {
@@ -920,7 +926,7 @@ const handlers = {
       const busKey = `bus:${legs.map((l) => `${l.stopId}:${l.lineRef}`).sort().join(',')}`;
       // 90s ≈ 1.5x the card's 60s poll. Bus rows are absolute arrival times the
       // card counts down locally, so a slightly older digest still reads right.
-      return cached(url.origin, busKey, 90, () => fetchBusStops(env, legs));
+      return cached(url.origin, busKey, BUS_TTL_S, () => fetchBusStops(env, legs));
     }
 
     // On-demand health probe (same checks the cron runs). Returns 200 when all

@@ -435,46 +435,69 @@ describe('mapPath', () => {
 });
 
 describe('mapFerry', () => {
-  it('names the real last landing of a sailing cut short, not its headsign', () => {
-    const data = { stops: [{ id: 'A', name: 'Wall St' }, { id: 'B', name: 'Sunset Park' }], routes: {}, trips: { 74: ['R', 'Rockaway'] } };
-    const trip = { tripId: '74', stops: [{ stopId: 'A', t: 2000 }, { stopId: 'B', t: 3000 }] };
-    expect(mapFerry({ trips: [trip] }, data, 'A', 1000).departures[0].dest).toBe('Rockaway');
-    expect(mapFerry({ trips: [{ ...trip, short: true }] }, data, 'A', 1000).departures[0].dest).toBe('Sunset Park');
-  });
-
-  const data = {
-    stops: [{ id: '17', name: 'East 34th Street' }, { id: '4', name: 'Hunters Point South' }, { id: '87', name: 'Wall St/Pier 11' }],
-    trips: { '52': ['ER', 'Wall St./Pier 11'] },
-    routes: { ER: { name: 'East River', color: '00839C' } },
-  };
+  // The worker's digest joins NYC Ferry's schedule with its live feed, so each
+  // trip carries its own route and headsign (worker/src/ferry.js).
+  const ER = { name: 'East River', color: '00839C' };
+  const data = { stops: [{ id: '17', name: 'East 34th Street' }, { id: '4', name: 'Hunters Point South' }, { id: '87', name: 'Wall St/Pier 11' }] };
   const digest = { trips: [
-    { tripId: '52', stops: [{ stopId: '17', t: 1300 }, { stopId: '4', t: 1900 }, { stopId: '87', t: 2500 }] },
-    { tripId: '999', stops: [{ stopId: '4', t: 1400 }, { stopId: '17', t: 2000 }] }, // unknown trip id
-    { tripId: '53', stops: [{ stopId: '87', t: 1200 }, { stopId: '17', t: 1800 }] }, // terminates at landing
-    { tripId: '54', stops: [{ stopId: '17', t: 900 }, { stopId: '87', t: 1500 }] },  // already departed
+    { tripId: '52', live: true, route: ER, headsign: 'Wall St./Pier 11', stops: [{ stopId: '17', t: 1300 }, { stopId: '4', t: 1900 }, { stopId: '87', t: 2500 }] },
+    { tripId: '999', live: true, route: null, stops: [{ stopId: '4', t: 1400 }, { stopId: '17', t: 2000 }] }, // no sailing in the schedule
+    { tripId: '53', live: false, route: ER, headsign: 'East 34th Street', stops: [{ stopId: '87', t: 1200 }, { stopId: '17', t: 1800 }] }, // terminates at landing
+    { tripId: '54', live: true, route: ER, headsign: 'Wall St./Pier 11', stops: [{ stopId: '17', t: 900 }, { stopId: '87', t: 1500 }] }, // already departed
   ] };
-  it('lists future departures from the landing with route info', () => {
+
+  it('lists future departures from the landing with the trip\'s own route and headsign', () => {
     const vm = mapFerry(digest, data, '17', 1000);
     expect(vm.landingName).toBe('East 34th Street');
-    expect(vm.departures[0]).toEqual({
-      min: 5, t: 1300, dest: 'Wall St./Pier 11', route: { name: 'East River', color: '00839C' },
-    });
-  });
-  it('falls back to the final stop name when the trips map is stale', () => {
-    const vm = mapFerry(digest, data, '17', 1000);
-    const unknown = vm.departures.find((d) => d.t === 2000);
-    expect(unknown).toBeUndefined(); // trip 999 TERMINATES at 17 -> arrival, excluded
-    const vm4 = mapFerry(digest, data, '4', 1000);
-    const fallback = vm4.departures.find((d) => d.t === 1400);
-    expect(fallback.dest).toBe('East 34th Street'); // last onward stop's name
-    expect(fallback.route).toBeNull();
+    expect(vm.departures[0]).toEqual({ min: 5, t: 1300, dest: 'Wall St./Pier 11', route: ER });
   });
   it('excludes terminating and departed trips', () => {
     const vm = mapFerry(digest, data, '17', 1000);
     expect(vm.departures.map((d) => d.t)).toEqual([1300]);
   });
+  it('a trip with no route draws no chip and no headsign goes by its last landing', () => {
+    const vm4 = mapFerry(digest, data, '4', 1000);
+    const bare = vm4.departures.find((d) => d.t === 1400);
+    expect(bare.dest).toBe('East 34th Street');
+    expect(bare.route).toBeNull();
+  });
+  it('a sailing cut short (the worker drops its headsign) names its real last landing', () => {
+    const cut = { trips: [{ tripId: '74', live: true, route: ER, stops: [{ stopId: '87', t: 2000 }, { stopId: '4', t: 3000 }] }] };
+    expect(mapFerry(cut, data, '87', 1000).departures[0]).toMatchObject({ dest: 'Hunters Point South', route: ER });
+  });
+  it('reads the old worker\'s payload without throwing (beta runs on the production API until a promote)', () => {
+    // Trips with only tripId and stops, a `short` flag, no landings.
+    const old = { updatedAt: 1, stale: false, trips: [
+      { tripId: '52', stops: [{ stopId: '17', t: 1300 }, { stopId: '87', t: 2500 }] },
+      { tripId: '55', stops: [{ stopId: '17', t: 1400 }, { stopId: '4', t: 1900 }], short: true },
+    ] };
+    const vm = mapFerry(old, data, '17', 1000);
+    expect(vm.landingName).toBe('East 34th Street');
+    expect(vm.departures).toEqual([
+      { min: 5, t: 1300, dest: 'Wall St/Pier 11', route: null },
+      { min: 7, t: 1400, dest: 'Hunters Point South', route: null },
+    ]);
+    expect(() => mapFerry({ trips: [{ tripId: 'x' }, null] }, data, '17', 1000)).not.toThrow();
+  });
+  it('names landings from the digest first, the bundle second', () => {
+    const named = { ...digest, landings: [{ id: '17', name: 'East 34th St (renamed)' }] };
+    expect(mapFerry(named, data, '17', 1000).landingName).toBe('East 34th St (renamed)');
+    expect(mapFerry(named, data, '4', 1000).landingName).toBe('Hunters Point South');
+  });
+  it('reads Governors Island\'s old id (111) and its new one (65) as one landing', () => {
+    // The December 2026 schedule renumbered the landing; a board saved on 111
+    // must keep its boats whether or not its config has been normalised since.
+    const gi = { landings: [{ id: '65', name: 'Governors Island' }], trips: [
+      { tripId: '2518', live: true, route: { name: 'South Brooklyn', color: 'FFD100' }, headsign: 'East 34th Street', stops: [{ stopId: '65', t: 1300 }, { stopId: '24', t: 1800 }] },
+    ] };
+    for (const landing of ['111', '65']) {
+      const vm = mapFerry(gi, { stops: [] }, landing, 1000);
+      expect(vm.landingName, landing).toBe('Governors Island');
+      expect(vm.departures.map((d) => d.dest), landing).toEqual(['East 34th Street']);
+    }
+  });
   it('survives missing static data', () => {
-    const vm = mapFerry(digest, null, '17', 1000);
+    const vm = mapFerry({ trips: [{ tripId: '9', stops: [{ stopId: '17', t: 1300 }, { stopId: '87', t: 2500 }] }] }, null, '17', 1000);
     expect(vm.departures[0].dest).toBe('Ferry');
   });
 });

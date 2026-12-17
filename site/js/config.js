@@ -31,6 +31,14 @@ export const ART_CATS = [
 export const WIDGET_IDS = CATALOG_IDS;
 export const WIDGET_GROUPS = CATALOG_GROUPS;
 
+// NYC Ferry landings that changed id in a schedule edition, old id to new.
+// Governors Island's landing was stop 111 ("Gov. Island/Yankee Pier") until the
+// December 2026 schedule made it 65. A board saved on the old id moves to the
+// new one here, so Settings shows it selected; the card itself also reads the
+// two as one landing (site/js/widgets/ferry.js), for a board whose saved
+// config has not been through this since.
+export const FERRY_LANDING_MOVED = Object.freeze({ 111: '65' });
+
 const SERVICE_IDS = ['webex', 'zoom', 'slack', 'ubiquiti', 'cloudflare', 'github', 'm365', 'gworkspace', 'aws', 'claude', 'openai'];
 
 // NJ Transit rail lines served from New York Penn Station. The widget is
@@ -447,7 +455,9 @@ export function normalizeConfig(raw) {
       dir: ['both', 'ToNY', 'ToNJ'].includes(raw.path?.dir) ? raw.path.dir : DEFAULT_CONFIG.path.dir,
     },
     ferry: {
-      landing: /^\d{1,4}$/.test(raw.ferry?.landing ?? '') ? raw.ferry.landing : DEFAULT_CONFIG.ferry.landing,
+      landing: /^\d{1,4}$/.test(raw.ferry?.landing ?? '')
+        ? FERRY_LANDING_MOVED[raw.ferry.landing] ?? raw.ferry.landing
+        : DEFAULT_CONFIG.ferry.landing,
     },
     art: {
       every: Math.min(Math.max(num(raw.art?.every, 30), 1), 360),
