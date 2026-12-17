@@ -1,6 +1,7 @@
 # Cloudflare Worker: NJT proxy + setup-code exchange + markets.
-# Deploy: auto-deploys via GitHub Actions (.github/workflows/deploy-worker.yml)
-# on push to main when worker/ changes; manual fallback `npm run deploy:worker`
+# Deploy: auto-deploys via GitHub Actions (the deploy-worker job in
+# .github/workflows/test.yml) on a green push to main when a file in the worker
+# bundle changed (tools/worker-changed.js); manual fallback `npm run deploy:worker`
 # from the repo root (it passes --config worker/wrangler.toml). NEVER run a
 # bare `npx wrangler deploy` from worker/ or any subfolder: wrangler 4.x picks
 # up the repo-root wrangler.jsonc first, which is the BETA SITE worker

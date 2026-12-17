@@ -7,6 +7,13 @@ on:
     branches: [main, dev]
   pull_request:
 
+# One run at a time per branch, in order, so an older push to main can never
+# finish last and publish over a newer one, and deploy-worker below always finds
+# the run before it already settled.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   # The three suites run as separate jobs so one failing does not hide the
   # other two (`npm test` chains them with &&).
@@ -84,6 +91,65 @@ jobs:
       # tree; docs:stage (inside deploy:frontdoor) needs it installed.
       - run: npm ci --prefix docs-site
       - run: npm run deploy:frontdoor
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  deploy-worker:
+    # Deploys the API worker (worker/wrangler.toml) behind the same gate as the
+    # two Pages deploys: push-to-main only, after the site suite, the worker
+    # suite and the docs build all pass. It used to be its own workflow, which
+    # deployed after the worker suite alone, in parallel with this one, and
+    # whose path filter missed package.json and package-lock.json.
+    #
+    # It deploys only when a file in the worker bundle changed since the previous
+    # ci run on main, and only if that run was green (tools/worker-changed.js
+    # holds the list and the decision). After a run that was not, nobody can say
+    # from here what production is running: its tests may have failed before the
+    # worker shipped, or the worker shipped and a later job failed. So that, and
+    # anything else doubtful, the lookup failing included, deploys.
+    needs: [test-site, test-worker, build-docs]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history, so the diff can reach the last green run.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The other run that finished most recently (a manual rerun of an old one
+      # counts), if it was green. Anything but a full SHA leaves the output
+      # empty, and an empty base deploys.
+      - name: Find the previous ci run on main
+        id: base
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh run list --workflow test.yml --branch main --event push --limit 20 --json databaseId,headSha,conclusion,updatedAt \
+            --jq "map(select(.databaseId != $GITHUB_RUN_ID)) | max_by(.updatedAt) | select(.conclusion == \"success\") | .headSha") || sha=''
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "No usable base SHA (got '${sha}'); the worker will deploy."
+            sha=''
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+      - name: Decide whether the worker changed
+        id: changed
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: node tools/worker-changed.js "$BASE_SHA"
+      # Only an explicit false skips: a decision step that failed outright left
+      # no output, and that deploys too.
+      - if: steps.changed.outputs.deploy != 'false'
+        run: npm ci
+      - if: steps.changed.outputs.deploy != 'false'
+        run: npm run deploy:worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

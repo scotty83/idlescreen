@@ -548,10 +548,10 @@ the route then accepts and discards pings so boards never see an error.
 
 ### 3. Branches and CI
 
-Day-to-day work happens on **`dev`**; **`main` is what ships**. Two GitHub
-Actions workflows in `.github/workflows/` do the rest:
+Day-to-day work happens on **`dev`**; **`main` is what ships**. One GitHub
+Actions workflow, `.github/workflows/test.yml`, does the rest:
 
-- `test.yml` runs the site suite, the worker suite and the docs build as three
+- It runs the site suite, the worker suite and the docs build as three
   separate jobs on **every pull request** and on **pushes to `main` and
   `dev`**, then (on a push to `main` only, and only when all three pass) runs
   `npm run deploy:site` and `npm run deploy:frontdoor` to publish the two Pages
@@ -559,9 +559,16 @@ Actions workflows in `.github/workflows/` do the rest:
   [audit harnesses](#audit-harnesses) that `tools/stage-site.js` stages and
   `tools/stamp-version.js dist/site` stamps, so a deploy never writes to the
   working tree. A push to `dev` is tested but never deployed by Actions.
-- `deploy-worker.yml` is separate and **path-filtered to `worker/`** on `main`,
-  because the API worker changes far less often than the site. It re-runs the
-  worker suite before deploying.
+- Its `deploy-worker` job runs behind the same gate (a push to `main`, all
+  three passing) and runs `npm run deploy:worker` **only when a file in the
+  worker bundle changed** since the previous `ci` run on `main`, because
+  the API worker changes far less often than the site. The bundle is `worker/`
+  plus the site modules the worker imports (`site/js/gtfs.js`,
+  `site/js/espn-scores.js`) and `package.json` with `package-lock.json`;
+  `tools/worker-changed.js` holds that list and makes the call, and anything
+  doubtful (the previous run was not green, a failed lookup, a git error)
+  deploys. So a worker change whose push failed still ships with the push that
+  fixes it, and a worker that shipped in a run that later failed is replaced.
 
 `dev` does deploy somewhere, just not through Actions: a separate Cloudflare
 Worker serves `site/` as static assets and is built from `dev` by Cloudflare
@@ -1047,11 +1054,12 @@ worker/     Cloudflare Worker (code exchange + cached upstream digests)
 macro/      Dashboard RoomOS macro (paste-and-go device setup + signage)
 tools/      data builders (stations, ferry, Citi Bike, express bus, teams,
             F1 tracks, art manifest, fixtures) + the deploy steps:
-            stage-site.js, build-frontdoor.js and stamp-version.js
+            stage-site.js, build-frontdoor.js, stamp-version.js and
+            worker-changed.js
 test/       vitest suites (+ worker pool project in worker/vitest.config.js)
 docs/       the screenshots this README uses
 assets/     preview.html, the gallery page for exported brand assets
-.github/    workflows: test.yml (CI + Pages deploy), deploy-worker.yml
+.github/    workflows: test.yml (CI, then the Pages and worker deploys)
 wrangler.jsonc  NOT the API Worker (that config lives in worker/wrangler.toml).
             This one belongs to a separate Worker that serves site/ as static
             assets, built from the dev branch by Cloudflare Workers Builds, and
