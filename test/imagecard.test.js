@@ -168,6 +168,151 @@ describe('renderImageCard: decode before swap', () => {
   });
 });
 
+describe('renderImageCard: the caption and the tap belong to the picture on screen', () => {
+  // A rotation's caption and tap target used to change the moment the render
+  // ran, while the new picture was still loading: a failed load left the old
+  // picture up under the new caption, and a tap opened the other photo.
+  const caption = (el) => el.querySelector('.artwork__caption')?.textContent ?? null;
+  // Which photo's onOpen a tap on the picture runs (the listener sits on the
+  // closest .card, or on the body itself when there is none).
+  let opened = null;
+  const tapOpens = (el) => {
+    opened = null;
+    el.querySelector('.artwork').click();
+    return opened;
+  };
+  const photo = (el, name, extra = {}) => renderImageCard(el, {
+    src: `https://x.test/${name}.jpg`, alt: '', caption: `<span>${name}</span>`,
+    onOpen: () => { opened = name; }, ...extra,
+  });
+
+  it('keeps the old caption and tap until the new picture has loaded and stacked', async () => {
+    const el = host();
+    photo(el, 'a');
+    await settle();
+    photo(el, 'b');
+    expect(caption(el)).toBe('a');
+    expect(tapOpens(el)).toBe('a');
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg', 'https://x.test/b.jpg']);
+    expect(caption(el)).toBe('b');
+    expect(tapOpens(el)).toBe('b');
+  });
+
+  it('never ends up blank when the picture changes and changes back before the first has loaded', async () => {
+    const el = host();
+    photo(el, 'a');
+    photo(el, 'b');
+    photo(el, 'a');
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg']);
+    expect(el.querySelector('.artwork__img').classList.contains('is-entering')).toBe(false);
+    expect(caption(el)).toBe('a');
+    expect(tapOpens(el)).toBe('a');
+  });
+
+  it('keeps the old caption and tap when the new picture fails, and retries on the next render', async () => {
+    const el = host();
+    photo(el, 'a');
+    await settle();
+    photo(el, 'b');
+    await settle('reject');
+    expect(shown(el)).toEqual(['https://x.test/a.jpg']);
+    expect(caption(el)).toBe('a');
+    expect(tapOpens(el)).toBe('a');
+    photo(el, 'b'); // the next render tries again
+    expect(pending).toHaveLength(1);
+    await settle();
+    expect(caption(el)).toBe('b');
+    expect(tapOpens(el)).toBe('b');
+  });
+
+  it('a render for the picture still loading updates what will be committed, not what is shown', async () => {
+    const el = host();
+    photo(el, 'a');
+    await settle();
+    photo(el, 'b');
+    renderImageCard(el, { src: 'https://x.test/b.jpg', caption: '<span>b, retitled</span>', onOpen: () => { opened = 'b, refreshed'; } });
+    expect(pending).toHaveLength(1); // no second load for the same picture
+    expect(caption(el)).toBe('a');
+    expect(tapOpens(el)).toBe('a');
+    await settle();
+    expect(caption(el)).toBe('b, retitled');
+    expect(tapOpens(el)).toBe('b, refreshed');
+  });
+
+  it('a render for the picture already up calls the rotation off and updates at once', async () => {
+    const el = host();
+    photo(el, 'a');
+    await settle();
+    photo(el, 'b');
+    renderImageCard(el, { src: 'https://x.test/a.jpg', caption: '<span>a, retitled</span>', onOpen: () => { opened = 'a, refreshed'; } });
+    expect(caption(el)).toBe('a, retitled');
+    expect(tapOpens(el)).toBe('a, refreshed');
+    await settle(); // b's load arrives after all
+    expect(shown(el)).toEqual(['https://x.test/a.jpg']);
+    expect(caption(el)).toBe('a, retitled');
+    expect(tapOpens(el)).toBe('a, refreshed');
+  });
+
+  it('still shows the first picture\'s caption and tap synchronously', () => {
+    const el = host();
+    photo(el, 'a');
+    expect(caption(el)).toBe('a');
+    expect(tapOpens(el)).toBe('a');
+  });
+
+  it('keeps the mark on the card in step with the tap through a rotation', async () => {
+    document.body.innerHTML = '<article class="card"><div class="card__body"></div></article>';
+    const el = document.querySelector('.card__body');
+    const card = el.closest('.card');
+    photo(el, 'a', { label: 'View a' });
+    await settle();
+    photo(el, 'b', { label: 'View b' });
+    expect(card.getAttribute('aria-label')).toBe('View a');
+    await settle();
+    expect(card.getAttribute('aria-label')).toBe('View b');
+    document.body.innerHTML = '';
+  });
+
+  it('clearImageCard disarms a rotation still loading, so its late load cannot re-arm the tap', async () => {
+    document.body.innerHTML = '<article class="card"><div class="card__body"></div></article>';
+    const el = document.querySelector('.card__body');
+    const card = el.closest('.card');
+    photo(el, 'a');
+    await settle();
+    photo(el, 'b');
+    clearImageCard(el); // the card falls to a state with nothing to open
+    await settle(); // b lands
+    opened = null;
+    card.click();
+    expect(opened).toBeNull();
+    expect(card.classList.contains('is-expandable')).toBe(false);
+    document.body.innerHTML = '';
+  });
+
+  it('a late load from before a rebuild speaks for nothing on the new card', async () => {
+    document.body.innerHTML = '<article class="card"><div class="card__body"></div></article>';
+    const el = document.querySelector('.card__body');
+    const card = el.closest('.card');
+    photo(el, 'a');
+    await settle();
+    photo(el, 'b');
+    const late = pending.splice(0);
+    el.innerHTML = '<div class="empty">unavailable</div>';
+    clearImageCard(el);
+    photo(el, 'c'); // a new scaffold, first paint
+    late[0].resolve();
+    await settle();
+    opened = null;
+    card.click();
+    expect(opened).toBe('c');
+    expect(caption(el)).toBe('c');
+    expect(card.classList.contains('is-expandable')).toBe(true);
+    document.body.innerHTML = '';
+  });
+});
+
 describe('renderImageCard: unchanged src is left alone', () => {
   it('keeps the same <img> element across refreshes and starts no new load', async () => {
     const el = host();

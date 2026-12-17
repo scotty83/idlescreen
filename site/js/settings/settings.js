@@ -661,6 +661,22 @@ function setStatus(el, text, kind = 'warn') {
   el.classList.toggle('code__status--good', kind === 'good');
 }
 
+// What a keypad says when it is handed a code that belongs somewhere else,
+// naming the Settings section that takes it (as the nav names it). Redeeming
+// spends a code on the worker, but setupcode.js remembers the last one, so the
+// same code still works where this sends the person.
+export function wrongKeypadText(keypad, decoded) {
+  if (decoded.scope === 'full') {
+    return keypad === 'video'
+      ? 'That code is not a Live Video code; full setups go under Settings \u2192 Setup code.'
+      : 'That code holds a full board setup; enter it under Settings \u2192 Setup code instead.';
+  }
+  if (decoded.scope === 'video') return 'That code holds a Live Video stream; enter it under Settings \u2192 Live Video instead.';
+  // A photos code can carry either album or both; either pane applies it whole.
+  const where = !decoded.patch?.icloud && decoded.patch?.gdrive ? 'GDrive Photos' : 'iCloud Photos';
+  return `That code is not a Live Video code; photo codes go under Settings \u2192 ${where}.`;
+}
+
 // Reveals a 6-char code keypad that redeems a photos-only setup code and merges
 // it into the photo blocks. Shared by both photo panes; src is the pane to
 // re-render on success.
@@ -681,7 +697,7 @@ function wirePhotoCodeEntry(src, status) {
           setStatus(status, 'Checking…', 'busy');
           try {
             const decoded = await redeemCode(code);
-            if (decoded.scope !== 'photos') { setStatus(status, 'That code holds a full board setup; enter it under Settings → Setup code instead.'); code = ''; paint(); return; }
+            if (decoded.scope !== 'photos') { setStatus(status, wrongKeypadText('photos', decoded)); code = ''; paint(); return; }
             const changed = applyPhotosPatch(decoded.patch);
             if (!changed.length) { setStatus(status, "That code didn't carry a usable photo link."); code = ''; paint(); return; }
             renderPhotoPane(src);
@@ -721,7 +737,7 @@ function wireVideoCodeEntry(status) {
           setStatus(status, 'Checking\u2026', 'busy');
           try {
             const decoded = await redeemCode(code);
-            if (decoded.scope !== 'video') { setStatus(status, 'That code is not a Live Video code; full setups go under Settings \u2192 Setup code.'); code = ''; paint(); return; }
+            if (decoded.scope !== 'video') { setStatus(status, wrongKeypadText('video', decoded)); code = ''; paint(); return; }
             if (!decoded.patch.url) { setStatus(status, "That code didn't carry a usable stream link."); code = ''; paint(); return; }
             state.cfg.iptv = { ...state.cfg.iptv, ...decoded.patch };
             renderIptv();

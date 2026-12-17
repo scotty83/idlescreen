@@ -197,7 +197,7 @@ export function loadImageWithin(img, src, ms = AMBIENT_LOAD_TIMEOUT_MS) {
 // few ms of drift between the two is harmless.
 export const CARD_FADE_MS = 700;
 
-const cardState = new WeakMap(); // .card__body → { src, caption, gen, open }
+const cardState = new WeakMap(); // .card__body → { src, caption, gen, open, pending }
 
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
 
@@ -247,7 +247,10 @@ function crossfade(current, next) {
   timer = setTimeout(done, CARD_FADE_MS + 150);
 }
 
-function paintImage(frame, src, alt, state) {
+// `landed(ok)` hears how a rotation ended (never a first paint, which is
+// synchronous): true once the new layer is stacked, false when it failed and
+// the old picture stays. A superseded load calls nothing.
+function paintImage(frame, src, alt, state, landed = () => {}) {
   const gen = ++state.gen; // a newer render wins; a stale load drops on arrival
   if (!src) {
     frame.replaceChildren();
@@ -279,16 +282,30 @@ function paintImage(frame, src, alt, state) {
   // Rotation: decode off-screen first and only then stack the new layer over the
   // old one.  Nothing half-drawn ever reaches the glass — and a photo that
   // FAILS to load never evicts the one the card already shows; the card keeps
-  // what it has and the forgotten state.src retries the newcomer next tick.
+  // what it has, state.src still names it, and the next render retries the
+  // newcomer as the change it still is.
   loadImage(next, src).then((ok) => {
     if (state.gen !== gen) return;
     if (!ok) {
-      state.src = current.getAttribute('src') ?? '';
+      landed(false);
       return;
     }
     frame.appendChild(next);
     crossfade(current, next);
+    landed(true);
   });
+}
+
+// What the card says about the picture on screen: its caption, and what a tap
+// opens. Applied together, so the caption never names one photo while the tap
+// opens another.
+function showFace(el, fig, state, { caption, open, label }) {
+  state.open = open;
+  markExpandable(el, Boolean(open), { label });
+  if (state.caption !== caption) {
+    setFigCaption(fig, caption);
+    state.caption = caption;
+  }
 }
 
 // The card, not the figure, carries the tap handler — one per surface, added
@@ -319,14 +336,16 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
     // empty/setup state), so any remembered src is void.
     el.innerHTML = '<figure class="artwork"><div class="artwork__frame"></div></figure>';
     fig = el.querySelector('.artwork');
-    state = { src: '', caption: null, gen: 0, open: null };
+    // src is the picture ON SCREEN (or going up on first paint); pending is a
+    // rotation still loading: { src, caption, open, label }.
+    state = { src: '', caption: null, gen: 0, open: null, pending: null };
     cardState.set(el, state);
   }
   // No photo means nothing to open, so the card is neither tappable nor marked.
   // One condition feeds both, so the mark can never promise a view that the tap
   // would not actually give (an art manifest filtered down to nothing, a photo
   // album that came back empty).
-  state.open = src ? onOpen ?? null : null;
+  const face = { caption, open: src ? onOpen ?? null : null, label };
   // `el` (the card body) is the stable key; the handler reads the live state
   // through it rather than closing over the object it was created beside.
   const target = el.closest?.('.card') ?? el;
@@ -340,18 +359,48 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
       cardState.get(el)?.open?.();
     });
   }
-  markExpandable(el, Boolean(state.open), { label });
   fig.classList.toggle('artwork--contain', contain);
-  if (state.caption !== caption) {
-    setFigCaption(fig, caption);
-    state.caption = caption;
+  const frame = fig.querySelector('.artwork__frame');
+  // Is a picture actually visible? One still coming up for the first time is
+  // not: a new src simply replaces it, as another first paint. Rotating over it
+  // would void its reveal and could leave the card showing nothing.
+  const visible = frame.querySelector('.artwork__img:not(.is-entering)');
+  // A rotation's caption and tap belong to the new picture, so they wait for
+  // it: committed once it has loaded and stacked, dropped with it if it fails
+  // (the old picture stays up under its own caption, and the next render tries
+  // again). A render for the picture already on its way updates what will be
+  // committed, not what is shown.
+  if (src && state.pending?.src === src) {
+    Object.assign(state.pending, face);
+    return;
   }
+  if (src && src !== state.src && visible) {
+    const pending = (state.pending = { src, ...face });
+    paintImage(frame, src, alt, state, (ok) => {
+      state.pending = null;
+      // A card rebuilt since (an empty state, then a new scaffold) has a new
+      // state, and this late load speaks for none of it.
+      if (!ok || cardState.get(el) !== state) return;
+      state.src = src;
+      showFace(el, fig, state, pending);
+    });
+    return;
+  }
+  // Everything else shows at once: a first paint (nothing on screen to keep
+  // honest), no photo at all, or the picture already up. That last one also
+  // calls off a rotation still loading, since the card is asked to stay put.
+  if (state.pending) {
+    state.pending = null;
+    state.gen++;
+  }
+  showFace(el, fig, state, face);
   // The card re-renders every 60 s but the photo only changes when its rotation
   // bucket flips.  Re-creating the <img> for an unchanged URL would re-decode
   // and re-paint the same picture dozens of times an hour, on every image card.
   if (state.src === src) return;
   state.src = src;
-  paintImage(fig.querySelector('.artwork__frame'), src, alt, state);
+  if (!visible) frame.replaceChildren();
+  paintImage(frame, src, alt, state);
 }
 
 // This card is not showing a photo any more: an empty state, a setup prompt, a
@@ -361,9 +410,13 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
 // nulling the destination is what actually disarms it — without this, a card
 // that fell back to a setup prompt would still open the last photo it held,
 // under a prompt whose own tap opens Settings.
+//
+// A rotation still loading is disarmed too: its picture and caption may still
+// land, but it can never hand the tap back.
 export function clearImageCard(el) {
   const state = cardState.get(el);
   if (state) state.open = null;
+  if (state?.pending) state.pending.open = null;
   markExpandable(el, false);
 }
 

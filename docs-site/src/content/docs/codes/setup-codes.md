@@ -13,6 +13,8 @@ the only mechanism for moving configuration onto it.
 - If a code expires, generate a new one — the configuration you built is
   retained.
 - Entering a code changes **only what the code carries** (see below).
+- A code entered in the wrong section is not wasted: the board names the
+  section that takes it, and you can enter the same code there.
 
 ## Where codes come from
 

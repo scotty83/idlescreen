@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mintCode, redeemCode, codeFailureText, SetupCodeError, FAILURE_KINDS } from '../site/js/setupcode.js';
+import { mintCode, redeemCode, codeFailureText, SetupCodeError, FAILURE_KINDS, forgetRedeemedCode, REMEMBER_MS } from '../site/js/setupcode.js';
 import { encodeConfig, encodePhotosCode, encodeVideoCode, normalizeConfig } from '../site/js/config.js';
 import { WORKER_URL } from '../site/js/env.js';
 
@@ -19,7 +19,11 @@ const answers = (status, body = {}) => vi.fn(async () => ({
 // A worker that never answers at all: DNS gone, cable out, no deployment.
 const unreachable = () => vi.fn(async () => { throw new TypeError('Failed to fetch'); });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  forgetRedeemedCode(); // each test redeems from a clean board
+});
 
 describe('minting a code', () => {
   it('posts the encoded payload and hands back the code', async () => {
@@ -71,6 +75,7 @@ describe('redeeming a code', () => {
       [await encodeConfig(normalizeConfig({ name: 'Front desk' })), 'full'],
     ];
     for (const [cfg, scope] of cases) {
+      forgetRedeemedCode(); // the same six characters, minted three times over
       const fetchMock = answers(200, { cfg });
       vi.stubGlobal('fetch', fetchMock);
       const out = await redeemCode('K7QM2X');
@@ -116,6 +121,69 @@ describe('redeeming a code', () => {
     const err = await redeemCode('K7QM2X').then(() => null, (e) => e);
     expect(err).toBeInstanceOf(SetupCodeError);
     expect(err.kind).toBe('not_found');
+  });
+});
+
+describe('a code this board already redeemed', () => {
+  // Codes are single use on the worker, so a code typed into the wrong keypad
+  // was spent there and the keypad's own advice ("enter it under ...") then
+  // failed with Code not found. The board remembers the last code it decoded.
+  it('answers a repeat of the same code without the network, decoded afresh each time', async () => {
+    const fetchMock = answers(200, { cfg: await encodeVideoCode({ url: 'https://example.com/live.m3u8', label: 'Lobby' }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const first = await redeemCode('K7QM2X');
+    vi.stubGlobal('fetch', answers(404)); // the worker has deleted it by now
+    const again = await redeemCode('K7QM2X');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(again).toEqual(first);
+    expect(again).not.toBe(first); // never a shared object
+    expect(again.patch).not.toBe(first.patch);
+  });
+
+  it('remembers for an hour from the redemption, then asks the service again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.stubGlobal('fetch', answers(200, { cfg: await encodePhotosCode({ icloud: 'B0xYzabc123' }) }));
+    await redeemCode('K7QM2X');
+    const gone = answers(404);
+    vi.stubGlobal('fetch', gone);
+    vi.advanceTimersByTime(REMEMBER_MS - 1000);
+    expect((await redeemCode('K7QM2X')).scope).toBe('photos');
+    expect(gone).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    const err = await redeemCode('K7QM2X').then(() => null, (e) => e);
+    expect(err.kind).toBe('not_found');
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(REMEMBER_MS).toBe(3600 * 1000); // the worker's CODE_TTL_S
+  });
+
+  it('keeps one code only: a newer redemption replaces it', async () => {
+    vi.stubGlobal('fetch', answers(200, { cfg: await encodePhotosCode({ icloud: 'B0xYzabc123' }) }));
+    await redeemCode('AAAAAA');
+    vi.stubGlobal('fetch', answers(200, { cfg: await encodeVideoCode({ url: 'https://example.com/live.m3u8' }) }));
+    await redeemCode('BBBBBB');
+    const gone = answers(404);
+    vi.stubGlobal('fetch', gone);
+    expect((await redeemCode('BBBBBB')).scope).toBe('video');
+    expect(await redeemCode('AAAAAA').then(() => null, (e) => e.kind)).toBe('not_found');
+  });
+
+  it('never remembers a failure', async () => {
+    vi.stubGlobal('fetch', answers(503));
+    await redeemCode('K7QM2X').then(() => null, (e) => e);
+    vi.stubGlobal('fetch', answers(200, { cfg: 'not-a-real-payload' }));
+    expect(await redeemCode('K7QM2X').then(() => null, (e) => e.kind)).toBe('not_found');
+    const ok = answers(200, { cfg: await encodePhotosCode({ icloud: 'B0xYzabc123' }) });
+    vi.stubGlobal('fetch', ok);
+    expect((await redeemCode('K7QM2X')).scope).toBe('photos');
+    expect(ok).toHaveBeenCalledTimes(1); // the retry asked the service
+  });
+
+  it('a failure on another code leaves the remembered one alone', async () => {
+    vi.stubGlobal('fetch', answers(200, { cfg: await encodePhotosCode({ icloud: 'B0xYzabc123' }) }));
+    await redeemCode('AAAAAA');
+    vi.stubGlobal('fetch', answers(404));
+    await redeemCode('ZZZZZZ').then(() => null, (e) => e);
+    expect((await redeemCode('AAAAAA')).scope).toBe('photos');
   });
 });
 

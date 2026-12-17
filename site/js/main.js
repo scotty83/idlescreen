@@ -22,6 +22,7 @@ import { CLOCK_SOURCES } from './clockfaces.js';
 import { icon } from './icons.js';
 import { ensureOceanProbe } from './surf-gate.js';
 import { trackTittle } from './tittle-probe.js';
+import { createSelfReload } from './selfreload.js';
 
 import * as clock from './widgets/clock.js';
 import * as weather from './widgets/weather.js';
@@ -366,24 +367,35 @@ function showWelcome() {
 }
 
 function startSelfHealing() {
+  // Both of the board's own reloads go through selfreload.js, which holds one
+  // while someone is working in Settings or the editor and never reloads into
+  // a dead network. Its cancel joins the others, so a teardown stops a pending
+  // reload along with the schedules.
+  const selfReload = createSelfReload();
+  cancels.push(selfReload.cancel);
+
   // Reload nightly at ~4 AM to pick up deploys and clear any memory creep.
   const now = new Date();
   const next4 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 4, 0, 0);
   if (next4 <= now) next4.setDate(next4.getDate() + 1);
-  setTimeout(() => location.reload(), next4 - now);
+  const nightly = setTimeout(() => selfReload.request(), next4 - now);
+  cancels.push(() => clearTimeout(nightly));
 
   // Hourly version check → reload when the site is redeployed. Kept by name as
-  // well, so the network's return can bring a failed check forward too.
+  // well, so the network's return can bring a failed check forward too. It
+  // keeps polling while a reload is held; a repeat request is a no-op.
   let bootVersion = null;
   versionPoll = schedule(async () => {
     const v = await fetchJSON(`version.json?bust=${Date.now()}`);
     // Publish it rather than fetching version.json a third time: the colophon
     // of Settings' What's new pane states the running version, and this poll's
-    // first run is a setTimeout(0), so it is populated within a tick of boot —
-    // long before anyone reaches for the gear.
-    if (window.__signage) window.__signage.version = v.version;
-    if (bootVersion === null) bootVersion = v.version;
-    else if (v.version !== bootVersion) location.reload();
+    // first run is a setTimeout(0), so it is populated within a tick of boot,
+    // long before anyone reaches for the gear. Only the first answer: a later
+    // one names the build the reload will bring, and that reload can be held.
+    if (bootVersion === null) {
+      bootVersion = v.version;
+      if (window.__signage) window.__signage.version = v.version;
+    } else if (v.version !== bootVersion) selfReload.request();
   }, 60 * 60 * 1000);
   cancels.push(versionPoll);
 

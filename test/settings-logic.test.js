@@ -1543,3 +1543,78 @@ describe('follow panes say whether the name or the service is the problem', () =
     expect(await check('bsky', 'nobody', respond(502, {}))).toBe('Couldn\'t find "nobody" — check the handle.');
   });
 });
+
+describe('a setup code entered on the wrong keypad', () => {
+  // Redeeming spends a code on the worker. The keypad that was handed the
+  // wrong kind names the section that takes it, and the same code then works
+  // there, because setupcode.js remembers what this board last redeemed.
+  let setupcode;
+  let config;
+  beforeAll(async () => {
+    setupcode = await import('../site/js/setupcode.js');
+    config = await import('../site/js/config.js');
+  });
+  afterEach(() => {
+    closeSettings();
+    vi.unstubAllGlobals();
+    setupcode.forgetRedeemedCode();
+  });
+  const answers = (body) => vi.fn(async (url) => (String(url).includes('/code/')
+    ? { ok: true, status: 200, json: async () => body }
+    : { ok: false, status: 404, json: async () => ({}) }));
+  const enter = async (code) => {
+    document.querySelector('.settings__pane [data-code-reveal]').click();
+    for (const k of code) document.querySelector(`.settings__pane .photo-code [data-key="${k}"]`).click();
+    await until(() => expect(document.querySelector('.settings__pane .code__status').textContent).not.toMatch(/Checking/));
+    return document.querySelector('.settings__pane .code__status').textContent;
+  };
+  const open = async (focus) => {
+    document.body.innerHTML = '<div id="settings-root"></div>';
+    await openSettings(normalizeConfig({}), { focus });
+    await settle();
+  };
+
+  it('Photos points a Live Video code to Settings → Live Video, where the same code then works', async () => {
+    const fetchMock = answers({ cfg: await config.encodeVideoCode({ url: 'https://example.com/live.m3u8' }) });
+    vi.stubGlobal('fetch', fetchMock);
+    await open('photos');
+    expect(await enter('K7QM2X')).toBe('That code holds a Live Video stream; enter it under Settings → Live Video instead.');
+    closeSettings();
+    await open('iptv');
+    expect(await enter('K7QM2X')).toBe('Applied the stream. Press Save to finish.');
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes('/code/'))).toHaveLength(1);
+  });
+
+  it('Live Video points a photos code to the photo pane it fills', async () => {
+    vi.stubGlobal('fetch', answers({ cfg: await config.encodePhotosCode({ gdrive: '1AbCdEfGhIjKlMnOpQrStUvWxYz' }) }));
+    await open('iptv');
+    expect(await enter('K7QM2X')).toBe('That code is not a Live Video code; photo codes go under Settings → GDrive Photos.');
+  });
+
+  it('both keypads still send a full setup to Settings → Setup code', async () => {
+    vi.stubGlobal('fetch', answers({ cfg: await config.encodeConfig(normalizeConfig({ name: 'Front desk' })) }));
+    await open('photos');
+    expect(await enter('K7QM2X')).toBe('That code holds a full board setup; enter it under Settings → Setup code instead.');
+    closeSettings();
+    await open('iptv');
+    expect(await enter('K7QM2X')).toBe('That code is not a Live Video code; full setups go under Settings → Setup code.');
+  });
+
+  it('names only sections the Settings nav really has', async () => {
+    const { wrongKeypadText } = await import('../site/js/settings/settings.js');
+    const labels = NAV_MODEL.flatMap((e) => (e.type === 'group' ? e.items.map(([, l]) => l) : [e.label]));
+    const texts = [
+      wrongKeypadText('photos', { scope: 'video', patch: {} }),
+      wrongKeypadText('photos', { scope: 'full' }),
+      wrongKeypadText('video', { scope: 'full' }),
+      wrongKeypadText('video', { scope: 'photos', patch: { icloud: 'x' } }),
+      wrongKeypadText('video', { scope: 'photos', patch: { gdrive: 'x' } }),
+      wrongKeypadText('video', { scope: 'photos', patch: { icloud: 'x', gdrive: 'y' } }),
+    ];
+    for (const t of texts) {
+      const where = /Settings → (.+?)(?: instead)?\.$/.exec(t)?.[1];
+      expect(labels, t).toContain(where);
+      expect(t).not.toMatch(/[—–]/);
+    }
+  });
+});

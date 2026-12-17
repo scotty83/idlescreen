@@ -78,19 +78,43 @@ export async function mintCode(payload) {
   }
 }
 
+// Codes are single use on the worker: redeeming one deletes it. So a code
+// typed into the wrong keypad (a Live Video code on the Photos pane) was spent
+// there, and the keypad's advice to enter it in the right place then failed
+// with "Code not found". The last code this board decoded is kept, in memory
+// only, for as long as the worker would have kept it (CODE_TTL_S, an hour)
+// counted from the redemption, and a repeat of it is answered from here
+// without the network. One entry, and only a success: a failure is never
+// remembered, so retrying a code that did not work still asks the service.
+// The ENCODED payload is what is kept and it is decoded afresh every time, so
+// no two callers ever hold the same object.
+export const REMEMBER_MS = 60 * 60 * 1000;
+let remembered = null; // { code, encoded, until }
+
+// For tests: forget the remembered code.
+export function forgetRedeemedCode() {
+  remembered = null;
+}
+
 // Code in, scoped patch out: { scope:'photos'|'video', patch } for the
 // single-block codes, { scope:'full', cfg } for a whole board. Callers branch
 // on scope; deciding what a patch means to a given surface is their business,
 // not ours.
 export async function redeemCode(code) {
   let encoded;
-  try {
-    ({ cfg: encoded } = await fetchJSON(`${WORKER_URL}/code/${code}`));
-  } catch (err) {
-    throw classify(err);
+  if (remembered?.code === code && Date.now() < remembered.until) {
+    encoded = remembered.encoded;
+  } else {
+    try {
+      ({ cfg: encoded } = await fetchJSON(`${WORKER_URL}/code/${code}`));
+    } catch (err) {
+      throw classify(err);
+    }
   }
   try {
-    return await decodeCode(encoded);
+    const decoded = await decodeCode(encoded);
+    if (remembered?.code !== code) remembered = { code, encoded, until: Date.now() + REMEMBER_MS };
+    return decoded;
   } catch (err) {
     // The service answered, but the payload will not decode (a truncated
     // write, a code minted by an older wire format). Nothing about the network
