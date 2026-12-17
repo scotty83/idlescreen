@@ -5,6 +5,10 @@
       {
         "lead": "Train and photo fixes",
         "text": "Cancelled trains no longer appear on LIRR and Metro-North, and Amtrak shows how late a train is running. Photo captions now always match the picture, and a setup code entered in the wrong section can be used again in the right one."
+      },
+      {
+        "lead": "F1 and NYC Ferry are back",
+        "text": "Both cards had stopped showing data. NYC Ferry now also lists sailings up to about three hours ahead."
       }
     ]
   },
