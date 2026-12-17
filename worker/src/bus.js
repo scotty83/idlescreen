@@ -32,6 +32,12 @@ export function mapSiriStop(json, stopId) {
 const safeDecode = (s) => {
   try { return decodeURIComponent(s); } catch { return null; }
 };
+// A leg's two halves as the picker stores them (site/data/express-bus.json):
+// the number on the stop's sign, and the agency-prefixed route ("MTABC_QM24",
+// "MTA NYCT_X27"). Anything else is dropped here, before it can mint a cache
+// entry or spend a request on the MTA key.
+const STOP_ID = /^\d{1,8}$/;
+const LINE_REF = /^[A-Za-z0-9][A-Za-z0-9 _+-]{0,31}$/;
 export function parseLegs(param) {
   return (param || '')
     .split(',')
@@ -41,7 +47,7 @@ export function parseLegs(param) {
       if (i < 0) return null;
       const stopId = safeDecode(pair.slice(0, i));
       const lineRef = safeDecode(pair.slice(i + 1));
-      return stopId && lineRef ? { stopId, lineRef } : null;
+      return STOP_ID.test(stopId ?? '') && LINE_REF.test(lineRef ?? '') ? { stopId, lineRef } : null;
     })
     .filter(Boolean)
     .slice(0, 2);

@@ -665,6 +665,46 @@ describe('cardrun', () => {
       expect(body.textContent).toBe('fresh');
     });
 
+    it('repaints from what the card last drew when its cache could not be written', () => {
+      const { runner, body } = setup();
+      fetchSettled(runner, GOOD, 'render');
+      const full = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      fetchSettled(runner, NEWER, 'render');
+      full.mockRestore();
+      expect(cached()).toEqual(GOOD); // the older payload is what storage still holds
+      runner.withheld = true;
+      expect(repaintCard(runner)).toBe(true);
+      expect(body.textContent).toBe('9:01');
+    });
+
+    it('stamps a failure with the age of what the card shows, saved or not', () => {
+      const { card, runner } = setup();
+      const full = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+      fetchSettled(runner, NEWER, 'render');
+      fetchFailed(runner);
+      full.mockRestore();
+      expect(stale(card)).toBe(true);
+      expect(card.querySelector('.card__stamp').hidden).toBe(false);
+      expect(card.querySelector('.card__stamp').textContent).toMatch(/^as of /);
+    });
+
+    it('a setting named late does not wipe the mark of a payload held behind the screensaver', async () => {
+      let ready;
+      const widget = { ...mod, settingReady: () => new Promise((r) => { ready = r; }) };
+      const { card, runner, body } = setup({ widget, fp: 'x' });
+      restoreCard(runner);
+      nameSetting(runner, {});
+      await new Promise((r) => setTimeout(r, 0));
+      fetchSettled(runner, { ...GOOD, stale: true }, 'fetch');
+      ready();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(stale(card)).toBe(true);
+      repaintCard(runner);
+      expect(body.textContent).toBe('8:01 8:15');
+      expect(stale(card)).toBe(true);
+      expect(card.querySelector('.card__stamp').textContent).toMatch(/^as of /);
+    });
+
     it('names a waiting card once the widget can name its setting', async () => {
       let name = '';
       const widget = { ...mod, settingReady: async () => { name = 'Great Neck'; } };

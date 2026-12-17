@@ -448,6 +448,10 @@ describe('stripHtml', () => {
     expect(noTime).toContain('Clear');
   });
   it('escapes upstream label text', () => {
+    const pm = new Date('2026-07-03T21:30:00');
+    const clockOnly = { temp: null, cond: null, transit: [] };
+    expect(stripHtml(clockOnly, pm)).toMatch(/9:30\sPM/);
+    expect(stripHtml(clockOnly, pm, { clock24: true })).toContain('>21:30<'); // cfg.clock24
     const out = stripHtml({ temp: null, cond: null, transit: [{ label: 'NJT · <img src=x onerror=1>', min: 3 }] }, now);
     expect(out).not.toContain('<img');
     expect(out).toContain('&#60;img');

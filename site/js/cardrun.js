@@ -153,10 +153,14 @@ function renderFailed(runner) {
 // says the name is there (settingReady), if it is still waiting by then.
 export function nameSetting(runner, net) {
   const ready = runner.mod.settingReady;
-  if (typeof ready !== 'function' || cardStatus(runner.card) !== 'waiting') return;
+  // Not once a payload is held for the card (a fetch that settled behind the
+  // screensaver): the corner already carries that payload's mark, which putting
+  // the status up again would wipe, and the return is about to draw it.
+  const waiting = () => cardStatus(runner.card) === 'waiting' && !runner.held;
+  if (typeof ready !== 'function' || !waiting()) return;
   Promise.resolve()
     .then(() => ready(net))
-    .then(() => { if (cardStatus(runner.card) === 'waiting') showStatus(runner, 'waiting'); })
+    .then(() => { if (waiting()) showStatus(runner, 'waiting'); })
     .catch(() => {});
 }
 
@@ -185,7 +189,7 @@ export function restoreCard(runner) {
   reportWidgetHealth(runner.mod.meta.id, 'render');
 }
 
-// The fetch threw. The card keeps what it shows, dimmed under the cache's age.
+// The fetch threw. The card keeps what it shows, dimmed under that payload's age.
 // The caller rethrows, so the scheduler backs off.
 //
 // A card with nothing to keep says so, and each later failure moves its "last
@@ -197,7 +201,9 @@ export function fetchFailed(runner) {
   reportWidgetHealth(id, 'error');
   if (runner.good || runner.held) {
     const wasStale = isMarkedStale(runner.card);
-    markStale(runner.card, cacheAgeOf(loadCache(id, runner.fp)));
+    // The age of what the card has, read off the record and not the cache: a
+    // board whose storage is full or blocked has an older entry there, or none.
+    markStale(runner.card, cacheAgeOf(runner.held ?? runner.good));
     // A countdown card is drawn again the moment its data turns old, not at
     // the next minute: what only fresh data may show (a bus "2 stops away", NJ
     // Transit's boarding grace) comes off the card and out of its tap view now.
@@ -248,7 +254,10 @@ export function fetchSettled(runner, vm, work) {
 }
 
 // The screensaver has lifted: repaint a card that sat it out from the newest
-// payload it has, what a fetch-only run held, else its saved cache. A held
+// payload it has: what a fetch-only run held, else the last one it drew, else
+// its saved cache. The cache comes last because a write to it can fail (storage
+// full or blocked), leaving an older payload there than the one `fetchedAt`,
+// and so the draw's "is this old?", is about. A held
 // payload that will not draw gets a fresh fetch's treatment: the card goes back
 // to its good payload, and so does the cache, which the held one had to be
 // written to for the strip's sake. Answers whether there was anything to paint.
@@ -261,7 +270,7 @@ export function fetchSettled(runner, vm, work) {
 // recount. A card with nothing to paint keeps its status body as it stands:
 // still waiting, or failed as of its last attempt.
 export function repaintCard(runner) {
-  const entry = runner.held?.data != null ? runner.held : loadCache(runner.mod.meta.id, runner.fp);
+  const entry = [runner.held, runner.good].find((e) => e?.data != null) ?? loadCache(runner.mod.meta.id, runner.fp);
   runner.withheld = false;
   runner.held = null;
   if (!entry?.data) return false;

@@ -571,3 +571,19 @@ describe('currentTopic (deterministic 30-min rotation slot)', () => {
     expect(currentTopic(topics)).toBe(topics[Math.floor(Date.now() / slot) % topics.length]);
   });
 });
+
+// The worker drops a leg that is not shaped like a stop and a route
+// (worker/src/bus.js). Held to the shipped data here because the worker's own
+// tests run without a file system.
+describe('the worker accepts every bus leg the picker can store', () => {
+  it('every stop on every route in express-bus.json', async () => {
+    const { parseLegs } = await import('../worker/src/bus.js');
+    const { readFile } = await import('node:fs/promises');
+    const { routes } = JSON.parse(await readFile(new URL('../site/data/express-bus.json', import.meta.url), 'utf8'));
+    const refused = routes.flatMap((r) => [...new Set(r.dirs.flatMap((d) => d.stops))]
+      .filter((stop) => parseLegs(`${encodeURIComponent(stop)}:${encodeURIComponent(r.lineRef)}`)[0]?.lineRef !== r.lineRef)
+      .map((stop) => `${r.id} ${stop}`));
+    expect(routes.length).toBeGreaterThan(50);
+    expect(refused).toEqual([]);
+  });
+});

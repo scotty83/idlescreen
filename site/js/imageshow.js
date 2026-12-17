@@ -478,7 +478,7 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
     // than shown with the old one's data.
     const refreshStrip = () => {
       const stripCfg = cfg ?? { widgets: [] };
-      stripEl.innerHTML = stripHtml(stripData(stripCaches(stripCfg), stripCfg), new Date());
+      stripEl.innerHTML = stripHtml(stripData(stripCaches(stripCfg), stripCfg), new Date(), { clock24: stripCfg.clock24 });
     };
     refreshStrip();
     stripTimer = setInterval(refreshStrip, 30 * 1000);

@@ -3741,6 +3741,16 @@ describe('review batch-2 worker fixes', () => {
     // a normal EST day: 08:15 EST → 13:15 UTC.
     expect(njtDateToEpoch('02-Jan-2026 08:15:00 AM')).toBe(Date.UTC(2026, 0, 2, 13, 15, 0) / 1000);
   });
+  it('parseLegs drops a stop or route that is not shaped like one', () => {
+    expect(parseLegs('abc:MTABC_QM24')).toEqual([]);
+    expect(parseLegs(`${'4'.repeat(9)}:MTABC_QM24`)).toEqual([]);
+    expect(parseLegs(`400123:${'Q'.repeat(33)}`)).toEqual([]);
+    expect(parseLegs('400123:QM24%26key=x')).toEqual([]);
+    expect(parseLegs('400123:%20,400123:+-_')).toEqual([]);
+    // One bad leg does not cost the good one.
+    expect(parseLegs('x:y,400123:MTABC_QM24')).toEqual([{ stopId: '400123', lineRef: 'MTABC_QM24' }]);
+  });
+
   it('parseLegs never throws on malformed input and drops colon-less pairs', () => {
     expect(parseLegs('a%zz:b')).toEqual([]);        // bad %-escape → dropped, no URIError
     expect(parseLegs('400123')).toEqual([]);         // no colon → dropped

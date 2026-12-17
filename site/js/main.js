@@ -247,7 +247,7 @@ function renderStrip() {
   // strip so it isn't printed twice. Asked of what is on the glass, not of the
   // config: a Big clock standing in for a dead album is a clock face too.
   const showTime = !CLOCK_SOURCES.has(shownSource());
-  $('#strip').innerHTML = stripHtml(data, new Date(), { showTime });
+  $('#strip').innerHTML = stripHtml(data, new Date(), { showTime, clock24: cfg.clock24 });
 }
 
 // Which pictures the ambient slideshow shows for a given source. It stays in

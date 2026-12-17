@@ -2,7 +2,7 @@
 // assembled from whatever transit widgets the user has enabled, using their
 // latest cached view models.
 
-import { escapeHtml, fmtMin } from './util.js';
+import { escapeHtml, fmtMin, clockTimeOpts } from './util.js';
 
 // Which strip sources the dashboard currently holds stale: the same state as
 // the card's markStale/markFresh (a fetch that threw, a worker-served stale
@@ -106,10 +106,10 @@ export function stripData(caches, cfg, { nowSec = Math.floor(Date.now() / 1000),
 // showTime is suppressed under a clock-face screensaver — the clock already
 // IS the time, so repeating it in the strip is pure duplication. A transit
 // segment leads with its minutes: trailing them after "Track 17" read as
-// "17 8".
-export function stripHtml(data, now, { showTime = true } = {}) {
+// "17 8". The time is a clock reading, so it follows cfg.clock24 (`clock24`).
+export function stripHtml(data, now, { showTime = true, clock24 = false } = {}) {
   return `
-    ${showTime ? `<span class="strip__time">${now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>` : ''}
+    ${showTime ? `<span class="strip__time">${now.toLocaleTimeString('en-US', clockTimeOpts(clock24))}</span>` : ''}
     ${data.temp !== null ? `<span class="strip__wx"><b>${data.temp}°</b>${data.cond ? ` ${escapeHtml(data.cond)}` : ''}</span>` : ''}
     ${data.transit
       .map((t) => `<span class="strip__transit"><b>${fmtMin(t.min)} min</b> ${escapeHtml(t.label)}</span>`)
