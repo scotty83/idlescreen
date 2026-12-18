@@ -1,5 +1,14 @@
 [
   {
+    "date": "December 18",
+    "items": [
+      {
+        "lead": "iCloud photos load reliably",
+        "text": "Photos from an iCloud shared album no longer go missing for a few minutes at a time."
+      }
+    ]
+  },
+  {
     "date": "December 17",
     "items": [
       {
