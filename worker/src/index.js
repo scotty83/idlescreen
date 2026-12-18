@@ -12,7 +12,7 @@ import { fetchTeamSummary, teamFreshS, LEAGUE_PATHS as SPORTS_LEAGUES } from './
 import { fetchPathRealtime, WEDGED_S } from './path.js';
 import { fetchFerryDepartures } from './ferry.js';
 import { fetchSubstackPosts, SUBSTACK_TTL_S } from './posts.js';
-import { fetchIcloudAlbum } from './icloud.js';
+import { fetchIcloudAlbum, icloudFreshS } from './icloud.js';
 import { fetchGdriveAlbum } from './gdrive.js';
 import { fetchServiceRows, serviceDigest, mendServiceStatuses, SERVICES, SVC_DEADLINE_MS } from './svcstatus.js';
 import { fetchApod, APOD_TTL_S } from './apod.js';
@@ -879,14 +879,16 @@ const handlers = {
       const folder = url.searchParams.get('folder') ?? '';
       if (!/^[-\w]{10,80}$/.test(folder)) return json({ error: 'bad_folder' }, 400);
       // 1800 s: thumbnailLink URLs are short-lived (order of hours), so the
-      // digest regenerates well before they expire — the /icloud/album pattern.
+      // digest regenerates well before they expire.
       return cached(url.origin, `gdrive:${folder}`, 1800, () => fetchGdriveAlbum(env, folder));
     }
 
     if (path === '/icloud/album' && request.method === 'GET') {
       const token = url.searchParams.get('token') ?? '';
       if (!/^[A-Za-z0-9]{8,25}$/.test(token)) return json({ error: 'bad_token' }, 400);
-      return cached(url.origin, `icloud:${token}`, 1800, () => fetchIcloudAlbum(token));
+      // Not a fixed time: Apple's links die twenty minutes after issue, so the
+      // answer is held only while a board can still use them (icloud.js).
+      return cached(url.origin, `icloud:${token}`, icloudFreshS, () => fetchIcloudAlbum(token));
     }
 
     const alertsMatch = /^\/alerts\/(subway|lirr|mnr)$/.exec(path);

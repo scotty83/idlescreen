@@ -87,6 +87,12 @@ let retriedAt = 0; // when acquire() last asked, so a fallback asks again RETRY_
 // manifest renewed while a screensaver runs for hours.
 const expires = (src) => src === 'photos' || src === 'gdrivephotos' || Boolean(CURATED_SOURCES[src]);
 const MANIFEST_TTL_MS = 20 * 60 * 1000; // renew an expiring manifest about this often
+// How often a running iCloud slideshow asks whether its list is still good:
+// those links live twenty minutes from when the worker fetched them, which can
+// be ten minutes before the board did. The ask is cheap: photos-manifest.js
+// answers with the same list, off the network, until its links are near their
+// end. The other expiring sources' links last hours and keep MANIFEST_TTL_MS.
+const ASK_MS = 5 * 60 * 1000;
 // How long anything that failed is left alone before it is asked again: the
 // sources above a fallback, a manifest renewal, the backdrop folder and its
 // picture. A board recovers within minutes of the album coming back, and an
@@ -382,7 +388,8 @@ async function probe(src, stale) {
 const sameLinks = (a, b) => a.length === b.length && a.every((p, i) => p.img === b[i].img);
 
 // Renew the running slideshow's manifest with fresh links. Expiring sources
-// only (Art's links do not expire); bounded to MANIFEST_TTL_MS unless an image
+// only (Art's links do not expire); bounded to MANIFEST_TTL_MS (ASK_MS for
+// iCloud) unless an image
 // failure forces it. A renewal that fails, comes back empty or answers
 // a dead picture with the same links changes nothing on the glass, and holds every renewal, forced ones included, for RETRY_MS:
 // past the TTL the minute re-entry would otherwise ask once a minute through
@@ -394,7 +401,7 @@ async function refreshManifest({ force = false } = {}) {
   if (!slideshow || !expires(showing) || manifestRefreshing) return;
   const now = Date.now();
   if (now < renewHeldUntil) return;
-  if (!force && now - manifestAt < MANIFEST_TTL_MS) return;
+  if (!force && now - manifestAt < (showing === 'photos' ? ASK_MS : MANIFEST_TTL_MS)) return;
   manifestRefreshing = true;
   const engine = slideshow;
   const src = showing;

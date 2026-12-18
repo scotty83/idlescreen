@@ -6,6 +6,26 @@
 const HEADERS = { 'Content-Type': 'text/plain;charset=UTF-8', Origin: 'https://www.icloud.com' };
 const MAX_PHOTOS = 60;
 
+// Apple signs each asset URL to an expiry it carries in its own `e` parameter
+// (epoch seconds; 20 minutes after issue, measured 2026-12-18). Past it the
+// link answers 401. NaN when the URL names none.
+const linkExpiry = (it) => Number(new URLSearchParams(String(it.url_path).split('?')[1] ?? '').get('e'));
+
+// How long a board must be able to use the links it is handed. The album
+// answer is cached for the links' life less this, so the oldest copy a board
+// can be served still has this much left on it.
+const LINK_HEADROOM_S = 10 * 60;
+const ICLOUD_MAX_FRESH_S = 10 * 60;
+
+// cached()'s ttlS for /icloud/album. This route cached for half an hour while
+// the links lived twenty minutes, so for the last ten minutes of every half
+// hour each board's photos were dead links (seen on Sean's boards 2026-12-18).
+// An album whose links name no expiry is held for the shorter of the two.
+export function icloudFreshS(album, nowMs = Date.now()) {
+  const left = album?.expiresAt ? album.expiresAt - nowMs / 1000 - LINK_HEADROOM_S : ICLOUD_MAX_FRESH_S;
+  return Math.min(ICLOUD_MAX_FRESH_S, left);
+}
+
 // A partition guess derived from the first token char keeps redirects rare;
 // we still follow one 330 to the host the server names.
 function basePartition(token) {
@@ -33,6 +53,7 @@ async function callStream(token, host, path, body) {
 export function mapIcloudAlbum(ws, au, maxBytes) {
   const items = au?.items ?? {};
   const photos = [];
+  let expiresAt = Infinity;
   for (const p of ws?.photos ?? []) {
     // Largest derivative whose fileSize fits and whose asset URL exists.
     const usable = Object.values(p.derivatives ?? {})
@@ -40,6 +61,8 @@ export function mapIcloudAlbum(ws, au, maxBytes) {
       .sort((a, b) => Number(b.width) - Number(a.width))[0];
     if (!usable) continue;
     const it = items[usable.checksum];
+    const e = linkExpiry(it);
+    if (e > 0) expiresAt = Math.min(expiresAt, e);
     const w = Number(usable.width);
     const h = Number(usable.height);
     photos.push({
@@ -52,7 +75,9 @@ export function mapIcloudAlbum(ws, au, maxBytes) {
     });
   }
   photos.sort((a, b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : 0)); // newest first
-  return { photos: photos.slice(0, MAX_PHOTOS) };
+  // expiresAt: when the first of these links dies, for the route's cache time.
+  // Left off when no link names one.
+  return { photos: photos.slice(0, MAX_PHOTOS), ...(Number.isFinite(expiresAt) ? { expiresAt } : {}) };
 }
 
 export async function fetchIcloudAlbum(token, maxBytes = 3_000_000) {

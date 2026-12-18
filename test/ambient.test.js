@@ -690,6 +690,42 @@ describe('photos screensaver cold-boot — manifest resolution', () => {
     expect(manifest[0]).toBe(photo);
   });
 
+  // iCloud's links live twenty minutes from when the worker fetched them, and
+  // the worker hands the same set out for up to ten. A list the card drew a
+  // minute ago can be minutes from dead, so where the source names the expiry
+  // that decides it, not the list's age alone.
+  it('refetches a just-drawn list whose links are near their expiry, and remembers the new expiry', async () => {
+    const now = Date.now();
+    const old = { img: 'https://example.com/dying.jpg' };
+    const fresh = { img: 'https://example.com/renewed.jpg' };
+    const fetchData = vi.fn().mockResolvedValue({ photos: [fresh], expiresAt: now / 1000 + 15 * 60 });
+    const photosMod = {
+      photoManifest: () => [old],
+      photoManifestAt: () => now - 60 * 1000, // drawn a minute ago
+      photoManifestExpires: () => now / 1000 + 4 * 60, // four minutes left
+      fetchData,
+    };
+    expect(await resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { now })).toEqual([fresh]);
+    expect(fetchData).toHaveBeenCalledTimes(1);
+    // Fifteen minutes left on the new one: handed out again without a fetch...
+    expect(await resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { now: now + 5 * 60 * 1000 })).toEqual([fresh]);
+    expect(fetchData).toHaveBeenCalledTimes(1);
+    // ...until it too is inside the margin.
+    await resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { now: now + 10 * 60 * 1000 });
+    expect(fetchData).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a list with plenty of life left, and one whose source names no expiry', async () => {
+    const now = Date.now();
+    const photo = { img: 'https://example.com/ok.jpg' };
+    const fetchData = vi.fn();
+    const base = { photoManifest: () => [photo], photoManifestAt: () => now, fetchData };
+    await resolvePhotosManifest({}, {}, { ...base, photoManifestExpires: () => now / 1000 + 12 * 60 }, { now });
+    await resolvePhotosManifest({}, {}, { ...base, photoManifestExpires: () => 0 }, { now });
+    await resolvePhotosManifest({}, {}, base, { now });
+    expect(fetchData).not.toHaveBeenCalled();
+  });
+
   // F11: a nonempty list is no longer trusted forever. A manifest that has sat
   // long enough for its signed URLs to expire is refetched, not reused.
   it('refetches when the rendered list is stale (its signed URLs may have expired)', async () => {

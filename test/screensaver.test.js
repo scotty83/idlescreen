@@ -315,25 +315,25 @@ describe('a long-running photo screensaver renews its signed URLs', () => {
   ];
   const v2 = v1.map((p) => ({ ...p, img: p.img.replace('-v1', '-v2') }));
 
-  it('re-resolves the manifest on the ~20-minute cadence, not before', async () => {
+  it('re-resolves a Drive folder on the ~20-minute cadence, not before', async () => {
     vi.setSystemTime(new Date(2026, 7, 11, 22, 0));
     let call = 0;
     initScreensaver({ photos: async () => (call++ === 0 ? v1 : v2), backdrops: async () => [] });
 
-    setMode('ambient', PHOTOS_CFG);
+    setMode('ambient', GDRIVE_CFG);
     await flush();
     expect(call).toBe(1);
     expect(bgOf($('#slideshow .slide[data-active]'))).toContain('-v1');
 
     // A re-entry inside the TTL does not re-resolve.
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-    setMode('ambient', PHOTOS_CFG);
+    setMode('ambient', GDRIVE_CFG);
     await flush();
     expect(call).toBe(1);
 
     // Past the 20-minute TTL, the next re-entry renews it.
     await vi.advanceTimersByTimeAsync(11 * 60 * 1000); // now 21 min in
-    setMode('ambient', PHOTOS_CFG);
+    setMode('ambient', GDRIVE_CFG);
     await flush();
     expect(call).toBe(2);
 
@@ -341,6 +341,29 @@ describe('a long-running photo screensaver renews its signed URLs', () => {
     await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
     await flush();
     expect(bgOf($('#slideshow .slide[data-active]'))).toContain('-v2');
+  });
+
+  // iCloud's links live twenty minutes from when the WORKER fetched them, and
+  // the worker hands one set out for up to ten, so a list can be ten minutes
+  // from dead on arrival. Its slideshow asks every five minutes; the resolver
+  // (photos-manifest.js) answers off the network until the links near their end.
+  it('asks about an iCloud album every five minutes, not every twenty', async () => {
+    vi.setSystemTime(new Date(2026, 7, 11, 22, 0));
+    let call = 0;
+    initScreensaver({ photos: async () => (call++ === 0 ? v1 : v2), backdrops: async () => [] });
+    setMode('ambient', PHOTOS_CFG);
+    await flush();
+    expect(call).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+    setMode('ambient', PHOTOS_CFG);
+    await flush();
+    expect(call).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000); // 6 min in
+    setMode('ambient', PHOTOS_CFG);
+    await flush();
+    expect(call).toBe(2);
   });
 
   it('renews at once when a photo fails to load, without waiting for the TTL', async () => {
@@ -528,7 +551,7 @@ describe('a long-running photo screensaver renews its signed URLs', () => {
       backdrops: async () => [],
     });
     // A 28-minute rotation, so the first advance lands inside a hold.
-    const cfg = { ...PHOTOS_CFG, photos: { album: 'A', every: 28 } };
+    const cfg = { ...GDRIVE_CFG, gdrivephotos: { album: 'B', every: 28 } };
     setMode('ambient', cfg);
     await flush();
     const minute = async () => { await vi.advanceTimersByTimeAsync(60 * 1000); setMode('ambient', cfg); await flush(); };
@@ -545,7 +568,7 @@ describe('a long-running photo screensaver renews its signed URLs', () => {
     expect(call).toBe(3); // still held, forced or not
     await minute(); // t = 30
     expect(call).toBe(4);
-    expect(shownSource()).toBe('photos');
+    expect(shownSource()).toBe('gdrivephotos');
   });
 });
 
@@ -1265,7 +1288,7 @@ describe('taking the screen back', () => {
   it('overnight: album down, back, renewals failing, back again; requests stay bounded, one engine', async () => {
     vi.setSystemTime(new Date(2026, 7, 11, 22, 0));
     let albumUp = false;
-    const asked = { photos: 0, art: 0 };
+    const asked = { gdrivephotos: 0, art: 0 };
     initScreensaver({
       photos: async (src) => {
         asked[src]++;
@@ -1275,7 +1298,7 @@ describe('taking the screen back', () => {
       },
       backdrops: async () => [],
     });
-    setMode('ambient', PHOTOS_CFG);
+    setMode('ambient', GDRIVE_CFG);
     await flush();
     expect(shownSource()).toBe('art');
     let artLoadsAtReturn = null;
@@ -1284,12 +1307,12 @@ describe('taking the screen back', () => {
       if (m === 360) albumUp = false; // 04:00: down again while the slideshow runs
       if (m === 420) albumUp = true; // 05:00: back for good
       await vi.advanceTimersByTimeAsync(60 * 1000);
-      setMode('ambient', PHOTOS_CFG);
+      setMode('ambient', GDRIVE_CFG);
       await flush();
       expect(liveEngines()).toBeLessThanOrEqual(1);
       if (m === 240) artLoadsAtReturn = loads.filter((u) => u.includes('art')).length;
     }
-    expect(shownSource()).toBe('photos');
+    expect(shownSource()).toBe('gdrivephotos');
     expect(liveEngines()).toBe(1);
     expect(engines).toHaveLength(2); // Art, then the album: nothing else was ever built
     expect(asked.art).toBe(1);
@@ -1297,7 +1320,7 @@ describe('taking the screen back', () => {
     // (1). Renewals every 20 minutes to 05:40 (5). The 06:00 to 06:55 outage
     // asks every five minutes, not every minute (12). Back at 07:00 (1), and
     // renewals at 07:20, 07:40, 08:00 (3).
-    expect(asked.photos).toBe(48 + 1 + 5 + 12 + 1 + 3);
+    expect(asked.gdrivephotos).toBe(48 + 1 + 5 + 12 + 1 + 3);
     // The Art engine left with the album's return: not one Art picture since.
     expect(loads.filter((u) => u.includes('art')).length).toBe(artLoadsAtReturn);
   });

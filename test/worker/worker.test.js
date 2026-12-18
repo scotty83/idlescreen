@@ -13,7 +13,7 @@ import { mapRidePath } from '../../worker/src/path.js';
 import GtfsRt from 'gtfs-realtime-bindings';
 import { makeZip, plausibleFiles } from './fixtures/ferry-gtfs.js';
 import { mapSubstackPosts, mapSubstackFeed } from '../../worker/src/posts.js';
-import { mapIcloudAlbum } from '../../worker/src/icloud.js';
+import { mapIcloudAlbum, icloudFreshS } from '../../worker/src/icloud.js';
 import { newsFeedUrl } from '../../worker/src/news.js';
 import { parseLegs, siriUrl } from '../../worker/src/bus.js';
 import { njtDateToEpoch } from '../../worker/src/njt.js';
@@ -2309,6 +2309,45 @@ describe('/icloud/album', () => {
     const res = await call('/icloud/album?token=B1m5fk75vLWwX');
     expect(res.status).toBe(200);
     expect((await res.json()).photos).toHaveLength(1);
+  });
+
+  // Apple's links die twenty minutes after issue (their own `e` parameter).
+  // The route held an album for thirty, so for ten minutes of every half hour
+  // each board was handed dead links.
+  describe('the links expire', () => {
+    const signed = (e) => ({ items: {
+      cB: { url_location: 'cvws.icloud-content.com', url_path: `/S/x/1.JPG?o=a&e=${e}&s=b` },
+      cA: { url_location: 'cvws.icloud-content.com', url_path: `/S/x/1t.JPG?o=a&e=${e + 500}&s=b` },
+    } });
+
+    it('carries the earliest expiry among the links it hands out', () => {
+      expect(mapIcloudAlbum(WS, signed(1_800_001_200), 3_000_000).expiresAt).toBe(1_800_001_200);
+      expect(mapIcloudAlbum(WS, AU, 3_000_000)).not.toHaveProperty('expiresAt');
+    });
+
+    it('holds an album only while its links have ten minutes left, and ten minutes at most', () => {
+      const now = 1_800_000_000_000;
+      expect(icloudFreshS({ expiresAt: 1_800_001_200 }, now)).toBe(600); // twenty minutes of life
+      expect(icloudFreshS({ expiresAt: 1_800_000_900 }, now)).toBe(300); // fifteen
+      expect(icloudFreshS({ expiresAt: 1_800_007_200 }, now)).toBe(600); // two hours: still capped
+      expect(icloudFreshS({ expiresAt: 1_800_000_300 }, now)).toBeLessThanOrEqual(0); // cached() floors it
+      expect(icloudFreshS({ photos: [] }, now)).toBe(600); // no expiry named
+    });
+
+    it('answers a repeat request with what is left of that, not half an hour', async () => {
+      const e = Math.floor(Date.now() / 1000) + 1200;
+      stubFetch([
+        { match: /sharedstreams.*webstream/, body: WS },
+        { match: /sharedstreams.*webasseturls/, body: signed(e) },
+      ]);
+      await clearCache('icloud:B1m5fk75vLWwX');
+      const first = await call('/icloud/album?token=B1m5fk75vLWwX');
+      expect((await first.json()).expiresAt).toBe(e);
+      const again = await call('/icloud/album?token=B1m5fk75vLWwX');
+      const maxAge = Number(/max-age=(\d+)/.exec(again.headers.get('Cache-Control'))[1]);
+      expect(maxAge).toBeGreaterThan(540);
+      expect(maxAge).toBeLessThanOrEqual(600);
+    });
   });
 });
 

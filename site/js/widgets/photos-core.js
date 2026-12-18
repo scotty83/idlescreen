@@ -12,7 +12,9 @@ import { clearImageCard, openImageViewer, renderImageCard } from '../imageshow.j
 // Worker digest → slideshow-shaped list ({img, ar, title, date}).
 export function mapPhotos(digest) {
   const photos = (digest?.photos ?? []).map((p) => ({ img: p.url, ar: p.ar, title: p.caption || '', date: p.date }));
-  return { photos, stale: Boolean(digest?.stale), updatedAt: digest?.updatedAt ?? null };
+  // expiresAt (epoch seconds): when the first of these signed links dies. The
+  // worker names it for iCloud, whose links live twenty minutes; null elsewhere.
+  return { photos, stale: Boolean(digest?.stale), updatedAt: digest?.updatedAt ?? null, expiresAt: digest?.expiresAt ?? null };
 }
 
 // Builds one photo-widget module.
@@ -31,6 +33,7 @@ export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest
   let sessionList = []; // most recent fetch, for the viewer to browse
   let sessionAt = 0; // when sessionList was last filled — its freshness, for the
                      // ambient manifest to decide whether to trust it or refetch
+  let sessionExpires = 0; // when sessionList's links die (epoch seconds), 0 unknown
 
   // refreshMs is the render cadence, not the photo-change rate: like Art, the
   // widget re-renders every minute and the shown photo only changes when the
@@ -52,6 +55,7 @@ export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest
 
   function render(el, vm, cfg, { stale = Boolean(vm?.stale) } = {}) {
     sessionList = vm.photos ?? [];
+    sessionExpires = vm.expiresAt ?? 0;
     // Only a list that was just fetched counts as fresh. The boot restore draws
     // the saved album first, whose signed links may have died overnight; dated
     // now, it would be handed to the screensaver as good for 20 minutes, and a
@@ -95,6 +99,10 @@ export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest
   // ...and how fresh that list is, so the ambient resolver can refetch a manifest
   // whose signed URLs may have expired instead of trusting any nonempty list.
   const photoManifestAt = () => sessionAt;
+  // ...and when its links die, where the source says: a list fetched a minute
+  // ago can still be minutes from dead, since the worker hands out one set of
+  // links for a while.
+  const photoManifestExpires = () => sessionExpires;
 
   async function fetchData(cfg, net) {
     const album = curated ? curated.folder : cfg?.[cfgKey]?.album;
@@ -102,5 +110,5 @@ export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest
     return mapPhotos(await net.fetchJSON(`${WORKER_URL}${endpoint}${encodeURIComponent(album)}`));
   }
 
-  return { meta, render, photoManifest, photoManifestAt, fetchData, mapPhotos };
+  return { meta, render, photoManifest, photoManifestAt, photoManifestExpires, fetchData, mapPhotos };
 }

@@ -18,4 +18,5 @@ export const render = widget.render;
 export const fetchData = widget.fetchData;
 export const photoManifest = widget.photoManifest;
 export const photoManifestAt = widget.photoManifestAt;
+export const photoManifestExpires = widget.photoManifestExpires;
 export const mapPhotos = mapPhotosCore;
