@@ -4148,6 +4148,7 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
       date: new Date().toISOString().slice(0, 10), // the check reads the newest chart's own clock too
       topics: ['consumer goods', 'retail'], // and wants a topic on at least one chart served
     }] }],
+    ['icloud:B1m5fk75vLWwX', ((e) => ({ photos: [{ url: `https://cvws.icloud-content.com/S/x/1.JPG?o=a&e=${e}&s=b` }], expiresAt: e }))(Math.floor(Date.now() / 1000) + 15 * 60)],
     ['sub:astralcodexten', { posts: [{ title: 'Highlights From The Comments On Prediction Markets', subtitle: '', url: '', t: 1 }] }],
     ['f1', { season: '2026', next: null, drivers: [{ pos: 1, name: 'Antonelli' }], teams: [] }],
     ['tfl', { lines: [{ id: 'central', name: 'Central', status: 'Good Service' }] }],
@@ -4188,6 +4189,8 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     { match: /api\.open-meteo\.com/, body: { hourly: { temperature_2m: [70, 71] } } },
     // The chart check fetches the image its payload names.
     { match: /cdn\.statcdn\.com\/Infographic\/images\/normal\/35531\.jpeg/, body: 'jpeg', ctype: 'image/jpeg' },
+    // ...and so does the iCloud check.
+    { match: /cvws\.icloud-content\.com\/S\/x\/1\.JPG/, body: 'jpeg', ctype: 'image/jpeg' },
   ];
   const slackRoute = () => ({ match: /hooks\.slack\.com/, times: 3, body: { ok: true } });
 

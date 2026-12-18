@@ -18,12 +18,15 @@ import { NEWS_TTL_S } from '../../worker/src/news.js';
 // stamps the digest envelope on every payload, so their bodies carry it here
 // too: a `path` body without updatedAt now fails its check on purpose.
 const STAMP = () => ({ updatedAt: Math.floor(Date.now() / 1000), stale: false });
+const ICLOUD_E = Math.floor(Date.now() / 1000) + 15 * 60; // the links' own expiry, as mapIcloudAlbum reads it
 const OK_BODIES = {
   'version.json': { version: '2026.07.22-abc1234' },
   'changelog.json': [{ date: 'August 18', items: [{ lead: 'A new name', text: 'Now called unsleep.' }] }],
   '/markets': { ...STAMP(), indices: [{ symbol: '^DJI', price: 52376.73 }] },
   'open-meteo': { hourly: { temperature_2m: [70, 71, 69] } },
   'gdrive': { ...STAMP(), photos: [{ id: 'a' }, { id: 'b' }] },
+  // Links fresh from Apple live twenty minutes; the route hands them out with ten or more left.
+  '/icloud/album': { ...STAMP(), photos: [{ url: `https://cvws.icloud-content.com/S/x/1.JPG?o=a&e=${ICLOUD_E}&s=b`, w: 2049, h: 1537 }], expiresAt: ICLOUD_E },
   'amtrak': { ...STAMP(), station: 'New York Penn', departures: [] }, // empty at night is still healthy
   '/njt': { ...STAMP(), station: 'NY', trains: [{ time: 9999999999, dest: 'Trenton' }] }, // far-future = an upcoming departure exists
   '/services/status': { ...STAMP(), services: [{ id: 'm365', label: 'Microsoft 365', state: 'ok', note: 'All systems operational', incidents: [] }] },
@@ -118,8 +121,8 @@ function mockFetch(overrides = {}) {
     if (o?.throw) return Promise.reject(Object.assign(new Error('boom'), { name: o.throw }));
     const status = o?.status ?? 200;
     const body = o && 'body' in o ? o.body : JSON.stringify(bodyFor(url));
-    // The one non-JSON answer a probe reads: the chart's image, by its type.
-    const type = o?.type ?? (url.includes('cdn.statcdn.com') ? 'image/jpeg' : 'application/json');
+    // The non-JSON answers a probe reads: the chart's and the album's image, by type.
+    const type = o?.type ?? (/cdn\.statcdn\.com|icloud-content\.com/.test(url) ? 'image/jpeg' : 'application/json');
     return Promise.resolve({
       ok: status >= 200 && status < 300,
       status,
@@ -172,6 +175,22 @@ describe('health CHECKS validators', () => {
     expect(byName.weather({ hourly: { temperature_2m: [] } })).toBe(false);
     expect(byName.weather({ hourly: {} })).toBe(false);
   });
+  it('icloud: photos on Apple\'s host whose links name an expiry with a real margin left', () => {
+    const now = 1_800_000_000_000;
+    const live = { photos: [{ url: `https://cvws.icloud-content.com/S/x/1.JPG?e=${now / 1000 + 12 * 60}` }], expiresAt: now / 1000 + 12 * 60 };
+    const at = { now };
+    expect(byName.icloud(live, at)).toBe(true);
+    expect(byName.icloud({ ...live, photos: [] }, at)).toBe('no photos in the album');
+    expect(byName.icloud({ expiresAt: live.expiresAt }, at)).toBe('no photos in the album');
+    expect(byName.icloud({ ...live, photos: [{}] }, at)).toBe('first photo has no url');
+    expect(byName.icloud({ ...live, photos: [{ url: 'https://example.com/1.jpg' }] }, at)).toBe('photo is not https on icloud-content.com');
+    expect(byName.icloud({ photos: live.photos }, at)).toBe('links name no expiry'); // Apple renamed the parameter
+    expect(byName.icloud({ ...live, expiresAt: now / 1000 + 5 * 60 }, at)).toBe(true);
+    expect(byName.icloud({ ...live, expiresAt: now / 1000 + 4 * 60 }, at)).toBe('links expire in 4 min');
+    // The fault this check exists for: an answer still handed out after its links died.
+    expect(byName.icloud({ ...live, expiresAt: now / 1000 - 9 * 60 }, at)).toBe('links expire in -9 min');
+  });
+
   it('gdrive: needs a non-empty photos array', () => {
     expect(byName.gdrive({ photos: [{}] })).toBe(true);
     expect(byName.gdrive({ photos: [] })).toBe(false);
@@ -325,8 +344,9 @@ describe('health CHECKS validators', () => {
       f1: F1_TTL_S + 3600, tfl: TFL_TTL_S + 3600, citibike: CITIBIKE_TTL_S + 3600, bus: BUS_TTL_S + 3600,
       golf: SCORES_TTL_S + 3600, tennis: SCORES_TTL_S + 3600, news: NEWS_TTL_S + 3600,
     });
-    // No iCloud check: there is no public album of our own to probe.
-    expect(CHECKS.some((c) => /icloud/.test(c.path ?? c.url ?? ''))).toBe(false);
+    // iCloud's is its own: the links it serves are dead twenty minutes after
+    // issue, so an answer older than fifteen is already as good as down.
+    expect(windows.icloud).toBe(15 * 60);
   });
   it('apod: a titled, current https image on NASA\'s resizer host', () => {
     const live = OK_BODIES['/apod'];
@@ -445,6 +465,13 @@ describe('idlescreen aliases (same stacks, separately detachable names)', () => 
     return runHealthChecks(okEnv(), m, m);
   };
   const at = (report, name) => report.results.find((r) => r.name === name);
+  it('icloud: fetches the first picture, and a dead link fails the check', async () => {
+    const dead = await run({ 'icloud-content.com': { status: 401 } });
+    expect(dead.results.find((r) => r.name === 'icloud')).toMatchObject({ ok: false, detail: 'image HTTP 401' });
+    const old = await run({ '/icloud/album': { body: JSON.stringify({ ...OK_BODIES['/icloud/album'], updatedAt: Math.floor(Date.now() / 1000) - 16 * 60, stale: true }) } });
+    expect(old.results.find((r) => r.name === 'icloud')).toMatchObject({ ok: false, detail: 'stale 16 min old' });
+  });
+
 
   it('probes both alias origins externally (url, not path)', () => {
     expect(byName['site-idlescreen'].url).toBe('https://idlescreen.app/version.json');
@@ -548,14 +575,14 @@ describe('runHealthChecks', () => {
     expect(report.results).toHaveLength(CHECKS.length);
     expect(report.results.every((r) => r.ok)).toBe(true);
   });
-  it('carries all 26 checks, each under a distinct name', () => {
+  it('carries all 27 checks, each under a distinct name', () => {
     // A hard count on purpose: toHaveLength(CHECKS.length) above is circular and
     // would happily pass with a check silently deleted. 13 → 16 on 2026-08-21
     // (site-unsleep and the two idlescreen aliases), 17 on 2026-09-30 (apod),
     // 18 on 2026-11-18 (chart), 19 on 2026-12-03 (substack), 26 on 2026-12-17
-    // (f1, tfl, citibike, bus, golf, tennis, news).
-    expect(CHECKS).toHaveLength(26);
-    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(26);
+    // (f1, tfl, citibike, bus, golf, tennis, news), 27 on 2026-12-18 (icloud).
+    expect(CHECKS).toHaveLength(27);
+    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(27);
   });
   it('validators read the injected clock, not the wall', async () => {
     // 03:00 in New York: an empty ferry board is night, not an outage. At noon
@@ -857,8 +884,8 @@ describe('chart (the Statista card nothing watched through the 2026-11 redesign)
       expect(chart(brief)).toMatchObject({ ok: true, detail: 'ok (stale 90 min)', stale: true });
     });
 
-    it('is the only asset any check fetches', () => {
-      expect(CHECKS.filter((c) => c.image).map((c) => c.name)).toEqual(['chart']);
+    it('is one of the two assets any check fetches', () => {
+      expect(CHECKS.filter((c) => c.image).map((c) => c.name)).toEqual(['icloud', 'chart']);
     });
   });
 });

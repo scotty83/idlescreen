@@ -51,7 +51,9 @@ This applies to nearly every card, so there is nothing to memorize per card.
 The few that don't open anything (Air & Sky, Quote of the Day, Word of the
 Day) have nothing more to show than what is already on the card.
 
-Cards showing pictures open a full-screen picture viewer instead.
+Cards showing pictures open a full-screen picture viewer instead. If the
+picture won't load, the viewer tries the next few and shows the first that
+does, and closes if none will.
 
 A few parts of a card are their own tap targets: a service-alert banner on a
 train board opens that alert's full text, and a story row in a news card

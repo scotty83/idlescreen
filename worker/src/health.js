@@ -137,6 +137,39 @@ export const CHECKS = [
     ok: (j) => Array.isArray(j.photos) && j.photos.length > 0,
   },
   {
+    // iCloud shared albums. Added 2026-12-18 after a break nothing watched:
+    // Apple signs each picture link for twenty minutes and the route handed
+    // one set out for thirty, so for ten minutes of every half hour every
+    // board's photos were dead links. Sean's own shared album is the probe.
+    // What the card needs is a picture that loads, so three things are asked:
+    // the answer names when its links die (if Apple renames the `e` parameter
+    // the route falls back to a flat hold and this is how anyone hears), the
+    // links have a real margin left (the route promises ten minutes on
+    // anything it hands out; under five means that promise broke), and the
+    // first picture is fetched (see `image`), the only test that would have
+    // caught the original fault for certain.
+    // The age window is short for the same reason: a healthy answer is at
+    // most ten minutes old, and the last-good copy served when Apple fails is
+    // dead links by twenty, so past fifteen the card is showing nothing.
+    name: 'icloud',
+    path: '/icloud/album?token=B1m5fk75vLWwX',
+    maxStaleSec: 15 * 60,
+    // The route asks Apple twice in a row, ten seconds allowed each, and a
+    // board waits fifteen for it; the probe waits as long as a board does, so a
+    // slow answer a board would have used does not page.
+    timeoutMs: 16000,
+    ok: (j, { now = Date.now() } = {}) => {
+      if (!Array.isArray(j.photos) || !j.photos.length) return 'no photos in the album';
+      let u;
+      try { u = new URL(j.photos[0].url); } catch { return 'first photo has no url'; }
+      if (u.protocol !== 'https:' || !u.hostname.endsWith('.icloud-content.com')) return 'photo is not https on icloud-content.com';
+      if (!Number.isFinite(j.expiresAt)) return 'links name no expiry';
+      const leftMin = Math.floor((j.expiresAt - now / 1000) / 60);
+      return leftMin >= 5 || `links expire in ${leftMin} min`;
+    },
+    image: (j) => j.photos[0].url,
+  },
+  {
     name: 'amtrak', // Amtraker (unofficial) transit proxy
     path: '/amtrak/departures',
     maxStaleSec: STALE_MAX,
@@ -625,7 +658,7 @@ async function probe(check, selfFetch, extFetch, ctx = {}) {
       return { name: check.name, ...(await withTimeout(check.canary(ctx), budget)) };
     }
     const res = check.path
-      ? await withTimeout(selfFetch(check.path), 13000)
+      ? await withTimeout(selfFetch(check.path), check.timeoutMs ?? 13000)
       : await extFetch(check.url, { signal: AbortSignal.timeout(12000), headers: { 'cache-control': 'no-cache' } });
     if (!res.ok) {
       // An optional route the operator chose not to configure (NJT without

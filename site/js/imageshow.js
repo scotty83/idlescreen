@@ -563,6 +563,51 @@ export function openImageViewer(current, cfg, { list = [], caption = true, strip
     }, { once: true });
   }
   warmNeighbors();
+  // The opening picture goes straight into the markup, so one that will not
+  // load would sit on the glass as the browser's broken-image glyph (seen on a
+  // Desk Pro 2026-12-18: a tap on a photo whose signed link had died). It
+  // comes off the glass at once, and the viewer moves to the first of the
+  // next few that loads; with none, it closes rather than hold a black screen.
+  // Whatever a swipe is doing when the failure arrives: while the dead picture
+  // is still the one in the element, it has to come off. (Once a swipe has put
+  // another picture there, this one's failure no longer says anything.)
+  const gen = viewerGen;
+  imgEl.addEventListener('error', () => {
+    if (gen !== viewerGen || viewer.hidden || imgEl.getAttribute('src') !== current.img) return;
+    skipDeadOpening(viewer, imgEl);
+  }, { once: true });
+}
+
+async function skipDeadOpening(viewer, imgEl) {
+  imgEl.style.visibility = 'hidden';
+  const gen = viewerGen;
+  // Takes over from a swipe already searching, and a swipe from here takes
+  // over from this. The picture stays hidden until one of them lands (step
+  // lifts it), and a swipe that finds nothing closes the viewer as this does.
+  const nav = ++viewerNav;
+  const live = () => gen === viewerGen && nav === viewerNav && !viewer.hidden
+    && viewer.querySelector('.art-viewer__img') === imgEl;
+  const list = viewerList ?? [];
+  const n = list.length;
+  const deadline = Date.now() + VIEWER_LOAD_MS;
+  for (let k = 1; k <= Math.min(VIEWER_TRIES, n); k++) {
+    const index = (((viewerIndex + k) % n) + n) % n;
+    if (index === viewerIndex) break; // all the way round to the dead one
+    const probe = new Image();
+    const ok = await loadImageWithin(probe, list[index].img, Math.max(0, deadline - Date.now()));
+    if (!live()) return;
+    if (!ok) continue;
+    const item = list[index];
+    viewerIndex = viewerAim = index;
+    imgEl.src = item.img;
+    imgEl.alt = item.title ?? '';
+    imgEl.style.visibility = '';
+    viewer.setAttribute('aria-label', field(item.title) || 'Image');
+    renderViewerCaption(viewer, item, probe);
+    warmNeighbors();
+    return;
+  }
+  if (live()) closeImageViewer();
 }
 
 // THE swipe grammar for every photo surface — viewer, photo screensaver,
@@ -688,10 +733,14 @@ function step(viewer, dir) {
     if (!live()) return;
     if (!found) {
       viewerAim = viewerIndex; // nothing loaded: stay put, under the caption it has
+      // ...unless the picture it would stay on is the opening one that never
+      // loaded (skipDeadOpening hid it): then there is nothing to stay on.
+      if (imgEl.style.visibility === 'hidden') closeImageViewer();
       return;
     }
     const item = list[found.index];
     viewerIndex = viewerAim = found.index;
+    imgEl.style.visibility = '';
     imgEl.src = item.img;
     imgEl.alt = item.title ?? '';
     renderViewerCaption(viewer, item, found.probe);

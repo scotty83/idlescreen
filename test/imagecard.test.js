@@ -895,6 +895,90 @@ describe('the photo viewer: a swipe lands on a picture that loads', () => {
     expect(img.getAttribute('src')).toBe('https://x.test/w1.jpg');
     expect(caption()).toBe('One');
   });
+
+  // The opening picture goes straight into the markup. A tap on a photo whose
+  // signed link had died left the browser's broken-image glyph on a black
+  // screen (seen on a Desk Pro, 2026-12-18).
+  describe('the picture it opened on will not load', () => {
+    const die = async () => { img.dispatchEvent(new Event('error')); await vi.advanceTimersByTimeAsync(0); };
+
+    it('takes it off the glass and moves to the next one that loads', async () => {
+      await die();
+      expect(img.style.visibility).toBe('hidden');
+      await answer('w2.jpg', 'reject');
+      await answer('w3.jpg');
+      expect(img.getAttribute('src')).toBe('https://x.test/w3.jpg');
+      expect(img.style.visibility).toBe('');
+      expect(caption()).toBe('Three');
+      expect(viewer.hidden).toBe(false);
+
+      // Swipes go on from the picture it landed on.
+      pending = [];
+      swipeNext(viewer);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tried()).toEqual(['w4.jpg']);
+    });
+
+    it(`closes when none of the next ${VIEWER_TRIES} load either`, async () => {
+      await die();
+      for (const n of [2, 3, 4]) await answer(`w${n}.jpg`, 'reject');
+      expect(tried()).toEqual([]);
+      expect(viewer.hidden).toBe(true);
+    });
+
+    it('closes a viewer with nothing else to show', async () => {
+      const only = { img: 'https://x.test/solo.jpg', title: 'Solo' };
+      openImageViewer(only, CFG, { list: [only] });
+      viewer.querySelector('.art-viewer__img').dispatchEvent(new Event('error'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(viewer.hidden).toBe(true);
+    });
+
+    it('a swipe during the search takes over, and the picture it lands on is visible', async () => {
+      await die();
+      swipeNext(viewer); // while w2 is still decoding for the recovery
+      await vi.advanceTimersByTimeAsync(0);
+      for (const d of pending.splice(0)) d.resolve();
+      await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+      expect(img.getAttribute('src')).toBe('https://x.test/w2.jpg');
+      expect(img.style.visibility).toBe('');
+      expect(viewer.hidden).toBe(false);
+    });
+
+    it('a swipe that finds nothing does not leave the dead picture up', async () => {
+      await die();
+      swipeNext(viewer);
+      await vi.advanceTimersByTimeAsync(0);
+      for (const d of pending.splice(0)) d.reject(new Error('decode failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      for (const d of pending.splice(0)) d.reject(new Error('decode failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      for (const d of pending.splice(0)) d.reject(new Error('decode failed'));
+      await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+      expect(viewer.hidden).toBe(true);
+    });
+
+    it('a failure that arrives after a swipe began still takes the dead picture down', async () => {
+      swipeNext(viewer);
+      await die(); // the opening picture is still the one in the element
+      expect(img.style.visibility).toBe('hidden');
+      for (const d of pending.splice(0)) d.resolve(); // the swipe's w2 and the recovery's
+      await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+      expect(img.getAttribute('src')).toBe('https://x.test/w2.jpg');
+      expect(img.style.visibility).toBe('');
+      expect(viewer.hidden).toBe(false);
+    });
+
+    it('a failure reported after a swipe already landed elsewhere is ignored', async () => {
+      swipeNext(viewer);
+      await answer('w2.jpg');
+      await vi.advanceTimersByTimeAsync(SWIPE_OUT_MS + 50);
+      await die();
+      expect(img.getAttribute('src')).toBe('https://x.test/w2.jpg');
+      expect(img.style.visibility).toBe('');
+      expect(viewer.hidden).toBe(false);
+    });
+  });
 });
 
 // The rise hands the element's transition back 650 ms after it starts. That
