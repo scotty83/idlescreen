@@ -206,7 +206,13 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
 .card__title { font-size: 20px; font-weight: 600; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 14px; }
 .card__body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .card__stamp { position: absolute; top: 24px; right: 26px; font-size: 20px; color: var(--warn); }
-.card[data-w="2"] .card__stamp--dated .card__stamp-pre { display: none; }
+/* A two-wide card has no room beside its title: "This Day in History" runs the
+   full width, and the corner stamp sat on top of it. There the stamp takes its
+   own line under the title instead (Sean's pick 2026-12-18, option A, mockups in
+   .scratch/stamp-overlap/), on every two-wide card so it is always in one place
+   at that size. It costs the body about a line while the card is out of date. */
+.card[data-w="2"] .card__title { order: -2; }
+.card[data-w="2"] .card__stamp { position: static; order: -1; font-size: 18px; line-height: 1.2; margin: -12px 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.is-stale { opacity: 0.75; }
 
 /* Empty/prompt states center on the card (auto margins absorb the flex
@@ -2339,9 +2345,19 @@ body.mode-ambient .gear--edit { display: none; }
 .card--aqi[data-w="2"].t-s .sky__stats { gap: 6px; } /* stacked dials: 12px gap overflows the 121px body by 4 */
 .card--aqi[data-w="2"].t-s .sky__aqi { gap: 0; }
 .card--aqi[data-w="2"].t-s .sky__aqi-value { font-size: 34px; }
+/* ...and out of date, the stamp line under the title takes about 18px more. */
+.card--aqi[data-w="2"].t-s.is-stale .sky__stats { gap: 2px; }
+.card--aqi[data-w="2"].t-s.is-stale .sky__aqi-value { font-size: 28px; }
 .card--aqi[data-w="2"].t-s .sky__row { display: none; }
 /* Art at its smallest (shallow + narrow): caption reduces to the title */
 .card--art.t-s.t-narrow .artwork__artist { display: none; }
+/* Two-wide, shallow and out of date: the stamp line under the title takes about
+   18px of the body, so a caption keeps to one line and the picture keeps its
+   height, and a quote steps down with its attribution on one line. */
+.card[data-w="2"].t-s.is-stale .artwork__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card--quote[data-w="2"].t-s.is-stale .quote { gap: 6px; }
+.card--quote[data-w="2"].t-s.is-stale .quote__text { font-size: 20px; }
+.card--quote[data-w="2"].t-s.is-stale .quote__author { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Transit rows tighten when narrow. Both chips hold the 18px secondary floor;
    the narrow saving is horizontal padding only. */
 .card.t-narrow .train__track { padding: 4px 8px; font-size: 18px; }
@@ -2415,6 +2431,9 @@ body.mode-ambient .gear--edit { display: none; }
 /* 2-wide: the ⚠ is redundant (alert rows are already amber) — its ~36px goes
    back to the clamped alert text, which is what makes 2×2 viable at all. */
 .card--subway[data-w="2"] .linestatus__icon { display: none; }
+/* Two-wide and out of date: the stamp line under the title (see .card__stamp)
+   takes about 18px of the body. The rows close up to give it back. */
+.card--subway[data-w="2"].is-stale .card__body { row-gap: clamp(4px, calc((100% - var(--n, 3) * 66px) / max(var(--n, 3) - 1, 1)), 20px); }
 
 /* ---------- bus ---------- */
 .buspill {

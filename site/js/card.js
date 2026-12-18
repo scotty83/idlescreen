@@ -128,11 +128,10 @@ export function markStale(card, cachedAtSec) {
   if (cachedAtSec) {
     // Freshness stamp is a clock reading, so it follows cfg.clock24 (unlike
     // the transit schedule times in the card body). Data from before today
-    // carries its day (util.js fmtAsOf); a two-wide card then drops the "as of",
-    // so the stamp is no wider there than it ever was (main.css).
+    // carries its day (util.js fmtAsOf). On a two-wide card the stamp sits on
+    // its own line under the title (main.css).
     const reading = fmtAsOf(cachedAtSec, readConfig()?.clock24);
-    stamp.innerHTML = `<span class="card__stamp-pre">as of </span>${reading}`;
-    stamp.classList.toggle('card__stamp--dated', /^[A-Z]/.test(reading));
+    stamp.textContent = `as of ${reading}`;
     stamp.hidden = false;
   } else {
     // No time to give: the card is dimmed with no stamp, rather than under an

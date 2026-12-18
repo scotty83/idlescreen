@@ -367,6 +367,9 @@ export function fitList(body, {
   if (items) n = Math.min(items.length, n);
   draw(n);
   if (measure && body.clientHeight > 0) {
+    // This body's row count now depends on its height: cardrun.js setMark reads
+    // the flag to know a card must be fitted again when its height changes.
+    if (body.dataset) body.dataset.fit = 'measured';
     const over = () => body.scrollHeight > body.clientHeight + slack || !!clipped?.(body);
     // A card sheds down to its last row and no further: one row too few is the
     // corner count doing its job, half a row of clipping is a bug.

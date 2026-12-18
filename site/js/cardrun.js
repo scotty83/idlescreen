@@ -28,7 +28,7 @@
 // drawn keeps today's treatment on every failure: its payload, dimmed, under
 // the "as of" stamp. The health vector does not change with any of this.
 
-import { markFresh, markStale, showCardStatus, clearCardStatus, cardStatus } from './card.js';
+import { markFresh, markStale, stampOf, showCardStatus, clearCardStatus, cardStatus } from './card.js';
 import { saveCache, loadCache, cacheStampFor, cacheAgeOf } from './store.js';
 import { setStripSourceStale } from './ambient.js';
 import { reportWidgetHealth } from './fleet.js';
@@ -97,6 +97,29 @@ const isMarkedStale = (card) => card.classList.contains('is-stale');
 const holdsOldData = ({ card, mod, fetchedAt }) => isMarkedStale(card)
   || (Boolean(mod.meta.tick) && Date.now() - fetchedAt > 2 * mod.meta.refreshMs);
 
+// Set the card's freshness mark: stale under `at` (the payload's own time, in
+// seconds; none dims the card without a stamp), or fresh. On most cards the
+// mark is a class and a corner stamp and moves nothing. A two-wide card has no
+// room beside its title, so its stamp is a line of its own under the title
+// (main.css) and the body is that much shorter while it shows. A body fitted
+// before the stamp came or went was fitted to the wrong height, so it is drawn
+// again from the payload it has. Only a body that measured itself (capacity.js
+// fitList marks it): the others close up in CSS, and a second draw is not free
+// for all of them (a Photos card told its album is old stops handing it to the
+// screensaver). Not behind the screensaver, where nothing is drawn and the
+// return repaints anyway, and not over a status body.
+function setMark(runner, stale, at) {
+  const { card } = runner;
+  const stamp = stampOf(card);
+  const shown = stamp ? !stamp.hidden : false;
+  if (stale) markStale(card, at);
+  else markFresh(card);
+  if (!stamp || shown === !stamp.hidden || card.dataset.w !== '2') return;
+  if (runner.withheld || !runner.good || cardStatus(card)) return;
+  if (card.querySelector('.card__body')?.dataset.fit !== 'measured') return;
+  runner.draw(runner.good.data, { stale: holdsOldData(runner) });
+}
+
 // Draw an entry, remembering it as the card's good payload when it draws. When
 // it does not, the renderer has already written part of the body, so the last
 // good payload goes back on: a card a run left half-drawn reads as broken, one
@@ -142,7 +165,7 @@ function renderFailed(runner) {
   runner.fetchedAt = 0;
   // With no payload that ever drew there is nothing to dim: the card says it
   // could not load instead.
-  if (runner.good) markStale(runner.card, cacheAgeOf(runner.good));
+  if (runner.good) setMark(runner, true, cacheAgeOf(runner.good));
   else showStatus(runner, 'failed');
   setStripSourceStale(id, true);
   reportWidgetHealth(id, 'render');
@@ -179,7 +202,7 @@ export function restoreCard(runner) {
     return;
   }
   if (paint(runner, cached, true)) {
-    markStale(runner.card, cacheAgeOf(cached));
+    setMark(runner, true, cacheAgeOf(cached));
     return;
   }
   // A saved payload that will not draw is the one case boot does report: the
@@ -203,7 +226,7 @@ export function fetchFailed(runner) {
     const wasStale = isMarkedStale(runner.card);
     // The age of what the card has, read off the record and not the cache: a
     // board whose storage is full or blocked has an older entry there, or none.
-    markStale(runner.card, cacheAgeOf(runner.held ?? runner.good));
+    setMark(runner, true, cacheAgeOf(runner.held ?? runner.good));
     // A countdown card is drawn again the moment its data turns old, not at
     // the next minute: what only fresh data may show (a bus "2 stops away", NJ
     // Transit's boarding grace) comes off the card and out of its tap view now.
@@ -238,13 +261,11 @@ export function fetchSettled(runner, vm, work) {
   // Stamped with the inputs that produced it, too (F09).
   saveCache(id, vm, entry.t, fp);
   runner.fetchedAt = Date.now();
-  // The marks below are a class and a line of text, no layout, so they stay
-  // current on a hidden card too: the repaint on return then shows a payload
-  // under the mark that belongs to it.
+  // The mark is set on a hidden card too (setMark draws nothing there): the
+  // repaint on return then shows a payload under the mark that belongs to it.
   // A worker-served stale fallback (up to 24h old) must not read as fresh: dim
   // the card and stamp its age instead of clearing the stale mark.
-  if (vm?.stale) markStale(card, vm.updatedAt);
-  else markFresh(card);
+  setMark(runner, Boolean(vm?.stale), vm?.updatedAt);
   // The ambient strip follows the card's mark (ambient.js): a stale source
   // leaves the strip, a fresh one returns. Not set by the boot restore.
   setStripSourceStale(id, Boolean(vm?.stale));

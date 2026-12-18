@@ -45,15 +45,11 @@ describe('the stale stamp', () => {
     const el = card();
     markStale(el, sec(Date.now()));
     expect(stampOf(el).textContent).toMatch(/^as of \d{1,2}:\d{2}/);
-    expect(stampOf(el).classList.contains('card__stamp--dated')).toBe(false);
 
     markStale(el, sec(Date.now() - 2 * 864e5));
     expect(stampOf(el).textContent).toMatch(/^as of (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}:\d{2}/);
-    // The hook a narrow card uses to drop the "as of" (main.css).
-    expect(stampOf(el).classList.contains('card__stamp--dated')).toBe(true);
-    expect(stampOf(el).querySelector('.card__stamp-pre').textContent).toBe('as of ');
 
     markStale(el, sec(Date.now()));
-    expect(stampOf(el).classList.contains('card__stamp--dated')).toBe(false);
+    expect(stampOf(el).textContent).toMatch(/^as of \d{1,2}:\d{2}/);
   });
 });

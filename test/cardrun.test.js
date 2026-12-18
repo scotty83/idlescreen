@@ -727,4 +727,51 @@ describe('cardrun', () => {
       expect(body.textContent).toBe('8:01 8:15');
     });
   });
+
+  // A two-wide card's stamp is a line under its title (main.css), so the body
+  // is shorter while it shows: a body fitted before the stamp came or went is
+  // drawn again.
+  describe('the stamp line on a two-wide card', () => {
+    const counting = (fitted = true) => {
+      const draws = [];
+      // `fitted` stands in for capacity.js fitList, which marks a body it measured.
+      const widget = { meta: mod.meta, render(body, vm, cfg, ctx) { draws.push(ctx.stale); mod.render(body, vm); if (fitted) body.dataset.fit = 'measured'; } };
+      return { draws, ...setup({ widget }) };
+    };
+
+    it('draws again when the stamp appears and when it goes', () => {
+      const { draws, card, runner } = counting();
+      card.dataset.w = '2';
+      fetchSettled(runner, GOOD, 'render');
+      expect(draws).toEqual([false]);
+      fetchFailed(runner);
+      expect(draws).toEqual([false, true]);
+      fetchFailed(runner); // still stamped: nothing moved
+      expect(draws).toEqual([false, true]);
+      fetchSettled(runner, NEWER, 'render');
+      expect(draws).toEqual([false, true, false, false]);
+      expect(stale(card)).toBe(false);
+    });
+
+    it('leaves alone a wider card, a body that did not measure itself, and a card behind the screensaver', () => {
+      const wide = counting();
+      wide.card.dataset.w = '3';
+      fetchSettled(wide.runner, GOOD, 'render');
+      fetchFailed(wide.runner);
+      expect(wide.draws).toEqual([false]);
+
+      const unfitted = counting(false); // an image card: nothing to fit again
+      unfitted.card.dataset.w = '2';
+      fetchSettled(unfitted.runner, GOOD, 'render');
+      fetchFailed(unfitted.runner);
+      expect(unfitted.draws).toEqual([false]);
+
+      const hidden = counting();
+      hidden.card.dataset.w = '2';
+      fetchSettled(hidden.runner, GOOD, 'render');
+      fetchSettled(hidden.runner, { ...GOOD, stale: true }, 'fetch');
+      expect(hidden.draws).toEqual([false]);
+      expect(stale(hidden.card)).toBe(true);
+    });
+  });
 });
