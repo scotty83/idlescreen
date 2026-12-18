@@ -3,7 +3,7 @@
 // for the lines you pick). Data is the Worker's cached digest of the MTA
 // alert feed — the raw feed runs ~800 KB, the digest ~2 KB.
 
-import { escapeHtml, fmtClock, setupPrompt } from '../util.js';
+import { escapeHtml, fmtAsOf, setupPrompt } from '../util.js';
 import { routeBullets } from '../transit-alerts.js';
 import {
   rankAlerts, SUSPENDED_RE, REROUTE_RE, LOCAL_RE, SKIPPED_RE, HEADWAY_RE, DELAYS_RE,
@@ -423,7 +423,7 @@ export function render(el, vm, cfg) {
   const alerting = vm.lines.filter((l) => !l.ok).length;
   const note = [
     alerting ? `${alerting} of ${vm.lines.length} lines with alerts` : '',
-    vm.updatedAt ? `as of ${fmtClock(vm.updatedAt, cfg?.clock24)}` : '',
+    vm.updatedAt ? `as of ${fmtAsOf(vm.updatedAt, cfg?.clock24, vm.demoNowMs)}` : '',
   ]
     .filter(Boolean)
     .join(' · ');

@@ -4,7 +4,7 @@
 // ledger; rows are not individual targets. Rows sort worst-first (see
 // SEVERITY) so a problem survives the capacity slice.
 
-import { escapeHtml, fmtClock, setupPrompt } from '../util.js';
+import { escapeHtml, fmtAsOf, setupPrompt } from '../util.js';
 import { setCardNote, settingName } from '../card.js';
 import { WORKER_URL } from '../env.js';
 import { fitList } from '../capacity.js';
@@ -142,7 +142,7 @@ export const serviceItems = (all) => all.map((s) => ({
 export function render(el, vm, cfg) {
   // Freshness note in the card header (worker check time, not render time) —
   // a clock reading, so it honors cfg.clock24.
-  if (vm.updatedAt) setCardNote(el, `as of ${fmtClock(vm.updatedAt, cfg?.clock24)}`);
+  if (vm.updatedAt) setCardNote(el, `as of ${fmtAsOf(vm.updatedAt, cfg?.clock24, vm.demoNowMs)}`);
   // Severity-ordered once, up front: every slice, the +N count and the ledger
   // the expansion builds all read this same array, so they stay in sync.
   const all = bySeverity(vm.services ?? []);
@@ -240,7 +240,7 @@ export function render(el, vm, cfg) {
   const trouble = all.filter((s) => s.state !== 'ok').length;
   const note = [
     trouble ? `${trouble} of ${all.length} reporting issues` : `all ${all.length} operational`,
-    vm.updatedAt ? `as of ${fmtClock(vm.updatedAt, cfg?.clock24)}` : '',
+    vm.updatedAt ? `as of ${fmtAsOf(vm.updatedAt, cfg?.clock24, vm.demoNowMs)}` : '',
   ]
     .filter(Boolean)
     .join(' · ');

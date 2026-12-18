@@ -66,6 +66,7 @@ export const DEMO_VMS = {
     alerts: [{ event: 'Extreme Heat Watch', headline: 'Extreme Heat Watch in effect until Saturday 9 PM', ends: Date.parse('2026-07-04T21:00:00-04:00') }],
   },
   subway: {
+    demoNowMs: DEMO_NOW_MS,
     updatedAt: 0,
     lines: [
       { line: '1', ok: true, headers: [] },
@@ -396,6 +397,7 @@ export const DEMO_VMS = {
     { city: 'Hong Kong', time: '12:13 AM', dayDiff: 1 },
   ],
   markets: {
+    demoNowMs: DEMO_NOW_MS,
     updatedAt: 1783000500,
     stale: false,
     indices: [
@@ -477,6 +479,7 @@ export const DEMO_VMS = {
     explanation: 'The small, northern constellation Triangulum harbors this magnificent face-on spiral galaxy, Messier 33. Its popular names include the Pinwheel Galaxy or just the Triangulum Galaxy. M33 is over 50,000 light-years in diameter, third largest in the Local Group of galaxies after the Andromeda Galaxy (M31), and our own Milky Way. About 3 million light-years from the Milky Way, M33 is itself thought to be a satellite of the Andromeda Galaxy and astronomers in these two galaxies would likely have spectacular views of each other\'s grand spiral star systems. As for the view from the Milky Way, this sharp telescopic image shows off M33\'s blue star clusters and pinkish star forming regions along the galaxy\'s loosely wound spiral arms. In fact, the cavernous NGC 604 is the brightest star forming region, seen here at about the 5 o\'clock position from the galaxy center. Like M31, M33\'s population of well-measured variable stars have helped make this nearby spiral a cosmic yardstick for establishing the distance scale of the Universe.',
     credit: 'George Chatzifrantzis', date: '2026-09-18' } },
   services: {
+    demoNowMs: DEMO_NOW_MS,
     updatedAt: 1783000000,
     services: [
       { id: 'webex', label: 'Webex', state: 'ok', note: 'All systems operational', incidents: [] },

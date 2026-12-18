@@ -39,7 +39,8 @@ this next time.
 ## A card is dimmed and says "as of …"
 
 The card's data source didn't answer on the last refresh, so the card shows
-its most recent good data, stamped with its age, instead of going blank. No
+its most recent good data, stamped with its age, instead of going blank. Data
+from before today also shows its day, as in "as of Tue 4:10 PM". No
 action is needed; it recovers when the source does.
 
 ## A card says "Loading …" or "Couldn't load …"

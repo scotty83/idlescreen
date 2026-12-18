@@ -31,7 +31,9 @@ what's behind the tap where it's interesting.
 ## Stale data is shown, not hidden
 
 A card that can't refresh dims slightly and shows "as of …" with the time of
-its last good data, then recovers when its source does. A failed feed never
+its last good data, then recovers when its source does. Data from before today
+also shows its day ("as of Tue 4:10 PM"), and data more than six days old
+shows its date instead. A failed feed never
 leaves an empty card. A news card that merges several sources dims only when
 every story on it is from saved data.
 

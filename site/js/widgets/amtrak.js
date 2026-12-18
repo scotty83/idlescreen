@@ -4,7 +4,7 @@
 // stop at the chosen station — matched client-side against each departure's
 // downstream stops, showing the arrival time there; unfiltered rows show the
 // train's terminus.
-import { escapeHtml, fmtMin, fmtTime, fmtClock, setupPrompt } from '../util.js';
+import { escapeHtml, fmtMin, fmtTime, fmtAsOf, setupPrompt } from '../util.js';
 import { setCardNote } from '../card.js';
 import { WORKER_URL } from '../env.js';
 import { renderAlertRows } from '../transit-alerts.js';
@@ -81,7 +81,7 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
   }
   // "as of" is a clock reading (honors cfg.clock24); the arrival/departure times
   // in the rows below stay on fmtTime (schedule times, always 12h).
-  setCardNote(el, dest && vm.destName ? `to ${vm.destName}` : (vm.updatedAt ? `as of ${fmtClock(vm.updatedAt, cfg?.clock24)}` : null));
+  setCardNote(el, dest && vm.destName ? `to ${vm.destName}` : (vm.updatedAt ? `as of ${fmtAsOf(vm.updatedAt, cfg?.clock24, vm.demoNowMs)}` : null));
 
   const alerts = showAlerts ? (vm.alerts ?? []) : [];
   el.classList.toggle('has-alerts', Boolean(alerts.length));

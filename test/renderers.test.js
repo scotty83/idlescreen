@@ -101,7 +101,7 @@ describe('card "as of" freshness note honors clock24 (via render → fmtClock)',
     const c = mountCard(amtrak, null, { parent: null });
     amtrak.render(
       c.querySelector('.card__body'),
-      { updatedAt: Math.floor(new Date('2026-01-15T15:45:00').getTime() / 1000), departures: [] },
+      { updatedAt: Math.floor(new Date().setHours(15, 45, 0, 0) / 1000), departures: [] }, // today: an older day adds its name
       { clock24, amtrak: {} },
     );
     return c.querySelector('.card__asof')?.textContent ?? '';
@@ -1141,7 +1141,7 @@ describe('markets freshness note', () => {
 // open quotes only, and a closed row in a list still partly trading says so
 // under its deltas.
 describe('markets closed-market treatment', () => {
-  const UPDATED = 1790000000;
+  const UPDATED = Math.floor(new Date().setHours(10, 13, 0, 0) / 1000); // today: an older day adds its name
   const q = (symbol, extra = {}) => ({
     symbol, name: symbol, price: 100, change: 1, changePct: 1, spark: [1, 2, 3], ...extra,
   });

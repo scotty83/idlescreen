@@ -190,6 +190,25 @@ export function fmtClock(epochSec, clock24 = false) {
   return new Date(epochSec * 1000).toLocaleTimeString('en-US', clockTimeOpts(clock24));
 }
 
+// The reading after "as of": the time alone while it is today's, and with its
+// day once it is not, so data a board saved yesterday cannot pass for today's
+// (Sean's pick 2026-12-17: the day of the week, the shortest form that says
+// it). Past six days a weekday would name the wrong week, so it becomes the
+// date, and the time of day stops mattering. Days are the board's own calendar
+// days, not 24-hour spans: 11 PM read at 1 AM is yesterday. `nowMs` is the
+// demo's frozen clock when a fixture carries one (vm.demoNowMs).
+export function fmtAsOf(epochSec, clock24 = false, nowMs) {
+  nowMs ??= Date.now();
+  const at = new Date(epochSec * 1000);
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  // Rounded: a daylight-saving change makes one of these days 23 or 25 hours.
+  const days = Math.round((midnight(new Date(nowMs)) - midnight(at)) / 864e5);
+  const time = fmtClock(epochSec, clock24);
+  if (days <= 0) return time; // today (or a clock a little ahead of ours)
+  if (days <= 6) return `${at.toLocaleDateString('en-US', { weekday: 'short' })} ${time}`;
+  return at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 // Extract an iCloud shared-album token from a full URL, a #fragment, or a bare
 // token. Case-sensitive (the token is), lenient about surrounding text.
 export function parseAlbumToken(input) {

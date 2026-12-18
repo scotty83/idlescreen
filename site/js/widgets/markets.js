@@ -3,7 +3,7 @@
 // widget hides itself when the payload is unusable).
 
 import { WORKER_URL } from '../env.js';
-import { escapeHtml, fmtClock, chaikin } from '../util.js';
+import { escapeHtml, fmtAsOf, chaikin } from '../util.js';
 import { setCardNote } from '../card.js';
 import { fitList, cardSize } from '../capacity.js';
 import { setExpandSource, OVERLAY_BODY_H } from '../expand.js';
@@ -342,7 +342,7 @@ export function marketsNote(vm, clock24) {
     .map((ix) => (Number.isFinite(ix.fetchedAt) ? ix.fetchedAt : vm.updatedAt))
     .filter(Number.isFinite);
   const at = stamps.length ? Math.min(...stamps) : vm?.updatedAt;
-  return at ? `as of ${fmtClock(at, clock24)}` : '';
+  return at ? `as of ${fmtAsOf(at, clock24, vm?.demoNowMs)}` : '';
 }
 
 export function render(el, vm, cfg) {

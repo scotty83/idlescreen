@@ -53,7 +53,9 @@ const { render: renderWeather } = weather;
 // expected string through fmtClock, the one formatter the widgets use, so the
 // assertion tests the wiring rather than the runner's clock. (Pinning
 // process.env.TZ instead would hide real timezone bugs everywhere else.)
-const STAMP_EPOCH = 1783000500;
+// Today, at a fixed minute: a stamp for an earlier day also carries that day
+// (util.js fmtAsOf, test/asof.test.js), which is not what these tests are about.
+const STAMP_EPOCH = Math.floor(new Date().setHours(9, 55, 0, 0) / 1000);
 const AS_OF = `as of ${fmtClock(STAMP_EPOCH)}`;
 
 const NAMES = {
