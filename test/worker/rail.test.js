@@ -1,0 +1,458 @@
+// The LIRR and Metro-North departure routes (worker/src/rail.js). The routes
+// answer with the cards' own view-model, so the core of this file is parity:
+// the same upstream bytes through the route and through the card's own
+// fetchData (site/js/widgets/lirr.js, mnr.js) must come out deep-equal, for
+// every setting a card can hold. The route builds from a slimmed copy of the
+// feed (slimLirrFeed, slimMnrFeed in site/js/rail-map.js), so these tests are
+// also what proves the slimming loses nothing a board reads.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { env } from 'cloudflare:test';
+import GtfsRt from 'gtfs-realtime-bindings';
+import worker from '../../worker/src/index.js';
+import { RAIL_TTL_S, RAIL_FAIL_BACKOFF_S } from '../../worker/src/rail.js';
+import { fetchData as lirrCard } from '../../site/js/widgets/lirr.js';
+import { fetchData as mnrCard } from '../../site/js/widgets/mnr.js';
+import { decodeGtfsRt } from '../../site/js/gtfs.js';
+import { slimLirrFeed, slimMnrFeed, LIRR_ORIGINS } from '../../site/js/rail-map.js';
+import LIRR_STATIONS from '../../site/data/stations-lirr.json';
+import MNR_STATIONS from '../../site/data/stations-mnr.json';
+import TRAINTIME_NYK from '../fixtures/traintime-nyk.json';
+// The recorded feeds, inlined as data URLs (worker/vitest.config.js lists .pb
+// as an asset): a Worker test has no file system to read them from.
+import LIRR_PB_URL from '../fixtures/lirr.pb?inline';
+import MNR_PB_URL from '../fixtures/mnr.pb?inline';
+
+const bytesOf = (dataUrl) => Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (c) => c.charCodeAt(0));
+const LIRR_PB = bytesOf(LIRR_PB_URL);
+const MNR_PB = bytesOf(MNR_PB_URL);
+const LIRR_AT = decodeGtfsRt(LIRR_PB).timestamp;
+const MNR_AT = decodeGtfsRt(MNR_PB).timestamp;
+
+const ctx = { waitUntil() {}, passThroughOnException() {} };
+const call = (path) => worker.fetch(new Request(`https://api.test${path}`), env, ctx);
+
+// An MTA alerts feed (camsys JSON) whose rows exercise the card's relevance
+// filter: one systemwide, one for the Babylon branch (LIRR route 1) and the
+// Harlem line (MNR route 2), one for lines that never reach the stations the
+// tests pick (Port Washington, LIRR 9; Pascack Valley, MNR 8), and a station
+// notice for Jamaica (LIRR 102) and Harlem-125 St (MNR 4).
+const alertsFeed = () => ({
+  header: { gtfs_realtime_version: '2.0', incrementality: 'FULL_DATASET', timestamp: 1782973000 },
+  entity: [
+    { alert: { informed_entity: [], header_text: { translation: [{ language: 'en', text: 'Expect delays systemwide.' }] } } },
+    { alert: { informed_entity: [{ route_id: '1' }, { route_id: '2' }], header_text: { translation: [{ language: 'en', text: 'Trains are running with delays.' }] } } },
+    { alert: { informed_entity: [{ route_id: '9' }, { route_id: '8' }], header_text: { translation: [{ language: 'en', text: 'No trains between two far places.' }] } } },
+    {
+      alert: {
+        informed_entity: [{ route_id: '1', stop_id: '102' }, { route_id: '2', stop_id: '4' }],
+        header_text: { translation: [{ language: 'en', text: 'The elevator is out of service.' }] },
+        'transit_realtime.mercury_alert': { alert_type: 'Station Notice' },
+      },
+    },
+  ],
+});
+
+// The upstreams by name. Each entry is a body (bytes for the feeds, an object
+// for the JSON ones), { status } for an error answer, or { throw: true } for a
+// network failure. Calls are counted per name.
+const NAMES = [
+  ['lirrFeed', /lirr%2Fgtfs-lirr/],
+  ['mnrFeed', /mnr%2Fgtfs-mnr/],
+  ['nyk', /mylirr\.org\/arrivals\/NYK$/],
+  ['gct', /mylirr\.org\/arrivals\/GCT$/],
+  ['lirrAlerts', /lirr-alerts\.json/],
+  ['mnrAlerts', /mnr-alerts\.json/],
+];
+function upstream(over = {}) {
+  const bodies = {
+    lirrFeed: LIRR_PB, mnrFeed: MNR_PB, nyk: TRAINTIME_NYK, gct: { arrivals: [] },
+    lirrAlerts: alertsFeed(), mnrAlerts: alertsFeed(), ...over,
+  };
+  const calls = Object.fromEntries(NAMES.map(([n]) => [n, 0]));
+  const headers = {};
+  vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const name = NAMES.find(([, re]) => re.test(url))?.[0];
+    if (!name) throw new Error(`unmocked fetch: ${url}`);
+    calls[name] += 1;
+    headers[name] = new Headers(init?.headers);
+    const b = bodies[name];
+    if (b?.throw) throw new TypeError('network down');
+    if (b?.status) return new Response('upstream error', { status: b.status });
+    if (b instanceof Uint8Array) return new Response(b.slice(), { headers: { 'Content-Type': 'application/x-protobuf' } });
+    return new Response(JSON.stringify(b), { headers: { 'Content-Type': 'application/json' } });
+  }));
+  return { calls, headers };
+}
+
+// The card's own fetchData on the same bytes. Its digest comes from the
+// worker's /alerts route (the URL the card fetches), so both sides read the one
+// cached digest; everything else it fetches answers from `upstream`, through
+// the stubbed fetch, and fails the way net.js fails, on anything but a 2xx.
+const cardNet = () => ({
+  fetchBuffer: async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.arrayBuffer();
+  },
+  fetchJSON: async (url, opts) => {
+    const u = String(url);
+    if (u.includes('stations-lirr')) return LIRR_STATIONS;
+    if (u.includes('stations-mnr')) return MNR_STATIONS;
+    const res = u.includes('/alerts/') ? await call(new URL(u).pathname) : await fetch(u, opts);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  },
+});
+// What the card's vm looks like once it has been through JSON, as the route's has.
+const roundTrip = (vm) => JSON.parse(JSON.stringify(vm));
+
+const KEYS = [
+  'rail/lirr%3Afeed', 'rail/mnr%3Afeed', 'rail/lirr%3Att%3ANYK', 'rail/lirr%3Att%3AGCT',
+  'fail/rail-lirr%3Afeed', 'fail/rail-mnr%3Afeed', 'fail/rail-lirr%3Att%3ANYK', 'fail/rail-lirr%3Att%3AGCT',
+  ...['lirr', 'mnr'].flatMap((s) => ['fresh', 'stale', 'fail'].map((k) => `${k}/alerts%3A${s}`)),
+].map((k) => new Request(`https://api.test/__cache/${k}`));
+const clearRail = () => Promise.all(KEYS.map((k) => caches.default.delete(k)));
+
+// Stand a minute after the recorded feed's clock, so its trains are ahead and
+// the feed reads as live, or later to read it as wedged.
+const at = (sec) => vi.spyOn(Date, 'now').mockReturnValue(sec * 1000);
+
+beforeEach(clearRail);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  await clearRail();
+});
+
+const lirrPath = (origin, dest, alerts = 1) => `/lirr/departures?origin=${origin}&dest=${dest}&alerts=${alerts}`;
+const mnrPath = (dest, alerts = 1) => `/mnr/departures?dest=${dest}&alerts=${alerts}`;
+
+describe('/lirr/departures and /mnr/departures: parameters', () => {
+  it.each([
+    ['/lirr/departures?dest=102&alerts=1', 'bad_origin'], // origin is required
+    ['/lirr/departures?origin=jamaica&dest=102&alerts=1', 'bad_origin'],
+    ['/lirr/departures?origin=Penn&dest=102&alerts=1', 'bad_origin'],
+    ['/lirr/departures?origin=penn&alerts=1', 'bad_dest'], // no unpicked mode on the route
+    ['/lirr/departures?origin=penn&dest=99999&alerts=1', 'bad_dest'],
+    ['/lirr/departures?origin=penn&dest=constructor&alerts=1', 'bad_dest'],
+    ['/lirr/departures?origin=penn&dest=102', 'bad_alerts'],
+    ['/lirr/departures?origin=penn&dest=102&alerts=true', 'bad_alerts'],
+    ['/lirr/departures?origin=penn&dest=102&alerts=constructor', 'bad_alerts'],
+    ['/mnr/departures?alerts=1', 'bad_dest'],
+    ['/mnr/departures?dest=237&alerts=1', 'bad_dest'], // an LIRR id is not a Metro-North one
+    ['/mnr/departures?dest=4&alerts=', 'bad_alerts'],
+  ])('%s is a 400 %s, before anything is fetched', async (path, error) => {
+    const { calls } = upstream();
+    const res = await call(path);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error });
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(Object.values(calls).every((n) => n === 0)).toBe(true);
+  });
+
+  it('accepts every origin the LIRR setting can hold and every bundled station', async () => {
+    at(LIRR_AT + 60);
+    upstream();
+    for (const origin of ['penn', 'gct', 'both']) expect((await call(lirrPath(origin, '102'))).status).toBe(200);
+    expect((await call(mnrPath('4'))).status).toBe(200);
+  });
+});
+
+describe('parity with the cards (recorded feeds)', () => {
+  // Every station, so a slimming that dropped what one stops-at filter reads
+  // cannot hide behind the busy ones.
+  it.each(['penn', 'gct', 'both'])('LIRR origin=%s: the route answers what the card builds, for every station', async (origin) => {
+    at(LIRR_AT + 60);
+    upstream();
+    let rows = 0;
+    for (const { id } of LIRR_STATIONS) {
+      const card = await lirrCard({ lirr: { origin, dest: id, alerts: true } }, cardNet());
+      const res = await call(lirrPath(origin, id));
+      expect(res.status, id).toBe(200);
+      expect(await res.json(), id).toEqual(roundTrip(card));
+      rows += card.departures.length;
+    }
+    // The comparison was about real boards, not empty ones. The recording
+    // (02:26 New York time) has no train leaving Grand Central, so that
+    // terminal's verdicts and rows are compared on the built feed below.
+    if (origin !== 'gct') expect(rows).toBeGreaterThan(50);
+  });
+
+  it('Metro-North: the route answers what the card builds, for every station', async () => {
+    at(MNR_AT + 60);
+    upstream();
+    let rows = 0;
+    for (const { id } of MNR_STATIONS) {
+      const card = await mnrCard({ mnr: { dest: id, alerts: true } }, cardNet());
+      const res = await call(mnrPath(id));
+      expect(res.status, id).toBe(200);
+      expect(await res.json(), id).toEqual(roundTrip(card));
+      rows += card.departures.length;
+    }
+    expect(rows).toBeGreaterThan(200);
+  });
+
+  it('carries the card\'s fields: tracks from TrainTime, destName, and relevant alerts with their time', async () => {
+    at(LIRR_AT + 60);
+    upstream();
+    const vm = await (await call(lirrPath('penn', '102'))).json();
+    expect(vm.destName).toBe('Jamaica');
+    expect(vm.departures.length).toBeGreaterThan(0);
+    expect(vm.departures.length).toBeLessThanOrEqual(12);
+    expect(Object.keys(vm.departures[0]).sort()).toEqual(['branch', 'dest', 'destId', 'min', 'origin', 'routeId', 't', 'track', 'trainNum']);
+    expect(vm.viaTraintime).toBeUndefined();
+    expect(vm.stale).toBeUndefined();
+    expect(Number.isFinite(vm.alertsAt)).toBe(true);
+    expect(vm.alerts.length).toBeGreaterThan(0);
+    expect(vm.alerts.map((a) => a.header)).not.toContain('No trains between two far places.');
+  });
+});
+
+describe('parity with the cards (the feed\'s verdicts)', () => {
+  // Built like the transit.test.js fixture: trains that the feed cancels or
+  // that skip stops, some listing no terminal at all (an update may carry only
+  // the stops that changed), and TrainTime knowing every one of them. The
+  // slimmed feed must keep each verdict, or TrainTime would bring a train back.
+  const { FeedMessage, TripDescriptor, TripUpdate } = GtfsRt.transit_realtime;
+  const SKIP = TripUpdate.StopTimeUpdate.ScheduleRelationship.SKIPPED;
+  const NOW = 1_790_000_000;
+  const PENN = LIRR_ORIGINS.penn.stopId;
+  const GCT = LIRR_ORIGINS.gct.stopId;
+  const trip = (num, rel, stops) => ({
+    id: num,
+    tripUpdate: {
+      trip: { tripId: `GO201_26_${num}`, routeId: '9', scheduleRelationship: rel },
+      stopTimeUpdate: stops.map(([stopId, dt, skipped]) => ({ stopId, departure: dt == null ? undefined : { time: NOW + dt }, scheduleRelationship: skipped ? SKIP : 0 })),
+    },
+  });
+  const R = TripDescriptor.ScheduleRelationship;
+  const feed = FeedMessage.encode(FeedMessage.fromObject({
+    header: { gtfsRealtimeVersion: '2.0', timestamp: NOW - 30 },
+    entity: [
+      trip('500', R.CANCELED, [[PENN, 600], ['84', 1800], ['171', 2400]]),
+      trip('501', R.SCHEDULED, [[PENN, 660, true], ['84', 1860], ['171', 2460]]), // skips Penn
+      trip('502', R.SCHEDULED, [[PENN, 720], ['84', 1920], ['171', 2520, true]]), // skips Port Washington
+      trip('503', R.SCHEDULED, [['30', 0], [PENN, 780], ['84', 1980], ['171', 2580]]), // a stop before the terminal
+      trip('504', R.CANCELED, []), // cancelled, no stops in the update at all
+      trip('505', R.SCHEDULED, [['171', null, true]]), // only its skipped stops-at station
+      trip('506', R.SCHEDULED, [['84', null, true], [GCT, 900], ['171', 3000]]), // skips before Grand Central
+      trip('507', R.SCHEDULED, [['171', 100], ['84', 700], [PENN, 1500]]), // inbound, terminates at Penn
+      trip('508', R.SCHEDULED, [['55', 100], ['56', 700]]), // never reaches a terminal
+    ],
+  })).finish();
+  const traintime = ['500', '501', '502', '503', '504', '505', '506', '509'].map((num, i) => ({
+    time: NOW + 600 + i * 120, direction: 'E', branch: 'PW', train_num: Number(num),
+    stops: ['HEM', 'PWS'], status: { canceled: false }, track: String(10 + i),
+  }));
+
+  it('the slim feed keeps every verdict and drops what makes no row', () => {
+    const slim = slimLirrFeed(decodeGtfsRt(feed));
+    const nums = slim.trips.map((t) => t.tripId.split('_')[2]);
+    expect(nums).toEqual(['500', '501', '502', '503', '504', '505', '506', '507']); // 508 reaches no terminal
+    const t503 = slim.trips.find((t) => t.tripId.endsWith('_503'));
+    expect(t503.stops.map((s) => s.stopId)).toEqual([PENN, '84', '171']); // the stop before Penn is gone
+    expect(t503.stops[1]).toEqual({ stopId: '84' }); // times only where a departure is read
+    expect(slim.trips.find((t) => t.tripId.endsWith('_506')).stops[0]).toEqual({ stopId: '84', skipped: true });
+    // Metro-North has no train-number verdicts to carry, so only Grand Central's trips stay.
+    expect(slimMnrFeed({ timestamp: 1, trips: [{ tripId: 'x', routeId: '1', canceled: true, stops: [{ stopId: '1' }] }] }).trips).toEqual([]);
+  });
+
+  it.each([
+    ['penn', '171'], ['penn', '84'], ['gct', '171'], ['gct', '84'], ['both', '171'], ['both', '84'], ['both', '102'],
+  ])('origin=%s dest=%s: the route answers what the card builds', async (origin, dest) => {
+    at(NOW);
+    upstream({ lirrFeed: feed, nyk: { arrivals: traintime }, gct: { arrivals: traintime.slice(5) } });
+    const card = await lirrCard({ lirr: { origin, dest, alerts: false } }, cardNet());
+    const res = await call(lirrPath(origin, dest, 0));
+    expect(await res.json()).toEqual(roundTrip(card));
+  });
+
+  it('keeps cancelled and skipping trains off the board TrainTime tops up', async () => {
+    at(NOW);
+    upstream({ lirrFeed: feed, nyk: { arrivals: traintime } });
+    const vm = await (await call(lirrPath('penn', '171', 0))).json();
+    expect(vm.departures.map((d) => d.trainNum)).toEqual(['503', '506', '509']);
+  });
+});
+
+describe('a wedged feed', () => {
+  it('LIRR falls back to TrainTime\'s board, as the card does', async () => {
+    at(LIRR_AT + 20 * 60);
+    upstream();
+    const card = await lirrCard({ lirr: { origin: 'penn', dest: '102', alerts: true } }, cardNet());
+    const vm = await (await call(lirrPath('penn', '102'))).json();
+    expect(vm).toEqual(roundTrip(card));
+    expect(vm.viaTraintime).toBe(true);
+    expect(vm.departures.length).toBeGreaterThan(0);
+    expect(vm.stale).toBeUndefined();
+  });
+
+  it('LIRR with nothing from TrainTime is stale, dated by the feed\'s own clock', async () => {
+    at(LIRR_AT + 20 * 60);
+    upstream({ nyk: { status: 503 } });
+    const card = await lirrCard({ lirr: { origin: 'penn', dest: '102', alerts: false } }, cardNet());
+    const vm = await (await call(lirrPath('penn', '102', 0))).json();
+    expect(vm).toEqual(roundTrip(card));
+    expect(vm).toMatchObject({ stale: true, updatedAt: LIRR_AT });
+    expect(vm.viaTraintime).toBeUndefined();
+  });
+
+  it('Metro-North is stale, dated by the feed\'s own clock', async () => {
+    at(MNR_AT + 20 * 60);
+    upstream();
+    const card = await mnrCard({ mnr: { dest: '4', alerts: false } }, cardNet());
+    const vm = await (await call(mnrPath('4', 0))).json();
+    expect(vm).toEqual(roundTrip(card));
+    expect(vm).toMatchObject({ stale: true, updatedAt: MNR_AT });
+  });
+});
+
+describe('TrainTime failing', () => {
+  it.each([['an error answer', { status: 500 }], ['a network failure', { throw: true }], ['a body that is not a list', { nope: 1 }]])(
+    'is tolerated (%s): the realtime board stands with no tracks, as on the card', async (_name, nyk) => {
+      at(LIRR_AT + 60);
+      upstream({ nyk });
+      const card = await lirrCard({ lirr: { origin: 'penn', dest: '102', alerts: false } }, cardNet());
+      const res = await call(lirrPath('penn', '102', 0));
+      expect(res.status).toBe(200);
+      const vm = await res.json();
+      expect(vm).toEqual(roundTrip(card));
+      expect(vm.departures.length).toBeGreaterThan(0);
+      expect(vm.departures.every((d) => d.track === null)).toBe(true);
+    },
+  );
+
+  it('sends the v3 Accept-Version header, and only to the active terminals', async () => {
+    at(LIRR_AT + 60);
+    const { calls, headers } = upstream();
+    await call(lirrPath('penn', '102', 0));
+    expect(headers.nyk.get('accept-version')).toBe('3.0');
+    expect(calls).toMatchObject({ nyk: 1, gct: 0 });
+    await call(lirrPath('both', '102', 0));
+    expect(calls).toMatchObject({ nyk: 1, gct: 1 }); // NYK's list is still held
+  });
+});
+
+describe('alerts', () => {
+  it('alerts=0 leaves both alert fields out and fetches no digest', async () => {
+    at(LIRR_AT + 60);
+    const { calls } = upstream();
+    const vm = await (await call(lirrPath('penn', '102', 0))).json();
+    expect(vm).not.toHaveProperty('alerts');
+    expect(vm).not.toHaveProperty('alertsAt');
+    const mnr = await (await call(mnrPath('4', 0))).json();
+    expect(mnr).not.toHaveProperty('alerts');
+    expect(calls).toMatchObject({ lirrAlerts: 0, mnrAlerts: 0 });
+  });
+
+  it('reads the /alerts/<system> entry itself: one MTA fetch for the digest route and the board', async () => {
+    at(LIRR_AT + 60);
+    const { calls } = upstream();
+    const digest = await (await call('/alerts/lirr')).json();
+    const vm = await (await call(lirrPath('penn', '102'))).json();
+    expect(vm.alertsAt).toBe(digest.updatedAt);
+    expect(calls.lirrAlerts).toBe(1);
+  });
+
+  it.each([['an error answer', { status: 500 }], ['a network failure', { throw: true }], ['a body that is not a feed', {}]])(
+    'a digest that cannot be had (%s) leaves alerts: [], as on the card', async (_name, lirrAlerts) => {
+      at(LIRR_AT + 60);
+      upstream({ lirrAlerts, mnrAlerts: lirrAlerts });
+      const card = await lirrCard({ lirr: { origin: 'penn', dest: '102', alerts: true } }, cardNet());
+      const res = await call(lirrPath('penn', '102'));
+      expect(res.status).toBe(200);
+      const vm = await res.json();
+      expect(vm).toEqual(roundTrip(card));
+      expect(vm.alerts).toEqual([]);
+      expect(vm).not.toHaveProperty('alertsAt');
+      expect((await (await call(mnrPath('4'))).json()).alerts).toEqual([]);
+    },
+  );
+});
+
+describe('caching', () => {
+  it('one feed fetch serves boards with different settings', async () => {
+    at(LIRR_AT + 60);
+    const { calls } = upstream();
+    const a = await (await call(lirrPath('penn', '102', 0))).json();
+    const b = await (await call(lirrPath('penn', '27', 0))).json();
+    expect(a.destName).toBe('Jamaica');
+    expect(b.destName).toBe('Babylon');
+    expect(calls.lirrFeed).toBe(1);
+    expect(calls.nyk).toBe(1);
+    await call(mnrPath('4', 0));
+    await call(mnrPath('124', 0));
+    expect(calls.mnrFeed).toBe(1);
+  });
+
+  it('holds the feed for thirty seconds by its own stamp, then asks the MTA again', async () => {
+    // The Cache API entry outlives the mocked clock here, as an edge copy can
+    // outlive its max-age; the stamp is what keeps the MTA's lag promise.
+    const clock = at(LIRR_AT + 60);
+    const { calls } = upstream();
+    await call(lirrPath('penn', '102', 0));
+    clock.mockReturnValue((LIRR_AT + 60 + RAIL_TTL_S - 1) * 1000);
+    await call(lirrPath('penn', '102', 0));
+    expect(calls.lirrFeed).toBe(1);
+    clock.mockReturnValue((LIRR_AT + 60 + RAIL_TTL_S + 1) * 1000);
+    await call(lirrPath('penn', '102', 0));
+    expect(calls.lirrFeed).toBe(2);
+  });
+
+  it('lets a board hold the answer only for what is left of the feed\'s half minute', async () => {
+    const clock = at(LIRR_AT + 60);
+    upstream();
+    const fresh = await call(lirrPath('penn', '102'));
+    expect(fresh.headers.get('cache-control')).toBe(`public, max-age=${RAIL_TTL_S}`);
+    expect(fresh.headers.get('content-type')).toContain('application/json');
+    expect(fresh.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(fresh.headers.get('access-control-allow-origin')).toBe('*');
+    clock.mockReturnValue((LIRR_AT + 60 + 20) * 1000);
+    const later = await call(lirrPath('penn', '102'));
+    expect(later.headers.get('cache-control')).toBe(`public, max-age=${RAIL_TTL_S - 20}`);
+  });
+});
+
+describe('the feed failing', () => {
+  it.each([
+    ['an error answer', { status: 503 }],
+    ['a network failure', { throw: true }],
+    ['a body that is not a feed', new Uint8Array([0xff, 0xff, 0xff])],
+    ['an empty 200, no feed clock', new Uint8Array(0)],
+  ])('is a 502 upstream_failed (%s), no-store, never a day-old board', async (_name, lirrFeed) => {
+    at(LIRR_AT + 60);
+    upstream({ lirrFeed, mnrFeed: lirrFeed });
+    for (const path of [lirrPath('penn', '102'), mnrPath('4')]) {
+      const res = await call(path);
+      expect(res.status, path).toBe(502);
+      expect((await res.json()).error).toBe('upstream_failed');
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    }
+  });
+
+  it('is remembered for the backoff window, so an outage is not re-asked on every poll', async () => {
+    const clock = at(LIRR_AT + 60);
+    const { calls } = upstream({ lirrFeed: { status: 503 } });
+    expect((await call(lirrPath('penn', '102'))).status).toBe(502);
+    expect((await call(lirrPath('gct', '27'))).status).toBe(502); // another board, same window
+    expect(calls.lirrFeed).toBe(1);
+    expect(RAIL_FAIL_BACKOFF_S).toBeLessThanOrEqual(RAIL_TTL_S);
+    clock.mockReturnValue((LIRR_AT + 60 + RAIL_FAIL_BACKOFF_S - 1) * 1000);
+    expect((await call(lirrPath('penn', '102'))).status).toBe(502);
+    expect(calls.lirrFeed).toBe(1);
+    // Past the window the MTA is asked again, by the entry's own stamp.
+    clock.mockReturnValue((LIRR_AT + 60 + RAIL_FAIL_BACKOFF_S + 1) * 1000);
+    expect((await call(lirrPath('penn', '102'))).status).toBe(502);
+    expect(calls.lirrFeed).toBe(2);
+  });
+
+  it('a held feed outlives a failure that comes after it, inside its half minute', async () => {
+    at(LIRR_AT + 60);
+    upstream();
+    expect((await call(lirrPath('penn', '102'))).status).toBe(200);
+    upstream({ lirrFeed: { status: 503 } });
+    expect((await call(lirrPath('penn', '102'))).status).toBe(200);
+  });
+});

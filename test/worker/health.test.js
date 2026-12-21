@@ -41,6 +41,15 @@ const OK_BODIES = {
       HAR: { ToNY: [], ToNJ: [{ t: 1754900200, headSign: 'Journal Square', lineColors: ['4D92FB'] }] },
     },
   },
+  // The rail departure routes answer the card's own view-model, with no
+  // envelope (see the lirr check): a live board carries no updatedAt.
+  '/lirr/departures': {
+    departures: [{ t: Math.floor(Date.now() / 1000) + 600, min: 10, dest: 'Babylon', destId: '27', origin: 'penn', branch: 'Babylon', routeId: '1', trainNum: '2702', track: '19' }],
+    destName: 'Jamaica',
+    alerts: [],
+    alertsAt: Math.floor(Date.now() / 1000),
+  },
+  '/mnr/departures': { departures: [], destName: 'Harlem-125 St', alerts: [], alertsAt: Math.floor(Date.now() / 1000) }, // the overnight gap
   '/alerts/subway': { ...STAMP(), alerts: [{ routes: ['4', '5', '6'], stops: [], kind: 'service', header: 'Downtown 4 trains run express', body: 'Track work.' }] },
   // The joined digest (worker/src/ferry.js): one boat that still leaves
   // somewhere, so it passes at any hour the suite runs.
@@ -254,6 +263,30 @@ describe('health CHECKS validators', () => {
     expect(byName.subway({ alerts: [{ header: 42 }] })).toBe(false);
     expect(byName.subway({ alerts: {} })).toBe(false);
     expect(byName.subway({})).toBe(false);
+  });
+  it('lirr and mnr: departures with a time and a destination, none being fine, and a wedged feed a failure', () => {
+    const now = 1_800_000_000_000;
+    for (const name of ['lirr', 'mnr']) {
+      const ok = (body) => byName[name](body, { now });
+      const live = OK_BODIES[`/${name}/departures`];
+      expect(ok(live), name).toBe(true);
+      expect(ok({ ...live, departures: [] }), name).toBe(true); // overnight
+      expect(ok({ ...OK_BODIES['/lirr/departures'], viaTraintime: true }), name).toBe(true); // a fallback board is a board
+      expect(ok({}), name).toBe(false);
+      expect(ok({ departures: {} }), name).toBe(false);
+      expect(ok({ departures: [{ dest: 'Babylon' }] }), name).toBe('a departure lost its time or destination');
+      expect(ok({ departures: [{ t: 1, dest: null }] }), name).toBe('a departure lost its time or destination');
+      expect(ok({ departures: [null] }), name).toBe('a departure lost its time or destination');
+      expect(ok({ departures: [{ t: 1, dest: '' }] }), name).toBe('a departure lost its time or destination');
+      expect(ok({ departures: [{ t: 1, dest: '  ' }] }), name).toBe('a departure lost its time or destination');
+      expect(ok({ departures: [], stale: true, updatedAt: now / 1000 - 40 * 60 }), name).toBe('feed clock stopped 40 min ago');
+      expect(ok({ departures: [], stale: true }), name).toBe('feed clock stopped');
+    }
+    // One busy pair each, from the bundled station lists: Penn to Jamaica,
+    // Grand Central to Harlem-125 St, with the banner half asked for too.
+    const paths = Object.fromEntries(CHECKS.map((c) => [c.name, c.path]));
+    expect(paths.lirr).toBe('/lirr/departures?origin=penn&dest=102&alerts=1');
+    expect(paths.mnr).toBe('/mnr/departures?dest=4&alerts=1');
   });
   it('ferry: landings, a schedule, live boats found in it, and a departure in service hours', () => {
     const live = OK_BODIES['/ferry/departures'];
@@ -592,14 +625,15 @@ describe('runHealthChecks', () => {
     expect(report.results).toHaveLength(CHECKS.length);
     expect(report.results.every((r) => r.ok)).toBe(true);
   });
-  it('carries all 27 checks, each under a distinct name', () => {
+  it('carries all 29 checks, each under a distinct name', () => {
     // A hard count on purpose: toHaveLength(CHECKS.length) above is circular and
     // would happily pass with a check silently deleted. 13 → 16 on 2026-08-21
     // (site-unsleep and the two idlescreen aliases), 17 on 2026-09-30 (apod),
     // 18 on 2026-11-18 (chart), 19 on 2026-12-03 (substack), 26 on 2026-12-17
-    // (f1, tfl, citibike, bus, golf, tennis, news), 27 on 2026-12-18 (icloud).
-    expect(CHECKS).toHaveLength(27);
-    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(27);
+    // (f1, tfl, citibike, bus, golf, tennis, news), 27 on 2026-12-18 (icloud),
+    // 29 on 2026-12-21 (lirr, mnr).
+    expect(CHECKS).toHaveLength(29);
+    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(29);
   });
   it('validators read the injected clock, not the wall', async () => {
     // 03:00 in New York: an empty ferry board is night, not an outage. At noon
@@ -678,6 +712,18 @@ describe('stale-age (cached routes serving old data)', () => {
     const report = await run({ '/markets': { body } });
     expect(byName(report, 'markets')).toMatchObject({ ok: false, detail: 'no updatedAt (unstamped payload)' });
     expect(report.ok).toBe(false);
+  });
+
+  it('exempts only the checks that say envelope: false, and a wedged board still fails there', async () => {
+    // The rail routes answer the card's view-model, which carries updatedAt
+    // only when the feed is wedged, and never a cached last-good copy.
+    expect(CHECKS.filter((c) => c.envelope === false).map((c) => c.name)).toEqual(['lirr', 'mnr']);
+    const report = await run();
+    expect(byName(report, 'lirr')).toMatchObject({ ok: true, detail: 'ok' });
+    expect(byName(report, 'mnr')).toMatchObject({ ok: true, detail: 'ok' });
+    const wedged = JSON.stringify({ departures: [], destName: 'Jamaica', stale: true, updatedAt: nowSec() - 3 * 3600 });
+    expect(byName(await run({ '/lirr/departures': { body: wedged } }), 'lirr')).toMatchObject({ ok: false, detail: 'feed clock stopped 180 min ago' });
+    expect(byName(await run({ '/mnr/departures': { status: 502 } }), 'mnr')).toMatchObject({ ok: false, detail: 'HTTP 502' });
   });
 
   it('leaves external checks alone: third-party JSON never promised a stamp', async () => {

@@ -18,6 +18,8 @@
 // fetched the way a board's <img> would and must answer as an image (see
 // imageFault): the payload can be perfect while the picture it points at is
 // gone.
+// `envelope: false` (own-route checks only): the payload carries no updatedAt
+// by design, see the lirr check; every other own route must stamp one.
 // `maxStaleSec` (own-route checks only): the maximum age the payload's updatedAt
 // may reach before the check FAILS, enforced regardless of the `stale` flag. It
 // catches two silent degradations: the worker serving last-good cache
@@ -86,6 +88,18 @@ const FERRY_DAY_TO = 19 * 60 + 30;
 // another call after it (the last call is an arrival, not a departure).
 const departsAfter = (trip, nowSec) => Array.isArray(trip?.stops)
   && trip.stops.some((s, i) => i < trip.stops.length - 1 && Number(s?.t) > nowSec);
+
+// The lirr and mnr checks' validator: departures with a time and a destination,
+// none at all being fine, and a wedged feed the one failure with a reason.
+function railBoardOk(j, now) {
+  if (!Array.isArray(j.departures)) return false;
+  if (!j.departures.every((d) => Number.isFinite(d?.t) && typeof d.dest === 'string' && d.dest.trim() !== '')) return 'a departure lost its time or destination';
+  if (j.stale === true) {
+    const mins = Math.round((now / 1000 - Number(j.updatedAt)) / 60);
+    return Number.isFinite(mins) ? `feed clock stopped ${mins} min ago` : 'feed clock stopped';
+  }
+  return true;
+}
 
 export const CHECKS = [
   {
@@ -278,6 +292,31 @@ export const CHECKS = [
       const dirs = Object.values(st);
       return dirs.length > 0 && dirs.every((d) => Array.isArray(d?.ToNY) && Array.isArray(d?.ToNJ));
     },
+  },
+  {
+    // LIRR and Metro-North, through the worker's own departure routes (rail.js)
+    // for one busy pair each: Penn Station to Jamaica, where nearly every train
+    // out of Penn calls, and Grand Central to Harlem-125 St, where every
+    // Metro-North line does. alerts=1, so the banner half is exercised too.
+    // Shape only, as for path and the alerts: an empty board is the overnight
+    // gap, not an outage. What does page is a row that lost its time or its
+    // destination, and a wedged feed: the route marks a vm stale only when the
+    // MTA's own clock has stopped (and, for LIRR, TrainTime had nothing to fall
+    // back on), which is the 2026-07-18 failure, a 200 nobody would notice.
+    // envelope: false because these routes answer the card's view-model, which
+    // carries updatedAt only when stale (a board reads a payload's updatedAt as
+    // the age of its data), and never serve a cached last-good copy: a feed
+    // they cannot get fresh is a 502, which fails the probe on its own.
+    name: 'lirr',
+    path: '/lirr/departures?origin=penn&dest=102&alerts=1',
+    envelope: false,
+    ok: (j, { now = Date.now() } = {}) => railBoardOk(j, now),
+  },
+  {
+    name: 'mnr',
+    path: '/mnr/departures?dest=4&alerts=1',
+    envelope: false,
+    ok: (j, { now = Date.now() } = {}) => railBoardOk(j, now),
   },
   {
     // Stands in for the whole /alerts/{subway,lirr,mnr} family: one upstream
@@ -696,7 +735,10 @@ async function probe(check, selfFetch, extFetch, ctx = {}) {
     // itself from the one test built to catch it. External checks (`url`) are
     // third-party JSON that never agreed to carry a stamp, so they are judged by
     // their own validator alone.
-    if (check.path && age === null) {
+    // The one exemption is a check that says `envelope: false`: a route that
+    // answers a card's own view-model and never a last-good copy (the rail
+    // departure routes), whose freshness its validator reads instead.
+    if (check.path && age === null && check.envelope !== false) {
       return { name: check.name, ok: false, detail: 'no updatedAt (unstamped payload)' };
     }
     // Age first, independent of the stale flag. A frozen upstream that keeps

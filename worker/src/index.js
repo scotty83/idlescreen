@@ -23,6 +23,7 @@ import { fetchChart, resolveTopic, CHART_TTL_S } from './chart.js';
 import { fetchF1, mendF1, F1_TTL_S } from './f1.js';
 import { fetchGolf, fetchTennis, SCORES_TTL_S } from './scores.js';
 import { fetchAmtrak } from './amtrak.js';
+import { lirrQuery, mnrQuery, lirrDepartures, mnrDepartures } from './rail.js';
 import { runHealthChecks, notify, alertPlan, nextFailingState, heartbeat } from './health.js';
 
 const CORS = {
@@ -393,6 +394,25 @@ const ICLOUD_FAIL_BACKOFF_S = 30;
 // every 60s departures refresh, where 120s is already twice the poll and a
 // shorter TTL would only refetch more often.
 const ALERTS_TTL_S = { subway: 180, lirr: 120, mnr: 120 };
+
+// The /alerts/<system> answer. The rail departure routes read the same entry,
+// under the same key and TTL, so a board asking for its departures with alerts
+// and one asking for the digest itself share one MTA fetch. (Called with the
+// request's url, like every route's cached(), which the envelope sweep in
+// test/worker/worker.test.js counts by that spelling.)
+const mtaAlerts = (url, system) =>
+  cached(url.origin, `alerts:${system}`, ALERTS_TTL_S[system], () => fetchMtaAlerts(system));
+
+// A rail departure board (rail.js) as a response. The board may hold it for
+// what is left of the shortest-lived input behind it, so feed age plus board
+// cache stays inside the inputs' half minute; the 502 is no-store like every
+// error, so the next poll reaches the worker.
+function railResponse({ status, vm, freshUntil, detail }) {
+  if (status !== 200) return json({ error: 'upstream_failed', detail }, 502, NO_STORE);
+  // Rounded down: a board must not hold the answer past the inputs' deadline.
+  const maxAge = Math.max(0, Math.floor((freshUntil - Date.now()) / 1000));
+  return json(vm, 200, { 'Cache-Control': `public, max-age=${maxAge}` });
+}
 
 const YAHOO_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
@@ -926,8 +946,22 @@ const handlers = {
 
     const alertsMatch = /^\/alerts\/(subway|lirr|mnr)$/.exec(path);
     if (alertsMatch && request.method === 'GET') {
-      const system = alertsMatch[1];
-      return cached(url.origin, `alerts:${system}`, ALERTS_TTL_S[system], () => fetchMtaAlerts(system));
+      return mtaAlerts(url, alertsMatch[1]);
+    }
+
+    // The LIRR and Metro-North departure boards, built here from the MTA feeds
+    // (see rail.js): the same view-model the cards build for themselves today,
+    // for one setting. Every parameter is checked before anything is fetched.
+    if (path === '/lirr/departures' && request.method === 'GET') {
+      const q = lirrQuery(url.searchParams);
+      if (q.error) return json({ error: q.error }, 400);
+      return railResponse(await lirrDepartures(url.origin, q, { alerts: () => mtaAlerts(url, 'lirr') }));
+    }
+
+    if (path === '/mnr/departures' && request.method === 'GET') {
+      const q = mnrQuery(url.searchParams);
+      if (q.error) return json({ error: q.error }, 400);
+      return railResponse(await mnrDepartures(url.origin, q, { alerts: () => mtaAlerts(url, 'mnr') }));
     }
 
     if (path === '/sports/team' && request.method === 'GET') {

@@ -47,6 +47,13 @@ describe('the worker deploy path list', () => {
     expect(files).toContain('site/js/gtfs.js');
     expect(files).toContain('site/js/espn-scores.js');
     expect(files).toContain('site/js/alert-rank.js');
+    expect(files).toContain('site/js/rail-map.js');
+    expect(files).toContain('site/js/alert-filter.js');
+    expect(files).toContain('site/data/stations-lirr.json');
+    expect(files).toContain('site/data/stations-mnr.json');
+    // The rail routes borrow the pure alert filter, not the card-side module
+    // that renders banners (it pulls in util.js and the page helpers).
+    expect(files).not.toContain('site/js/transit-alerts.js');
   });
 
   it('covers every file the worker bundles', () => {

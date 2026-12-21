@@ -4339,9 +4339,24 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     ['golf', { name: null, state: 'none', round: null, players: [] }],
     ['tennis', { name: null, rows: [] }],
     ['news:npr', { xml: '<rss><channel><item><title>A story</title></item></channel></rss>' }],
+    ['alerts:lirr', { alerts: [] }],
+    ['alerts:mnr', { alerts: [] }],
   ];
+  // The rail departure routes hold their feeds under keys of their own and
+  // answer with no envelope (see rail.js): a slim feed with nothing running and
+  // a clock of now is a quiet, live board. TrainTime is left to fail, which
+  // the LIRR route tolerates.
+  const RAIL_KEYS = ['lirr:feed', 'mnr:feed', 'lirr:tt:NYK'];
+  const railKey = (key) => new Request(`${SELF_ORIGIN}/__cache/rail/${encodeURIComponent(key)}`);
+  const railFailKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fail/rail-${encodeURIComponent(key)}`);
+  const seedRailFeeds = () => Promise.all(['lirr:feed', 'mnr:feed'].map((key) => caches.default.put(
+    railKey(key),
+    new Response(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), trips: [] }), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=300', 'X-Fresh-Until': String(Date.now() + 300000) },
+    }),
+  )));
   const feedKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fresh/${encodeURIComponent(key)}`);
-  const seedGreenFeeds = () => Promise.all(GREEN_FEEDS.map(([key, body]) => caches.default.put(
+  const seedGreenFeeds = () => Promise.all([...GREEN_FEEDS.map(([key, body]) => caches.default.put(
     feedKey(key),
     new Response(JSON.stringify({ updatedAt: Math.floor(Date.now() / 1000), stale: false, ...body }), {
       headers: {
@@ -4350,15 +4365,15 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
         'X-Fresh-Until': String(Date.now() + 300000),
       },
     }),
-  )));
+  )), seedRailFeeds()]);
   // The seeds are this describe's alone; anything left behind would quietly
   // green another file's report. So is the failure backoff a red run opens on
   // the routes that keep one (Substack's lasts five minutes).
   const failKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fail/${encodeURIComponent(key)}`);
-  afterEach(() => Promise.all(GREEN_FEEDS.flatMap(([key]) => [
-    caches.default.delete(feedKey(key)),
-    caches.default.delete(failKey(key)),
-  ])));
+  afterEach(() => Promise.all([
+    ...GREEN_FEEDS.flatMap(([key]) => [caches.default.delete(feedKey(key)), caches.default.delete(failKey(key))]),
+    ...RAIL_KEYS.flatMap((key) => [caches.default.delete(railKey(key)), caches.default.delete(railFailKey(key))]),
+  ]));
 
   // The green network: the six externally-probed origins. Built fresh per run —
   // stubFetch consumes a route's `times` in place, so a shared table would run

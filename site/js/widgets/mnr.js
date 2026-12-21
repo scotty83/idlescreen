@@ -2,12 +2,13 @@
 // feed (browser-direct, keyless). Mirrors the LIRR Penn board: origin pinned
 // to Grand Central, optional destination filter, branch shown per train.
 
-import { decodeGtfsRt, departureCalls } from '../gtfs.js';
+import { decodeGtfsRt } from '../gtfs.js';
 import { escapeHtml, fmtMin, fmtTime, setupPrompt } from '../util.js';
 import { setCardNote } from '../card.js';
 import { lineChip, metaLine } from '../lines.js';
 import { WORKER_URL } from '../env.js';
-import { bannerAlerts, cardAlerts, currentAlerts, renderAlertRows } from '../transit-alerts.js';
+import { bannerAlerts, renderAlertRows } from '../transit-alerts.js';
+import { MNR_FEED_URL, mnrBoard, mnrAlertStops, addAlerts } from '../rail-map.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
 import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
@@ -27,46 +28,10 @@ export const meta = {
   settingLabel: (cfg) => stationsCache?.find((s) => s.id === cfg?.mnr?.dest)?.name ?? '',
 };
 
-export const GCT_STOP_ID = '1'; // MNR static GTFS stop id for Grand Central
-
-// MNR static GTFS route_id -> line name.
-export const ROUTE_NAMES = {
-  1: 'Hudson',
-  2: 'Harlem',
-  3: 'New Haven',
-  4: 'New Canaan',
-  5: 'Danbury',
-  6: 'Waterbury',
-  7: 'Port Jervis',
-  8: 'Pascack Valley',
-};
-
-export function mapMnr(decoded, cfgMnr, nowSec, stationNames = {}) {
-  const departures = [];
-  for (const trip of decoded.trips) {
-    const idx = trip.stops.findIndex((s) => s.stopId === GCT_STOP_ID);
-    // No row for a cancelled train, one skipping GCT or the stops-at station,
-    // or one terminating at GCT; the destination shown is the last stop the
-    // train still calls at (gtfs.js departureCalls).
-    const onward = departureCalls(trip, idx, cfgMnr.dest)?.onward;
-    if (!onward) continue;
-    const t = trip.stops[idx].departure ?? trip.stops[idx].arrival;
-    if (!t || t <= nowSec) continue;
-    const destId = onward[onward.length - 1].stopId;
-    departures.push({
-      t,
-      // The fetch-time reading. The card counts from `t` (countdown.js).
-      min: Math.max(1, Math.round((t - nowSec) / 60)),
-      dest: stationNames[destId] ?? destId,
-      destId,
-      branch: ROUTE_NAMES[trip.routeId] ?? '',
-      routeId: trip.routeId || null,
-      track: null, // MNR GTFS-RT carries no track assignments we decode
-    });
-  }
-  departures.sort((a, b) => a.t - b.t);
-  return { departures: departures.slice(0, 12) };
-}
+// The mapping itself is pure and lives in rail-map.js, which the worker's
+// /mnr/departures route shares; re-exported so the tests keep reading it from
+// the card.
+export { MNR_GCT_STOP_ID as GCT_STOP_ID, MNR_ROUTE_NAMES as ROUTE_NAMES, mapMnr } from '../rail-map.js';
 
 export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.stale) } = {}) {
   if (vm.needsStation) {
@@ -111,28 +76,16 @@ export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.s
   });
 }
 
-const FEED_URL = 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/mnr%2Fgtfs-mnr';
-
 export async function fetchData(cfg, net) {
   // No station picked yet: skip every fetch and let the card prompt.
   if (!cfg.mnr.dest) return { departures: [], needsStation: true };
-  const decoded = decodeGtfsRt(await net.fetchBuffer(FEED_URL));
-  const names = await stationNames(net);
+  const decoded = decodeGtfsRt(await net.fetchBuffer(MNR_FEED_URL));
+  const stations = await loadStations(net);
   const nowSec = Math.floor(Date.now() / 1000);
-  const vm = mapMnr(decoded, cfg.mnr, nowSec, names);
-  vm.destName = (cfg.mnr.dest && names[cfg.mnr.dest]) || null;
-  // Mirror lirr: a 200 can carry a wedged feed (all-past departures) — mark
-  // it stale so the card dims and stamps its real age instead of lying.
-  if (decoded.timestamp && nowSec - decoded.timestamp > 15 * 60) {
-    vm.stale = true;
-    vm.updatedAt = decoded.timestamp;
-  }
+  const vm = mnrBoard({ decoded, stations, cfg: cfg.mnr, nowSec });
   if (cfg.mnr.alerts) {
     try {
-      const digest = await net.fetchJSON(`${WORKER_URL}/alerts/mnr`);
-      // A stale digest past half an hour shows no banner (currentAlerts).
-      vm.alertsAt = digest.updatedAt;
-      vm.alerts = cardAlerts(currentAlerts(digest, nowSec), vm.departures, [GCT_STOP_ID, cfg.mnr.dest].filter(Boolean));
+      addAlerts(vm, await net.fetchJSON(`${WORKER_URL}/alerts/mnr`), mnrAlertStops(cfg.mnr), nowSec);
     } catch {
       vm.alerts = [];
     }
@@ -142,14 +95,14 @@ export async function fetchData(cfg, net) {
 
 let stationsCache = null;
 // The station list is what names the card's setting (meta.settingLabel).
-export const settingReady = (net) => stationNames(net);
-async function stationNames(net) {
+export const settingReady = (net) => loadStations(net);
+async function loadStations(net) {
   if (!stationsCache) {
     try {
       stationsCache = await net.fetchJSON('data/stations-mnr.json');
     } catch {
-      return {}; // leave the cache unset so the next 60 s refresh retries
+      return []; // leave the cache unset so the next 60 s refresh retries
     }
   }
-  return Object.fromEntries(stationsCache.map((s) => [s.id, s.name]));
+  return stationsCache;
 }
