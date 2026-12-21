@@ -4,10 +4,11 @@
 // developer terms want the feed served from our own server, and it is the same
 // few hundred kilobytes for every board.
 //
-// The answer is exactly the card's own view-model (site/js/rail-map.js builds
-// it for both, from the same inputs): `departures` (at most 12), `destName`,
-// `stale` and `updatedAt` when the feed is wedged, `viaTraintime` when LIRR
-// fell back to TrainTime's board, and with alerts=1 `alerts` and `alertsAt`.
+// The answer is the card's whole view-model, as site/js/rail-map.js builds it
+// (the card hands it straight to its renderer): `departures` (at most 12),
+// `destName`, `stale` and `updatedAt` when the feed is wedged, `viaTraintime`
+// when LIRR fell back to TrainTime's board, and with alerts=1 `alerts` and
+// `alertsAt`.
 //
 // What is cached, per colo and in the Cache API only (never KV, see cached() in
 // index.js for why), is what every board shares: the decoded feed slimmed to
@@ -19,8 +20,9 @@
 //
 // No last-good copy. Every other feed route serves a day-old backup through an
 // outage, marked stale, but a departure board that old is a list of trains
-// that have left, so a feed that cannot be had fresh is a 502. A board reading
-// the feed itself kept its last answer in that case, and still can.
+// that have left, so a feed that cannot be had fresh is a 502. The card treats
+// that as any failed fetch: it keeps its last answer up, dimmed, and its
+// countdowns drop each train as it leaves (site/js/countdown.js).
 
 import { decodeGtfsRt } from '../../site/js/gtfs.js';
 import {
@@ -130,7 +132,7 @@ async function fetchFeed(url, slim) {
 }
 
 // TrainTime's arrivals at one terminal, slimmed. Its v3 shape needs the
-// Accept-Version header the card sends.
+// Accept-Version header (TRAINTIME_HEADERS).
 async function fetchTrainTime(code) {
   const res = await fetch(TRAINTIME_BASE + code, { headers: TRAINTIME_HEADERS, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`traintime ${res.status}`);
@@ -142,8 +144,8 @@ async function fetchTrainTime(code) {
 }
 
 // The digest behind /alerts/<system>, read from that route's own cached()
-// answer (index.js hands in `alerts`), or null when it could not be had: the
-// card's fetch of the same URL fails on anything but a 2xx, and so does this.
+// answer (index.js hands in `alerts`), or null when it could not be had: a
+// fetch of the same URL fails on anything but a 2xx, and so does this.
 async function alertsDigest(alerts) {
   try {
     const res = await alerts();
@@ -153,8 +155,8 @@ async function alertsDigest(alerts) {
   }
 }
 
-// The banner half, as the card adds it: no digest leaves `alerts: []`, and
-// neither does a digest the mapping cannot read.
+// The banner half, as the card once added it: no digest leaves `alerts: []`,
+// and neither does a digest the mapping cannot read.
 function withAlerts(vm, digest, stopIds, nowSec) {
   try {
     if (!digest) throw new Error('no alerts digest');
@@ -165,9 +167,10 @@ function withAlerts(vm, digest, stopIds, nowSec) {
   return vm;
 }
 
-// The board's clock is read when the feed is in hand, not after the alerts
-// digest answers: the card reads its clock before it asks for alerts, and a
-// slow digest must not move a train off the board or tip a feed into wedged.
+// The board's clock is read when the rail inputs are in hand (the feed, and
+// for LIRR its TrainTime lists, which decide the fallback), not after the alerts
+// digest answers, as the card read it before it asked for alerts: a slow
+// digest must not move a train off the board or tip a feed into wedged.
 const clocked = (feed) => ({ ...feed, nowSec: Math.floor(Date.now() / 1000) });
 
 // { status: 200, vm, freshUntil } or { status: 502, detail }. freshUntil is
@@ -183,16 +186,18 @@ const clocked = (feed) => ({ ...feed, nowSec: Math.floor(Date.now() / 1000) });
 //                                                                 ----
 //                                                                  16
 export async function lirrDepartures(origin, q, { alerts }) {
-  const [feed, terminals, digest] = await Promise.all([
-    held(origin, 'lirr:feed', () => fetchFeed(LIRR_FEED_URL, slimLirrFeed)).then(clocked, (err) => ({ err })),
+  // The feed and TrainTime first, then the clock, with the alerts digest
+  // running alongside: see `clocked`.
+  const inputs = Promise.all([
+    held(origin, 'lirr:feed', () => fetchFeed(LIRR_FEED_URL, slimLirrFeed)).catch((err) => ({ err })),
     Promise.all(activeOrigins(q.origin).map(async (key) => {
       const { tt } = LIRR_ORIGINS[key];
-      // A terminal whose TrainTime failed is an empty list, as on the card.
+      // A terminal whose TrainTime failed is an empty list (lirrBoard).
       const got = await held(origin, `lirr:tt:${tt}`, () => fetchTrainTime(tt)).catch(() => null);
       return { key, got };
     })),
-    q.alerts ? alertsDigest(alerts) : null,
-  ]);
+  ]).then(([feed, terminals]) => ({ feed: clocked(feed), terminals }));
+  const [{ feed, terminals }, digest] = await Promise.all([inputs, q.alerts ? alertsDigest(alerts) : null]);
   if (feed.err) return { status: 502, detail: String(feed.err) };
   const perOrigin = terminals.map(({ key, got }) => ({ key, arrivals: got?.value ?? [] }));
   const { nowSec } = feed;

@@ -23,8 +23,9 @@
 // varint is at most 10 bytes (a full 64-bit value). A truncated or corrupt feed
 // throws instead of reading past the buffer (undefined bytes decode as 0 and
 // the scan never advances) or chasing a length that lands outside its parent.
-// Every caller already treats a throw as a failed fetch: LIRR and Metro-North
-// in the board's scheduler, the ferry route in the worker's cached().
+// Every caller already treats a throw as a failed fetch: the LIRR and
+// Metro-North routes in the worker's held() (rail.js), the ferry route in its
+// cached().
 const MAX_VARINT_BYTES = 10;
 
 function readVarint(buf, pos, end) {

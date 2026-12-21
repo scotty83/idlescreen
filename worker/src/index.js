@@ -950,8 +950,8 @@ const handlers = {
     }
 
     // The LIRR and Metro-North departure boards, built here from the MTA feeds
-    // (see rail.js): the same view-model the cards build for themselves today,
-    // for one setting. Every parameter is checked before anything is fetched.
+    // (see rail.js): the cards' whole view-model, for one setting. Every
+    // parameter is checked before anything is fetched.
     if (path === '/lirr/departures' && request.method === 'GET') {
       const q = lirrQuery(url.searchParams);
       if (q.error) return json({ error: q.error }, 400);

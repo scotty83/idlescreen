@@ -1,9 +1,9 @@
 // The LIRR and Metro-North departure boards as pure functions of what was
 // fetched: the decoded GTFS-Realtime feed, TrainTime's arrivals (LIRR only), the
-// bundled station list and the card's setting. The cards (widgets/lirr.js,
-// widgets/mnr.js) build their view-model here, and so do the worker's rail
-// routes (worker/src/rail.js), so a board reading the MTA itself and a board
-// reading the worker get the same rows from the same feed.
+// bundled station list and the card's setting. The worker's rail routes
+// (worker/src/rail.js) build the cards' whole view-model here; the cards
+// (widgets/lirr.js, widgets/mnr.js) only fetch it, and import from this file
+// the terminal labels they draw with and the names they re-export for tests.
 //
 // Shared by the board and the worker, so it imports only pure modules and
 // touches no page, network or clock (the caller hands in nowSec):

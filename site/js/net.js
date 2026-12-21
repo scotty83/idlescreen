@@ -1,5 +1,4 @@
-// Fetch helpers with a hard timeout. The MTA endpoints reject HEAD requests,
-// so everything here is plain GET.
+// Fetch helpers with a hard timeout. Everything here is plain GET.
 
 import { WORKER_URL } from './env.js';
 
@@ -23,8 +22,8 @@ export class NetError extends Error {
   }
 }
 
-// The caller hands in `consume` (res.json / res.arrayBuffer / res.text) so the
-// body is read INSIDE the abort window: a server that sends 200 headers and
+// The caller hands in `consume` (res.json / res.text) so the body is read
+// INSIDE the abort window: a server that sends 200 headers and
 // then stalls mid-stream must still hit the deadline, and it only does if the
 // abort timer is live while the body is drained. Returning the raw Response and
 // clearing the timer first left a stalled body pending forever, freezing the
@@ -57,10 +56,6 @@ export async function fetchJSON(url, opts) {
   } finally {
     if (onWorkerFetch && String(url).startsWith(WORKER_URL)) onWorkerFetch(Date.now() - t0);
   }
-}
-
-export async function fetchBuffer(url, opts) {
-  return fetchWithTimeout(url, opts, (res) => res.arrayBuffer());
 }
 
 export async function fetchText(url, opts) {

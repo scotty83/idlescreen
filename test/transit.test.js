@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import { decodeGtfsRt } from '../site/js/gtfs.js';
 import { mapSubwayStatus, SUBWAY_LINES } from '../site/js/widgets/subway.js';
 import { mapLirr, trainNumFromTripId, ROUTE_NAMES, TT_BRANCH_NAMES, PENN_STOP_ID } from '../site/js/widgets/lirr.js';
 import { mapMnr, GCT_STOP_ID, ROUTE_NAMES as MNR_ROUTES } from '../site/js/widgets/mnr.js';
+import { lirrBoard, mnrBoard, addAlerts, lirrAlertStops, mnrAlertStops, trainTimeArrivals } from '../site/js/rail-map.js';
 import { LINE_COLORS, lineChip, metaLine } from '../site/js/lines.js';
 import { NJT_LINES } from '../site/js/config.js';
 import { mapPath, PATH_STATIONS } from '../site/js/widgets/path.js';
@@ -297,30 +298,25 @@ describe('currentAlerts (stale alert digests)', () => {
     expect(currentAlerts({ stale: false }, NOW)).toEqual([]);
   });
 
-  // Through the cards' own fetch. The recorded feeds are historical, so every
-  // train has gone and cardAlerts would pass a systemwide alert straight on.
+  // Through the rail vm the worker's routes build (rail-map.js, as
+  // worker/src/rail.js composes it). The recorded feeds are historical, so
+  // every train has gone and cardAlerts would pass a systemwide alert straight on.
   const nowSec = () => Math.floor(Date.now() / 1000);
-  const netWith = (pb, digest) => ({
-    fetchBuffer: async () => new Uint8Array(pb),
-    fetchJSON: async (u) => {
-      if (String(u).includes('stations')) return [];
-      if (String(u).includes('/alerts/')) return digest;
-      throw new Error('offline'); // TrainTime
-    },
-  });
-  for (const [id, cfgOf] of [
-    ['lirr', () => ({ lirr: { dest: '183', origin: 'penn', alerts: true } })],
-    ['mnr', () => ({ mnr: { dest: '43', alerts: true } })],
-  ]) {
+  const LIRR_CFG = { dest: '183', origin: 'penn' };
+  const MNR_CFG = { dest: '43' };
+  const BUILD = {
+    lirr: (decoded, now) => lirrBoard({ decoded, perOrigin: [{ key: 'penn', arrivals: [] }], stations: [], cfg: LIRR_CFG, nowSec: now }),
+    mnr: (decoded, now) => mnrBoard({ decoded, stations: [], cfg: MNR_CFG, nowSec: now }),
+  };
+  const STOPS = { lirr: lirrAlertStops(LIRR_CFG), mnr: mnrAlertStops(MNR_CFG) };
+  for (const id of ['lirr', 'mnr']) {
     it(`${id}: shows no banner from a day-old stale digest, keeps one from a short blip`, async () => {
-      const { fetchData } = await import(`../site/js/widgets/${id}.js`);
-      const pb = await readFile(new URL(`./fixtures/${id}.pb`, import.meta.url));
-      const old = await fetchData(cfgOf(), netWith(pb, { alerts, stale: true, updatedAt: nowSec() - 86400 }));
-      expect(old.alerts).toEqual([]);
-      const blip = await fetchData(cfgOf(), netWith(pb, { alerts, stale: true, updatedAt: nowSec() - 5 * 60 }));
+      const decoded = await decodedFixture(`${id}.pb`);
+      const withDigest = (digest) => addAlerts(BUILD[id](decoded, nowSec()), digest, STOPS[id], nowSec());
+      expect(withDigest({ alerts, stale: true, updatedAt: nowSec() - 86400 }).alerts).toEqual([]);
+      const blip = withDigest({ alerts, stale: true, updatedAt: nowSec() - 5 * 60 });
       expect(blip.alerts.map((a) => a.header)).toEqual(['Expect delays systemwide.']);
-      const fresh = await fetchData(cfgOf(), netWith(pb, { alerts, stale: false, updatedAt: nowSec() }));
-      expect(fresh.alerts).toHaveLength(1);
+      expect(withDigest({ alerts, stale: false, updatedAt: nowSec() }).alerts).toHaveLength(1);
     });
   }
 });
@@ -694,7 +690,7 @@ describe('extendDepartures (TrainTime beyond the GTFS-RT window)', () => {
   });
 });
 
-describe('LIRR fetchData: the official verdict wins over TrainTime', () => {
+describe('lirrBoard: the official verdict wins over TrainTime', () => {
   const { FeedMessage, TripDescriptor, TripUpdate } = GtfsRealtimeBindings.transit_realtime;
   const stations = [
     { id: '171', name: 'Port Washington', tt: 'PWS' },
@@ -725,31 +721,22 @@ describe('LIRR fetchData: the official verdict wins over TrainTime', () => {
     time: nowSec + (num === '504' ? 9000 : 600 + i * 60), direction: 'E', branch: 'PW', train_num: Number(num),
     stops: ['GNK', 'PWS'], status: { canceled: false },
   }));
-  const run = async (feedAgeSec) => {
-    vi.resetModules(); // a fresh module, so no earlier test's station list is cached
-    const { fetchData } = await import('../site/js/widgets/lirr.js');
+  const run = (feedAgeSec) => {
     const nowSec = Math.floor(Date.now() / 1000);
-    const buf = feedAt(nowSec - feedAgeSec, nowSec);
-    const net = {
-      fetchBuffer: async () => buf,
-      fetchJSON: async (u) => {
-        if (String(u).includes('stations')) return stations;
-        if (String(u).includes('mylirr')) return { arrivals: traintime(nowSec) };
-        throw new Error('offline');
-      },
-    };
-    return fetchData({ lirr: { dest: '171', origin: 'penn', alerts: false } }, net);
+    const decoded = decodeGtfsRt(feedAt(nowSec - feedAgeSec, nowSec));
+    const perOrigin = [{ key: 'penn', arrivals: trainTimeArrivals({ arrivals: traintime(nowSec) }) }];
+    return lirrBoard({ decoded, perOrigin, stations, cfg: { dest: '171', origin: 'penn' }, nowSec });
   };
 
-  it('keeps cancelled and skipping trains off a board TrainTime tops up', async () => {
-    const vm = await run(30);
+  it('keeps cancelled and skipping trains off a board TrainTime tops up', () => {
+    const vm = run(30);
     expect(vm.viaTraintime).toBeUndefined();
     expect(vm.departures.map((d) => d.trainNum)).toEqual(['503', '504']);
     expect(vm).not.toHaveProperty('cut'); // the verdicts stay out of the cached vm
   });
 
-  it('applies no verdict from a wedged feed: the TrainTime fallback board stands', async () => {
-    const vm = await run(20 * 60);
+  it('applies no verdict from a wedged feed: the TrainTime fallback board stands', () => {
+    const vm = run(20 * 60);
     expect(vm.viaTraintime).toBe(true);
     expect(vm.departures.map((d) => d.trainNum)).toEqual(['500', '501', '502', '503', '504']);
   });
@@ -819,18 +806,15 @@ describe('mapTrainTime (LIRR fallback board)', () => {
 describe('rail boards force a stops-at pick', () => {
   const noNet = {
     fetchJSON: () => { throw new Error('no fetch'); },
-    fetchBuffer: () => { throw new Error('no fetch'); },
   };
   it('marks the vm stale when the feed timestamp is old (wedged upstream)', async () => {
     // The recorded fixture's timestamp is historical, so against the real
     // clock it reads as a wedged feed — the card must dim, not look fresh.
-    const { fetchData } = await import('../site/js/widgets/lirr.js');
-    const buf = await readFile(new URL('./fixtures/lirr.pb', import.meta.url));
-    const net = {
-      fetchBuffer: async () => new Uint8Array(buf),
-      fetchJSON: async (u) => { if (String(u).includes('stations')) return []; throw new Error('offline'); },
-    };
-    const vm = await fetchData({ lirr: { dest: '183', origin: 'penn', alerts: false } }, net);
+    // With TrainTime failed there is no fallback board to stand in.
+    const vm = lirrBoard({
+      decoded: await decodedFixture('lirr.pb'), perOrigin: [{ key: 'penn', arrivals: [] }],
+      stations: [], cfg: { dest: '183', origin: 'penn' }, nowSec: Math.floor(Date.now() / 1000),
+    });
     expect(vm.stale).toBe(true);
     expect(vm.updatedAt).toBeGreaterThan(0);
   });

@@ -2,7 +2,7 @@
 
 import { normalizeConfig, decodeConfig, CURATED_SOURCES } from './config.js';
 import { loadConfig, saveConfig, widgetFingerprint, takePendingEdit, applyConfig, isDemoSession } from './store.js';
-import { fetchJSON, fetchBuffer, fetchText } from './net.js';
+import { fetchJSON, fetchText } from './net.js';
 import { fitViewport, narrowViewportToGlass } from './util.js';
 import { cardFor, setCardConfigSource } from './card.js';
 import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, repaintCard, tickCards, settingOf } from './cardrun.js';
@@ -73,7 +73,7 @@ const MODULES = [weather, subway, lirr, mnr, njt, amtrak, pathw, ferry, bus, art
 const BY_ID = new Map(MODULES.map((m) => [m.meta.id, m]));
 const getWidget = (id) => BY_ID.get(id) ?? null;
 
-const net = { fetchJSON, fetchBuffer, fetchText };
+const net = { fetchJSON, fetchText };
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
 // Asked of store.js rather than re-derived here: it is the same question the

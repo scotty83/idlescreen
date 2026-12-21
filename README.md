@@ -67,14 +67,15 @@ with its ambient info band.*
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- Weather/AQI/marine (Open-Meteo), NWS alerts, LIRR + Metro-North GTFS-RT
-  (decoded by a small hand-rolled protobuf reader, `site/js/gtfs.js`,
-  oracle-tested against `gtfs-realtime-bindings`), art (Met / Art Institute of
+- Weather/AQI/marine (Open-Meteo), NWS alerts, art (Met / Art Institute of
   Chicago / Cleveland), Bluesky, and history (Wikimedia) are fetched **directly
   from the browser** — all verified CORS-open and keyless. Everything else
-  (subway alert digests, Amtrak, PATH, ferry, bus, Citi Bike, TfL, sports,
-  news, Substack, photo albums, cloud-service status, NASA photo, the Statista
-  chart) rides the Worker's Cache-API layer.
+  (LIRR and Metro-North boards, subway alert digests, Amtrak, PATH, ferry, bus,
+  Citi Bike, TfL, sports, news, Substack, photo albums, cloud-service status,
+  NASA photo, the Statista chart) rides the Worker's Cache-API layer. The LIRR
+  and Metro-North GTFS-RT feeds are decoded in the Worker by a small
+  hand-rolled protobuf reader, `site/js/gtfs.js`, oracle-tested against
+  `gtfs-realtime-bindings`.
 - Config is deflate+base64url JSON (~200 chars). localStorage is the primary
   store; the same string also rides the signage URL's `#cfg=` fragment, so a
   board re-seeds its configuration from the URL after a web-storage wipe.
@@ -566,8 +567,9 @@ Actions workflow, `.github/workflows/test.yml`, does the rest:
   worker bundle changed** since the previous `ci` run on `main`, because
   the API worker changes far less often than the site. The bundle is `worker/`
   plus the site modules the worker imports (`site/js/gtfs.js`,
-  `site/js/espn-scores.js`, `site/js/alert-rank.js`) and `package.json` with
-  `package-lock.json`;
+  `site/js/espn-scores.js`, `site/js/alert-rank.js`, `site/js/alert-filter.js`,
+  `site/js/rail-map.js`), the LIRR and Metro-North station lists in
+  `site/data/`, and `package.json` with `package-lock.json`;
   `tools/worker-changed.js` holds that list and makes the call, and anything
   doubtful (the previous run was not green, a failed lookup, a git error)
   deploys. So a worker change whose push failed still ships with the push that
@@ -851,7 +853,7 @@ welcome screen; re-enter a setup code to restore.
 | Open-Meteo (weather, AQI) | direct, keyless | free tier is "non-commercial" — buy their inexpensive key if strictness matters. Requests are weighted by variable count (weight = variables / 10), so the weather card plus the fields its overlay adds costs ~2.0 weighted calls per refresh: ~288/day per board against a 10,000/day free ceiling |
 | Open-Meteo Marine (surf) | direct, keyless | same free tier; ~1.9 weighted calls per 30-min refresh — the marine payload plus a minimal forecast call for the wind, which the marine endpoint accepts as a parameter but answers null for (it serves marine variables only) |
 | api.weather.gov (alerts) | direct, keyless | enhancement-only; skipped outside the US bounding boxes so a non-US board doesn't 400 on every refresh |
-| MTA LIRR + MNR GTFS-RT | direct, keyless | GET only (HEAD returns 403); 60 s jittered polling. No key and no documented rate limit — but their terms do bar serving MTA data to end users straight off MTA servers, so anything at fleet scale belongs behind a cache, which is what the Worker does for the alert digests |
+| MTA LIRR + MNR GTFS-RT | Worker, keyless | `/lirr/departures` and `/mnr/departures` answer each card's whole board. GET only (HEAD returns 403). No key and no documented rate limit, but their terms bar serving MTA data to end users straight off MTA servers, so boards never fetch the feeds: the Worker holds each feed for 30 s per colo (the terms also ask that riders see it less than a minute late), slimmed to what the boards read, and runs each board's stops-at filter on it. A feed it cannot fetch is a 502 with no last-good copy, since a stale departure board lists trains that have left; the card keeps its last board up, dimmed (`worker/src/rail.js`, mapping shared in `site/js/rail-map.js`) |
 | MTA alert feeds (camsys) | Worker digest | raw subway feed ~800 KB → ~2 KB digest shared fleet-wide |
 | MTA BusTime SIRI | Worker + free key | `wrangler secret put MTA_BUS_KEY`; widget reports unconfigured until set |
 | Google Drive API | Worker + free key | `wrangler secret put GDRIVE_KEY` (free Cloud project, Drive API enabled, key restricted to it); the GDrive Photos widget reports unconfigured until set. The same route serves the built-in curated folders (Landscapes, the clock backdrop) — those folder ids are public and link-shared; only the key is secret. Lists images sitting directly in the folder — subfolders aren't traversed |
@@ -872,7 +874,7 @@ welcome screen; re-enter a setup code to restore.
 | NYT / Gothamist / NPR / BBC (headlines) | direct + Worker proxy | feed whitelist in `worker/src/news.js` — an id that isn't in the table 404s, so the route can't be aimed anywhere else |
 | Substack publications (latest posts) | Worker, keyless | `/posts/substack?pub=<slug>` digest; no CORS upstream. Reads the publication's posts API (a bare array, or `{posts: [...]}` since December 2026) and falls back to its RSS feed on any miss, since the API answers the production worker with 429. A publication that 404s on both answers 404 `not_found`, which Settings reports as a name to check; every other failure is a 502 (or last-good), reported as Substack not responding. Failures back off for 5 min (`worker/src/posts.js`) |
 | Bluesky public AppView (latest posts) | direct, keyless | CORS-open; also validates handles when adding accounts |
-| TrainTime (LIRR tracks) | direct, unofficial | feature-detected; drops silently if the host vanishes |
+| TrainTime (LIRR tracks) | Worker, unofficial | fetched per terminal inside `/lirr/departures` and held 30 s; enhancement-only, so a failure leaves the board without tracks. Also the fallback board when the MTA feed's own clock has stopped |
 | NJ Transit RailData | Worker + credentials | their ToS **requires** serving from a non-NJT server; auth is your developer-portal login (no separate key) exchanged for a session token. **`getToken` is capped at just 10/day** (the data endpoints allow 40,000/day), so the worker caches the token in the **Cache API** — it survives isolate eviction and is shared across boards/isolates, so `getToken` fires ~once per token lifetime, not per cold start — and re-authenticates only on a 401. `getStationSchedule` is a whole-day timetable per station (array of station objects; departures nested in `ITEMS`) with no live track/status, refreshed on a TTL so a fetch that lands inside NJT's midnight rollover can't strand a board on a near-empty day — delays arrive via `getStationMSG` as alerts; NJT vs Amtrak is split by numeric-vs-letter train id (`worker/src/njt.js`) |
 | Yahoo Finance (markets) | Worker, unofficial | browser UA + 5 min cache; widget hides if it breaks |
 | Met + AIC + Cleveland (art) | build-time manifest | CC0 works; `node tools/build-art-manifest.js` to refresh |

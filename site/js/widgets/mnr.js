@@ -1,14 +1,14 @@
-// Metro-North Grand Central departure board from the official MTA GTFS-RT
-// feed (browser-direct, keyless). Mirrors the LIRR Penn board: origin pinned
-// to Grand Central, optional destination filter, branch shown per train.
+// Metro-North Grand Central departure board. The worker's /mnr/departures
+// route builds the view-model (worker/src/rail.js) from the official MTA
+// GTFS-RT feed, which the board no longer reads itself (see the LIRR card for
+// why). Mirrors the LIRR Penn board: origin pinned to Grand Central, a required
+// stops-at station, branch shown per train.
 
-import { decodeGtfsRt } from '../gtfs.js';
 import { escapeHtml, fmtMin, fmtTime, setupPrompt } from '../util.js';
 import { setCardNote } from '../card.js';
 import { lineChip, metaLine } from '../lines.js';
 import { WORKER_URL } from '../env.js';
 import { bannerAlerts, renderAlertRows } from '../transit-alerts.js';
-import { MNR_FEED_URL, mnrBoard, mnrAlertStops, addAlerts } from '../rail-map.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
 import { countFrom, openSec, liveDepartures, emptyLine, emptyText } from '../countdown.js';
@@ -28,8 +28,8 @@ export const meta = {
   settingLabel: (cfg) => stationsCache?.find((s) => s.id === cfg?.mnr?.dest)?.name ?? '',
 };
 
-// The mapping itself is pure and lives in rail-map.js, which the worker's
-// /mnr/departures route shares; re-exported so the tests keep reading it from
+// The mapping itself is pure and lives in rail-map.js, where the worker's
+// /mnr/departures route runs it; re-exported so the tests keep reading it from
 // the card.
 export { MNR_GCT_STOP_ID as GCT_STOP_ID, MNR_ROUTE_NAMES as ROUTE_NAMES, mapMnr } from '../rail-map.js';
 
@@ -76,33 +76,37 @@ export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.s
   });
 }
 
+// The route's query for a setting (every parameter is required there).
+const departuresUrl = ({ dest, alerts }) =>
+  `${WORKER_URL}/mnr/departures?dest=${encodeURIComponent(dest)}&alerts=${alerts ? 1 : 0}`;
+
 export async function fetchData(cfg, net) {
   // No station picked yet: skip every fetch and let the card prompt.
   if (!cfg.mnr.dest) return { departures: [], needsStation: true };
-  const decoded = decodeGtfsRt(await net.fetchBuffer(MNR_FEED_URL));
+  // The station list first (one load, shared with the setting label, and
+  // retried here when it failed at boot). A saved station the list does not
+  // have, such as a code from an old layout, is one the route would refuse on
+  // every poll, so it is asked for again instead. A list that could not be
+  // loaded decides nothing: the route is the judge then.
   const stations = await loadStations(net);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const vm = mnrBoard({ decoded, stations, cfg: cfg.mnr, nowSec });
-  if (cfg.mnr.alerts) {
-    try {
-      addAlerts(vm, await net.fetchJSON(`${WORKER_URL}/alerts/mnr`), mnrAlertStops(cfg.mnr), nowSec);
-    } catch {
-      vm.alerts = [];
-    }
-  }
-  return vm;
+  if (stations.length && !stations.some((s) => s.id === cfg.mnr.dest)) return { departures: [], needsStation: true };
+  // The answer is the whole vm, destName and alerts included. A non-2xx (a 502
+  // while the MTA feed cannot be had) throws, like any card's failed fetch, and
+  // the runtime keeps the saved board up, dimmed.
+  return net.fetchJSON(departuresUrl(cfg.mnr));
 }
 
 let stationsCache = null;
 // The station list is what names the card's setting (meta.settingLabel).
 export const settingReady = (net) => loadStations(net);
+// One load at a time: the setting label and the first fetch both ask at boot,
+// and the second waits on the first instead of sending its own request.
+let stationsLoading = null;
 async function loadStations(net) {
-  if (!stationsCache) {
-    try {
-      stationsCache = await net.fetchJSON('data/stations-mnr.json');
-    } catch {
-      return []; // leave the cache unset so the next 60 s refresh retries
-    }
-  }
-  return stationsCache;
+  if (stationsCache) return stationsCache;
+  stationsLoading ??= net.fetchJSON('data/stations-mnr.json')
+    .then((list) => { stationsCache = list; return list; })
+    .catch(() => []) // the cache stays unset, so the next 60 s refresh retries
+    .finally(() => { stationsLoading = null; });
+  return stationsLoading;
 }
