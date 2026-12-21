@@ -885,7 +885,7 @@ welcome screen; re-enter a setup code to restore.
 | TfL Unified API | Worker, keyless | `Line/Mode/.../Status` proxied + cached 120 s; line names/colours in `site/js/tfl-lines.js`; optional `TFL_KEY` only raises rate limits |
 | Bundled words.json (word of the day) | none | curated 366+ list, zero network — shares `dailyPick` with quotes |
 | QR codes (setup, story reader) | none, vendored | `site/js/vendor/qrcode.js`, Kazuhiko Arase's QR Code Generator (MIT, © 2009), vendored because the codes are rendered on the board itself and a CDN script would violate the page's `script-src 'self'` CSP |
-| iCloud Shared Streams (photos) | Worker, keyless (unofficial) | webstream + webasseturls endpoints; CORS-locked Worker-side; digest cached ~30 min; signed image URLs fetched by the board via `<img>` |
+| iCloud Shared Streams (photos) | Worker, keyless (unofficial) | webstream + webasseturls endpoints; CORS-locked Worker-side; Apple signs the image links for 20 minutes, so the digest is held only while its links have at least 10 minutes left (10 minutes at most) and a saved copy is never served past their expiry; signed image URLs fetched by the board via `<img>` |
 
 **Resize-fit audit (standing policy):** widgets must fit their text at every
 supported size, and this gets checked in a real browser — a DOM shim does not
@@ -957,7 +957,8 @@ checks in `worker/src/health.js`:
 | `frontdoor-idlescreen` | `idlescreen.io/data/changelog.json` returns the same array — the name the front door answers to now, byte-identical to `frontdoor`'s unsleep.io because it rides the same Pages project, and probed externally for the identical reason. The third idlescreen name, `api.idlescreen.app`, deliberately gets no check: it is one of this worker's own custom domains, and a worker fetching those gets a Cloudflare 522 every time |
 | `markets` | `/markets` returns indices with a finite price (Yahoo is unofficial and the flakiest dependency) |
 | `weather` | Open-Meteo answers with a populated hourly temperature series (browser-direct, so not covered by any proxy check) |
-| `gdrive` | `/gdrive/album` returns photos for a curated folder, which also proves `GDRIVE_KEY` still works |
+| `gdrive` | `/gdrive/album` returns photos for a curated folder, which also proves `GDRIVE_KEY` still works, and the first photo's link loads as an image |
+| `icloud` | `/icloud/album` returns photos for a shared album kept for the purpose, their links name an expiry with at least 5 minutes left, the answer is under 15 minutes old, and the first picture loads as an image. Apple's shared-album API is unofficial, and a link past its 20 minutes is a blank card |
 | `amtrak` | `/amtrak/departures` returns a station and a departures array |
 | `m365` | `/services/status?ids=m365` returns an m365 row whose state is **not** `unknown` |
 | `espn` | `/sports/team` returns a row carrying a real team abbreviation. One upstream feeds My Teams, Golf and Tennis, so this one check covers all three |
@@ -978,9 +979,7 @@ checks in `worker/src/health.js`:
 | `code` | the setup-code service answers at all. A broken CODES namespace, an exhausted quota or a KV outage is otherwise invisible until somebody stands at a board typing a code that will never work |
 
 These newer route checks (`f1` through `news`) allow each route's own cache life
-plus the usual hour before an answer counts as stale. There is no iCloud check:
-the route only reads albums board owners shared, and there is no public album
-of our own to probe.
+plus the usual hour before an answer counts as stale.
 
 The `m365` check earned its place: that row is the only one assembled from
 several feeds, and when its previous endpoint became a permanent 404 the card
