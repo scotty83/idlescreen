@@ -1170,6 +1170,8 @@ describe('subway status pill', () => {
   it('names a reroute', () => {
     expect(label('[3] trains are rerouted via the [2] line after 34 St-Penn Station.')).toBe('Reroute');
     expect(label('Coney Island-bound [D] trains are rerouted via the [N] line after 36 St.')).toBe('Reroute');
+    // The planned-work phrasing, live 2026-12-20.
+    expect(label('In Lower Manhattan and Brooklyn, [N] runs via the [R] in both directions between Canal St and Atlantic Av-Barclays Ctr')).toBe('Reroute');
   });
 
   it('names a local-stops pattern change', () => {
@@ -1182,7 +1184,42 @@ describe('subway status pill', () => {
   it('names a skipped-stops pattern change', () => {
     expect(label('Manhattan-bound [J] trains skip Marcy Av and Hewes St.')).toBe('Skipped stops');
     expect(label('[6] trains are skipping 68 St-Hunter College.')).toBe('Skipped stops');
-    expect(label('Southbound [2] trains stop at 145 St.')).toBe('Skipped stops');
+    // Live 2026-12-20, and a negated stop, which is a skip.
+    expect(label('In Queens, Jamaica-bound [F] skips Briarwood and Sutphin Blvd')).toBe('Skipped stops');
+    expect(label('Northbound [4] trains will not stop at 33 St.')).toBe('Skipped stops');
+    expect(label("Downtown [2] trains don't stop at 96 St.")).toBe('Skipped stops');
+    expect(label('Uptown [1] trains are not stopping at 50 St.')).toBe('Skipped stops');
+    expect(label('[A] trains will not be stopping at 42 St.')).toBe('Skipped stops');
+    expect(label('[A] trains are not making stops at 42 St.')).toBe('Skipped stops');
+    expect(label('Southbound [2] trains will make no stops at 145 St.')).toBe('Skipped stops');
+    // An express run skips the local stations it runs past (live 2026-12-20).
+    expect(label('In Manhattan, downtown [4] local and [6] run express from Grand Central-42 St to Brooklyn Bridge-City Hall')).toBe('Skipped stops');
+  });
+
+  it('names stops a train adds, which are not skipped ones', () => {
+    // The live MTA alert that wore "Skipped stops": an express making extra
+    // stops. "stops at" sat in the skipped pattern from its first rule table.
+    expect(label('B stops at Neck Rd and Avenue U')).toBe('Extra stops');
+    // That table's own test case, which was an extra stop all along: 145 St
+    // is a [3] station.
+    expect(label('Southbound [2] trains stop at 145 St.')).toBe('Extra stops');
+    // Live 2026-12-20 (the MTA's Planned - Express to Local, and LIRR).
+    expect(label('In Brooklyn, Coney Island-bound [N] stops at 45 St and 53 St')).toBe('Extra stops');
+    expect(label('In Manhattan, downtown [2] and [3] stop at 86 St and 79 St')).toBe('Extra stops');
+    expect(label('In Brooklyn, [A] stops in both directions at Shepherd Av, Van Siclen Av, Liberty Av, Rockaway Av and Ralph Av')).toBe('Extra stops');
+    expect(label('In Queens, all Manhattan-bound [7][7X] local/express trains stop at 74 St-Broadway')).toBe('Extra stops');
+    expect(label('Some trains will make added stops at Elmont-UBS Arena')).toBe('Extra stops');
+    expect(label('The 5:12pm train is making all stops to Babylon.')).toBe('Extra stops');
+    // Not a train's stop, and not about stops at all: the MTA's Information
+    // Outage (live 2026-12-20) says trains stop where they always do.
+    expect(label('The M15 bus stops at 1 Av are relocated.')).toBe('Service alert');
+    expect(label('Downtown [1] trains are stopping at 116 St-Columbia University, Cathedral Pkwy-110 St, and 103 St, but real-time arrival information may be unavailable')).toBe('Service alert');
+  });
+
+  it('reads a skip and an added stop in one header as skipped stops', () => {
+    // A rider at the skipped station is the one the header has news for.
+    expect(label('Coney Island-bound [N] skips DeKalb Av and stops at 36 St.')).toBe('Skipped stops');
+    expect(label('Uptown [A] stops at 135 St and skips 145 St.')).toBe('Skipped stops');
   });
 
   it('names a headway, carrying the interval through', () => {
@@ -1193,15 +1230,42 @@ describe('subway status pill', () => {
     expect(label('In the Bronx, [6] runs every 8 minutes between 3 Av/138 St and Pelham Bay Park')).toBe('Every 8 min');
     expect(label('[7] trains are running every 10 minutes while we perform signal work.')).toBe('Every 10 min');
     expect(label('[G] trains are running every 1 minute.')).toBe('Every 1 min');
+    expect(label('runs approximately every 15 minutes')).toBe('Every 15 min'); // live 2026-12-20
   });
 
   it('names delays', () => {
     expect(label('Downtown [2] trains are running with delays in both directions.')).toBe('Delays');
     expect(label('[L] service is delayed while we conduct track maintenance.')).toBe('Delays');
+    // The railroads say how late (LIRR and Metro-North, live 2026-12-20).
+    expect(label('The 9:35pm train from Penn Station to Huntington is operating 10-15 minutes late due to a late train ahead.')).toBe('Delays');
+    expect(label('The 3:28pm train from Stamford to Grand Central is operating 25-30 minutes late because of congestion resulting from a delayed train ahead at Rye.')).toBe('Delays');
+    expect(label('[7] trains are running late.')).toBe('Delays');
+    expect(label('The 6:02am train is 20 minutes late.')).toBe('Delays');
   });
 
   it('names a suspension', () => {
     expect(label('[M] service is suspended between Myrtle Av and Metropolitan Av.')).toBe('Suspended');
+  });
+
+  it('reads trains that are not running, or buses in their place, as a suspension', () => {
+    // Live 2026-12-20: Metro-North's substitute buses, and the MTA's No
+    // Scheduled Service (its leading route token stripped by the worker).
+    expect(label('Buses replace trains between Bridgeport and Waterbury')).toBe('Suspended');
+    expect(label('Bus service replaces [G] trains between Court Sq and Bedford-Nostrand Avs')).toBe('Suspended');
+    expect(label('service is not operating because subways are running on a Sunday schedule for Christmas Day')).toBe('Suspended');
+    expect(label('[L] trains are not running between 8 Av and Broadway Junction.')).toBe('Suspended');
+    expect(label('Port Washington Branch trains will not run between Great Neck and Port Washington.')).toBe('Suspended');
+    // An elevator that is not running is about one station, and a train not
+    // running express is making local stops.
+    expect(label('Elevator service is not running at 59 St.')).toBe('Service alert');
+    expect(label('The elevator is not running at 42 St.')).toBe('Service alert');
+    expect(label('[6] trains are not running express in the Bronx.')).toBe('Service alert');
+    // Trains that still run, off their timetable, are not a suspension, and a
+    // late-night timetable is not lateness.
+    expect(label('Trains are not running on schedule due to signal problems.')).toBe('Service alert');
+    expect(label('Trains are not running as frequently as scheduled.')).toBe('Service alert');
+    expect(label('Trains are operating late-night service.')).toBe('Service alert');
+    expect(label('Trains are operating late nights only.')).toBe('Service alert');
   });
 
   it('reads the MTA\'s "no [X] between" as a suspension', () => {
@@ -1212,6 +1276,15 @@ describe('subway status pill', () => {
     expect(label('No [J] service in Queens while we make repairs')).toBe('Suspended');
     expect(label('No [7] trains from 34 St-Hudson Yards to Queensboro Plaza')).toBe('Suspended');
     expect(label('No trains between Broadway Junction and Jamaica Center')).toBe('Suspended');
+    // Live 2026-12-20: a station the route leaves out, and a route token
+    // carrying its direction or its hour.
+    expect(label('In Brooklyn, no [D] at Coney Island-Stillwell Av')).toBe('Suspended');
+    expect(label('In Queens, no [E] service at Jamaica-Van Wyck, Sutphin Blvd-Archer Av-JFK Airport and Jamaica Center-York College')).toBe('Suspended');
+    expect(label('In Lower Manhattan and Brooklyn, no Euclid Av-bound [C] at Spring St, Canal St, Chambers St, Fulton St and High St')).toBe('Suspended');
+    expect(label('In the Bronx, no overnight [5] between Dyre Av and E 180 St')).toBe('Suspended');
+    expect(label('No late night [R] between Whitehall St-South Ferry and 59 St, Brooklyn')).toBe('Suspended');
+    // A standing station notice, not a suspension (live 2026-12-20).
+    expect(label('No rush hour [E] service to/from Jamaica-179 St')).toBe('Service alert');
     // A "no" about anything but trains or service is not a suspension.
     expect(label('No elevator access to the downtown platform at 59 St')).toBe('Service alert');
     expect(label('There is no [A] elevator at this station')).toBe('Service alert');
@@ -1237,7 +1310,7 @@ describe('subway status pill', () => {
     // no service in Queens wore a Delays pill.
     expect(label('[M] service is suspended in Queens with delays elsewhere.')).toBe('Suspended');
     expect(STATUS_RULES.map((r) => r.label)).toEqual([
-      'Suspended', 'Reroute', 'Local stops', 'Skipped stops', 'Every $1 min', 'Delays',
+      'Suspended', 'Reroute', 'Local stops', 'Skipped stops', 'Extra stops', 'Every $1 min', 'Delays',
     ]);
   });
 

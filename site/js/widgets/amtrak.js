@@ -7,7 +7,7 @@
 import { escapeHtml, fmtMin, fmtTime, fmtAsOf, setupPrompt } from '../util.js';
 import { setCardNote } from '../card.js';
 import { WORKER_URL } from '../env.js';
-import { renderAlertRows } from '../transit-alerts.js';
+import { bannerAlerts, renderAlertRows } from '../transit-alerts.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
 import { metaLine } from '../lines.js';
@@ -83,7 +83,12 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
   // in the rows below stay on fmtTime (schedule times, always 12h).
   setCardNote(el, dest && vm.destName ? `to ${vm.destName}` : (vm.updatedAt ? `as of ${fmtAsOf(vm.updatedAt, cfg?.clock24, vm.demoNowMs)}` : null));
 
-  const alerts = showAlerts ? (vm.alerts ?? []) : [];
+  const clock = countFrom(vm, nowMs);
+  // An advisory comes off once it is over half an hour old and nothing has
+  // replaced it, the LIRR and Metro-North rule (bannerAlerts): a saved payload
+  // restored at boot, or a card whose fetch has failed for hours, otherwise
+  // kept an old notice above the trains.
+  const alerts = showAlerts ? bannerAlerts(vm, clock.nowSec, stale) : [];
   el.classList.toggle('has-alerts', Boolean(alerts.length));
 
   const row = (d) => {
@@ -117,7 +122,6 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
   };
 
   // Departed trains left out, the rest counted from their own time.
-  const clock = countFrom(vm, nowMs);
   const rowsAt = (nowSec) => liveDepartures(deps, { nowSec, stale }).slice(0, MAX_ROWS).map(row);
   const rows = rowsAt(clock.nowSec);
 
@@ -160,5 +164,8 @@ export async function fetchData(cfg, net) {
   if (!dest) return { departures: [], needsStation: true };
   const vm = await net.fetchJSON(`${WORKER_URL}/amtrak/departures`);
   vm.destName = (await stationNames(net))[dest] || null;
+  // The advisories ride on the trains they were read from, so the digest's
+  // own time dates them; a stale digest keeps the time it was fetched.
+  if (Number.isFinite(vm.updatedAt)) vm.alertsAt = vm.updatedAt;
   return vm;
 }

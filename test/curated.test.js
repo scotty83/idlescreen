@@ -22,15 +22,16 @@ describe('curated screensaver sources', () => {
     const net = { fetchJSON: async (url) => {
       calledUrl = url;
       return { photos: [
-        { url: 'https://x.test/a.jpg', ar: 1.5, caption: 'Fjord', date: '2026-07-20' },
+        { id: 'f1', url: 'https://x.test/a.jpg', ar: 1.5, caption: 'Fjord', date: '2026-07-20' },
+        // A digest from before the worker named each photo.
         { url: 'https://x.test/b.jpg', ar: 1.7, caption: '', date: '2026-07-19' },
       ] };
     } };
     const list = await fetchCuratedManifest('landscapes', net);
     expect(calledUrl).toContain(`folder=${CURATED_SOURCES.landscapes.folder}`);
     expect(list).toEqual([
-      { img: 'https://x.test/a.jpg', ar: 1.5, title: 'Fjord', date: '2026-07-20' },
-      { img: 'https://x.test/b.jpg', ar: 1.7, title: '', date: '2026-07-19' },
+      { img: 'https://x.test/a.jpg', id: 'f1', ar: 1.5, title: 'Fjord', date: '2026-07-20' },
+      { img: 'https://x.test/b.jpg', id: '', ar: 1.7, title: '', date: '2026-07-19' },
     ]);
   });
 

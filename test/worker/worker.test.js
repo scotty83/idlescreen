@@ -13,7 +13,7 @@ import { mapRidePath } from '../../worker/src/path.js';
 import GtfsRt from 'gtfs-realtime-bindings';
 import { makeZip, plausibleFiles } from './fixtures/ferry-gtfs.js';
 import { mapSubstackPosts, mapSubstackFeed } from '../../worker/src/posts.js';
-import { mapIcloudAlbum, icloudFreshS } from '../../worker/src/icloud.js';
+import { mapIcloudAlbum, icloudFreshS, icloudBackupOk } from '../../worker/src/icloud.js';
 import { newsFeedUrl } from '../../worker/src/news.js';
 import { parseLegs, siriUrl } from '../../worker/src/bus.js';
 import { njtDateToEpoch } from '../../worker/src/njt.js';
@@ -55,6 +55,12 @@ const svcMapKey = new Request('https://api.test/__cache/map/svc%3Arows');
 
 // /njt/departures keys its entry by the New York service day (see the route).
 const njtKey = () => `njt:${nyDate()}`;
+
+// The least upstream bodies the alerts and bus routes accept as answers: an
+// MTA alerts feed with the header every real one opens with and no alerts
+// (isMtaFeed in alerts.js), and a SIRI delivery with no buses in it.
+const MTA_EMPTY_FEED = { header: { gtfs_realtime_version: '2.0', incrementality: 'FULL_DATASET', timestamp: 1797827218 }, entity: [] };
+const SIRI_EMPTY = { Siri: { ServiceDelivery: { StopMonitoringDelivery: [{ MonitoredStopVisit: [] }] } } };
 
 // Route-based fetch stub: routes = [{match: RegExp, status, body}], each entry
 // consumed in order per matching URL; records calls for assertions.
@@ -376,6 +382,26 @@ describe('/njt/departures', () => {
     expect(calls.filter((u) => /getStationSchedule/.test(u)).length).toBe(before);
   });
 
+  it('dates the advisories by when they were read, not by the timetable', async () => {
+    // A timetable fetched twenty minutes ago is still today's and still
+    // served from KV, so the digest's updatedAt is twenty minutes old while
+    // the advisory beside it was read just now; the board ages the banner by
+    // alertsAt.
+    const now = Math.floor(Date.now() / 1000);
+    await env.CODES.put('njt:schedule', JSON.stringify({ date: nyDate(), vm: {
+      station: 'NY', updatedAt: now - 1200, stale: false,
+      trains: [{ time: now + 600, dest: 'Trenton', line: 'Northeast Corridor Line', direction: 'Westbound', track: null, status: '' }],
+    } }));
+    stubFetch([
+      { match: /getToken/, body: TOKEN_RESPONSE },
+      { match: /getStationMSG/, body: { STATIONMSGS: [{ MSG_TEXT: 'Delays of up to 20 minutes on the Northeast Corridor.' }] } },
+    ]);
+    const body = await (await call('/njt/departures', {}, NJT_ENV)).json();
+    expect(body.updatedAt).toBe(now - 1200);
+    expect(body.alerts).toHaveLength(1);
+    expect(Math.abs(body.alertsAt - now)).toBeLessThanOrEqual(5);
+  });
+
   it('retries once with a fresh token when the schedule call 401s', async () => {
     stubFetch([
       { match: /getToken/, body: TOKEN_RESPONSE, times: 2 },
@@ -623,6 +649,7 @@ describe('njt token persistence (KV)', () => {
 
 describe('/alerts', () => {
   const FEED = {
+    header: MTA_EMPTY_FEED.header,
     entity: [
       {
         alert: {
@@ -648,6 +675,41 @@ describe('/alerts', () => {
   it('404s unknown systems', async () => {
     expect((await call('/alerts/bus')).status).toBe(404);
   });
+
+  // A 200 that is not a feed used to digest to "no alerts": every subway line
+  // read Good Service and the monitor stayed green. It is a failure now, and
+  // the route answers as it does for any failure.
+  it.each([
+    ['an empty object', {}],
+    ['an error body', { error: 'Service Unavailable', message: 'upstream timeout' }],
+    ['a header with no version', { header: { timestamp: 1797827218 }, entity: [] }],
+    ['an entity that is not a list', { header: MTA_EMPTY_FEED.header, entity: { alert: {} } }],
+  ])('serves the last good digest, stale, for %s served with a 200', async (_name, junk) => {
+    stubFetch([{ match: /subway-alerts\.json/, body: FEED }]);
+    expect((await (await call('/alerts/subway')).json()).alerts).toHaveLength(1);
+    await caches.default.delete(cacheKey('fresh', 'alerts:subway')); // the fresh entry lapses
+    stubFetch([{ match: /subway-alerts\.json/, body: junk }]);
+    const res = await call('/alerts/subway');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.stale).toBe(true);
+    expect(body.alerts.map((a) => a.header)).toEqual(['Delays at 14 St.']);
+  });
+
+  it('answers 502, and not Good Service, when a malformed 200 has no last good digest behind it', async () => {
+    stubFetch([{ match: /subway-alerts\.json/, body: {} }]);
+    expect((await call('/alerts/subway')).status).toBe(502);
+  });
+
+  it('takes a good header with no entity as a feed with no alerts', async () => {
+    // A protobuf-to-JSON converter may leave an empty repeated field out.
+    stubFetch([{ match: /subway-alerts\.json/, body: { header: MTA_EMPTY_FEED.header } }]);
+    const res = await call('/alerts/subway');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.alerts).toEqual([]);
+    expect(body.stale).toBe(false);
+  });
 });
 
 describe('/bus/stops', () => {
@@ -670,6 +732,29 @@ describe('/bus/stops', () => {
     // join results to its own legs by key, not by array position — the cache key
     // for this route is order-insensitive. See mapBus in site/js/widgets/bus.js.
     expect(body.stops).toEqual([{ id: '550685', lineRef: 'MTABC_QM24', name: '', arrivals: [] }]);
+  });
+  it('serves the last good stop, stale, when a 200 carries no StopMonitoringDelivery', async () => {
+    // Mapped as an answer, a body like this read "no buses" at the stop.
+    const key = 'bus:550685:MTABC_QM24';
+    await clearCache(key);
+    const visit = { MonitoredVehicleJourney: {
+      PublishedLineName: 'QM24', DestinationName: 'Midtown',
+      MonitoredCall: { StopPointName: 'Shore Rd', ExpectedArrivalTime: '2026-12-20T09:00:00-05:00' },
+    } };
+    stubFetch([{ match: /bustime\.mta\.info/, body: { Siri: { ServiceDelivery: { StopMonitoringDelivery: [{ MonitoredStopVisit: [visit] }] } } } }]);
+    const legs = '/bus/stops?legs=550685:MTABC_QM24';
+    expect((await (await call(legs, {}, { MTA_BUS_KEY: 'k' })).json()).stops[0].arrivals).toHaveLength(1);
+    const wrap = (d) => ({ Siri: { ServiceDelivery: { StopMonitoringDelivery: d } } });
+    for (const junk of [{}, { Siri: {} }, wrap([]), wrap('Server error'), wrap(['Service unavailable']), wrap([{ MonitoredStopVisit: 'none' }])]) {
+      await caches.default.delete(cacheKey('fresh', key)); // the fresh entry lapses
+      stubFetch([{ match: /bustime\.mta\.info/, body: junk }]);
+      const res = await call(legs, {}, { MTA_BUS_KEY: 'k' });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.stale).toBe(true);
+      expect(body.stops[0].arrivals).toHaveLength(1);
+    }
+    await clearCache(key);
   });
 });
 
@@ -2289,9 +2374,24 @@ describe('/icloud/album', () => {
     const out = mapIcloudAlbum(WS, AU, 3_000_000);
     expect(out.photos).toHaveLength(1);
     expect(out.photos[0]).toEqual({
+      id: 'g1',
       url: 'https://cvws.icloud-content.com/S/x/1.JPG?a=1',
       w: 2049, h: 1537, ar: expect.closeTo(1.333, 2), caption: 'Beach', date: '2026-02-24T12:00:00Z',
     });
+  });
+
+  // Apple signs a fresh link for the same picture on every fetch, so the url
+  // cannot say whether two answers hold the same photo. The guid can.
+  it('names each photo by its guid, which a renewed link keeps', () => {
+    const renewed = { items: {
+      cB: { url_location: 'cvws.icloud-content.com', url_path: '/S/x/1.JPG?a=2' },
+      cA: { url_location: 'cvws.icloud-content.com', url_path: '/S/x/1t.JPG?a=2' },
+    } };
+    const before = mapIcloudAlbum(WS, AU, 3_000_000).photos[0];
+    const after = mapIcloudAlbum(WS, renewed, 3_000_000).photos[0];
+    expect(after.url).not.toBe(before.url);
+    expect(after.id).toBe(before.id);
+    expect(after.id).toBe('g1');
   });
 
   it('rejects a bad token at the route', async () => {
@@ -2349,6 +2449,83 @@ describe('/icloud/album', () => {
       expect(maxAge).toBeLessThanOrEqual(600);
     });
   });
+
+  // The route's day-long last-good copy outlives its own links by most of that
+  // day. Served through an Apple outage as a normal 200, it handed every board
+  // a list of pictures that all answered 401.
+  describe('the last-good copy dies with its links', () => {
+    const KEY = 'icloud:B1m5fk75vLWwX';
+    const nowS = () => Math.floor(Date.now() / 1000);
+    const seedBackup = (body) => caches.default.put(cacheKey('stale', KEY), new Response(JSON.stringify(body), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=86400' },
+    }));
+    const appleDown = () => stubFetch([{ match: /sharedstreams/, status: 503, body: {}, times: 6 }]);
+    const backup = (over) => ({ updatedAt: nowS() - 30 * 60, stale: false, photos: [{ url: 'https://cvws.icloud-content.com/S/x/1.JPG' }], ...over });
+    beforeEach(() => clearCache(KEY));
+    afterEach(() => clearCache(KEY));
+
+    it('is usable while its links are still alive, and not after', () => {
+      const now = 1_800_000_000_000;
+      expect(icloudBackupOk({ expiresAt: 1_800_000_060, updatedAt: 1_799_999_000 }, now)).toBe(true);
+      expect(icloudBackupOk({ expiresAt: 1_800_000_000, updatedAt: 1_799_999_000 }, now)).toBe(false);
+      expect(icloudBackupOk({ expiresAt: 1_799_990_000, updatedAt: 1_799_989_000 }, now)).toBe(false);
+    });
+
+    it('is dated by its fetch when its links name no expiry, and refused past their twenty minutes', () => {
+      const now = 1_800_000_000_000;
+      expect(icloudBackupOk({ updatedAt: 1_800_000_000 - 19 * 60 }, now)).toBe(true);
+      expect(icloudBackupOk({ updatedAt: 1_800_000_000 - 20 * 60 }, now)).toBe(false);
+      expect(icloudBackupOk({ photos: [] }, now)).toBe(false); // no clock at all
+      expect(icloudBackupOk(null, now)).toBe(false);
+    });
+
+    it('answers 502 when Apple fails and the backup\'s links have died', async () => {
+      await seedBackup(backup({ expiresAt: nowS() - 60 }));
+      appleDown();
+      const res = await call('/icloud/album?token=B1m5fk75vLWwX');
+      expect(res.status).toBe(502);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      expect((await res.json()).error).toBe('upstream_failed');
+    });
+
+    it('still serves the backup, flagged stale, while its links live', async () => {
+      await seedBackup(backup({ expiresAt: nowS() + 5 * 60 }));
+      appleDown();
+      const res = await call('/icloud/album?token=B1m5fk75vLWwX');
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.stale).toBe(true);
+      expect(body.photos).toHaveLength(1);
+    });
+
+    it('refuses a dead backup inside the failure backoff too, without asking Apple again', async () => {
+      await seedBackup(backup({ expiresAt: nowS() + 5 * 60 }));
+      const calls = appleDown();
+      expect((await call('/icloud/album?token=B1m5fk75vLWwX')).status).toBe(200);
+      const asked = calls.length;
+      // Inside the backoff the route answers from the backup without a fetch,
+      // so the backup going bad must be caught on that path as well.
+      await seedBackup(backup({ expiresAt: nowS() - 60 }));
+      const res = await call('/icloud/album?token=B1m5fk75vLWwX');
+      expect(calls.length).toBe(asked);
+      expect(res.status).toBe(502);
+      expect((await res.json()).error).toBe('upstream_failed');
+    });
+
+    it('leaves every other route\'s day-old backup alone', async () => {
+      const FOLDER = '1RHow60mcBwzMturimQSbziK3hqCvP2lz';
+      const driveKey = `gdrive:${FOLDER}`;
+      await clearCache(driveKey);
+      await caches.default.put(cacheKey('stale', driveKey), new Response(JSON.stringify({ updatedAt: nowS() - 20 * 3600, stale: false, photos: [{ url: 'https://lh3.googleusercontent.com/x=s2048' }] }), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=86400' },
+      }));
+      stubFetch([{ match: /googleapis\.com/, status: 500, body: { error: { message: 'down' } } }]);
+      const res = await call(`/gdrive/album?folder=${FOLDER}`, undefined, { GDRIVE_KEY: 'k' });
+      expect(res.status).toBe(200);
+      expect((await res.json()).stale).toBe(true);
+      await clearCache(driveKey);
+    });
+  });
 });
 
 describe('bus legs', () => {
@@ -2380,11 +2557,17 @@ describe('mapGdriveAlbum', () => {
     const out = mapGdriveAlbum(gdriveFixture);
     expect(out.photos).toHaveLength(3); // no-thumb + no-dims entries skipped
     expect(out.photos[0]).toEqual({
+      id: 'f1',
       url: 'https://lh3.googleusercontent.com/drive-storage/FAKE1=s2048',
       w: 2000, h: 1123, ar: 1.781, caption: '', date: '2026-07-09T18:00:00.000Z',
     });
     expect(out.photos[1].url).toContain('FAKE2=s2048');
     expect(out.photos[2].url).toContain('FAKE5=s2048');
+    // Each photo is named by its Drive file id, which outlives its thumbnailLink.
+    expect(out.photos.map((p) => p.id)).toEqual(['f1', 'f2', 'f5']);
+    // A file replaced in place keeps its id, so its checksum is part of the name.
+    const [swapped] = mapGdriveAlbum({ files: [{ ...gdriveFixture.files[0], md5Checksum: 'abc' }] }).photos;
+    expect(swapped.id).toBe(`${gdriveFixture.files[0].id}.abc`);
     // Drive has no real captions, only filenames — never show those on a board.
     expect(out.photos.every((p) => p.caption === '')).toBe(true);
   });
@@ -3885,10 +4068,10 @@ describe('every feed route carries the digest envelope', () => {
     ['/tfl/status', 'tfl', any([]), {}],
     ['/gdrive/album?folder=testfolder123', 'gdrive:testfolder123', any({ files: [] }), { GDRIVE_KEY: 'k' }],
     ['/icloud/album?token=B0dGe1KmGE7CVj', 'icloud:B0dGe1KmGE7CVj', any({}), {}],
-    ['/alerts/subway', 'alerts:subway', any({ entity: [] }), {}],
+    ['/alerts/subway', 'alerts:subway', any(MTA_EMPTY_FEED), {}],
     ['/sports/team?lg=mlb&id=nyy', 'sports:mlb:nyy', any(TEAM), {}],
     ['/news/npr', 'news:npr', any('<rss><channel></channel></rss>'), {}],
-    ['/bus/stops?legs=550789:MTA%20NYCT_X27', 'bus:550789:MTA NYCT_X27', any({}), { MTA_BUS_KEY: 'k' }],
+    ['/bus/stops?legs=550789:MTA%20NYCT_X27', 'bus:550789:MTA NYCT_X27', any(SIRI_EMPTY), { MTA_BUS_KEY: 'k' }],
     ['/njt/departures', njtKey(), [
       { match: /getToken/, body: TOKEN_RESPONSE, times: 2 },
       { match: /getStation/, body: [], times: 4 },
@@ -3944,9 +4127,9 @@ describe('route TTLs sit above the card poll interval', () => {
     ['/golf', 'golf', any({}), {}, 450], // golf.js 5 min
     ['/tennis', 'tennis', any({}), {}, 450], // tennis.js 5 min
     ['/tfl/status', 'tfl', any([]), {}, 180], // tfl.js 2 min
-    ['/alerts/subway', 'alerts:subway', any({ entity: [] }), {}, 180], // subway.js 2 min
-    ['/alerts/lirr', 'alerts:lirr', any({ entity: [] }), {}, 120], // lirr.js 60s (already 2x)
-    ['/alerts/mnr', 'alerts:mnr', any({ entity: [] }), {}, 120], // mnr.js 60s (already 2x)
+    ['/alerts/subway', 'alerts:subway', any(MTA_EMPTY_FEED), {}, 180], // subway.js 2 min
+    ['/alerts/lirr', 'alerts:lirr', any(MTA_EMPTY_FEED), {}, 120], // lirr.js 60s (already 2x)
+    ['/alerts/mnr', 'alerts:mnr', any(MTA_EMPTY_FEED), {}, 120], // mnr.js 60s (already 2x)
     // sports.js 2 min. This row is idle (no game, nothing scheduled). A live
     // row is 60s, UNDER the poll on purpose: see '/sports/team TTL by game state'.
     ['/sports/team?lg=mlb&id=nyy', 'sports:mlb:nyy', any(TEAM), {}, 900],

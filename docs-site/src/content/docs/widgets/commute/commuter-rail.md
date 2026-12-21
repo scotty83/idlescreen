@@ -9,7 +9,8 @@ and track number when assigned. A service-alert banner appears when the
 railroad has posted one — and the banner is its own tap target, opening the
 full alert text. When several alerts apply, the most serious are shown first,
 and station notices last. If the alerts can't be refreshed for more than 30 minutes,
-the banner is removed rather than left up after the alert may have ended.
+the banner is removed rather than left up after the alert may have ended. An
+alert is also removed once the end time the railroad gives for it has passed.
 
 - **LIRR** departs from **Penn Station** (the default), **Grand Central**, or
   **both** — with each train tagged by terminal when you choose both.

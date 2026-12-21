@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
-import { mapMtaAlerts, MAX_ALERTS } from '../worker/src/alerts.js';
+import { mapMtaAlerts, isMtaFeed, MAX_ALERTS } from '../worker/src/alerts.js';
 import { mapNjtMessages } from '../worker/src/njt.js';
 import { filterByCats } from '../site/js/widgets/art.js';
 
@@ -23,6 +23,45 @@ describe('mapMtaAlerts', () => {
     const json = { entity: [{ alert: { active_period: [{ start: 100, end: 200 }], informed_entity: [{ route_id: 'A' }], header_text: { translation: [{ text: 'old news here', language: 'en' }] } } }] };
     expect(mapMtaAlerts(json, 500)).toEqual([]);
     expect(mapMtaAlerts(json, 150)).toHaveLength(1);
+  });
+  it('carries the end of the period that is active now, and nothing when no period ends', () => {
+    const mk = (active_period, text = 'Delays on the line here.') => ({ alert: {
+      ...(active_period && { active_period }),
+      informed_entity: [{ route_id: 'A' }],
+      header_text: { translation: [{ text, language: 'en' }] },
+    } });
+    // Overnight work on two nights: tonight's end, not the window's last.
+    const nights = [{ start: 100, end: 200 }, { start: 1100, end: 1200 }];
+    expect(mapMtaAlerts({ entity: [mk(nights)] }, 150)[0].until).toBe(200);
+    expect(mapMtaAlerts({ entity: [mk(nights)] }, 1150)[0].until).toBe(1200);
+    expect(mapMtaAlerts({ entity: [mk(nights)] }, 500)).toEqual([]); // between nights: not active
+    // Overlapping active periods: the latest end. An active open one: no end.
+    expect(mapMtaAlerts({ entity: [mk([{ start: 100, end: 300 }, { start: 120, end: 250 }])] }, 150)[0].until).toBe(300);
+    expect('until' in mapMtaAlerts({ entity: [mk([{ start: 100, end: 300 }, { start: 120 }])] }, 150)[0]).toBe(false);
+    // A period that starts before the active one ends carries the alert on,
+    // even if it had not started yet; one after a gap does not.
+    expect(mapMtaAlerts({ entity: [mk([{ start: 100, end: 200 }, { start: 180, end: 300 }])] }, 150)[0].until).toBe(300);
+    expect(mapMtaAlerts({ entity: [mk([{ start: 100, end: 200 }, { start: 200, end: 300 }, { start: 290, end: 400 }])] }, 150)[0].until).toBe(400);
+    expect('until' in mapMtaAlerts({ entity: [mk([{ start: 100, end: 200 }, { start: 180 }])] }, 150)[0]).toBe(false);
+    // No periods at all is always active, and never ends.
+    expect('until' in mapMtaAlerts({ entity: [mk(undefined)] }, 150)[0]).toBe(false);
+    // A period's last second is still inside it.
+    expect(mapMtaAlerts({ entity: [mk(nights)] }, 200)[0].until).toBe(200);
+  });
+  it('keeps the latest end when rows merge by header, and an open-ended entity leaves the row open', () => {
+    const mk = (route, active_period) => ({ alert: {
+      ...(active_period && { active_period }),
+      informed_entity: [{ route_id: route }],
+      header_text: { translation: [{ text: 'Same alert text for both.', language: 'en' }] },
+    } });
+    const later = mapMtaAlerts({ entity: [mk('A', [{ start: 0, end: 300 }]), mk('C', [{ start: 0, end: 900 }])] }, 100);
+    expect(later).toHaveLength(1);
+    expect(later[0]).toMatchObject({ routes: ['A', 'C'], until: 900 });
+    const earlierSecond = mapMtaAlerts({ entity: [mk('A', [{ start: 0, end: 900 }]), mk('C', [{ start: 0, end: 300 }])] }, 100);
+    expect(earlierSecond[0].until).toBe(900);
+    for (const entity of [[mk('A', [{ start: 0, end: 300 }]), mk('C')], [mk('A'), mk('C', [{ start: 0, end: 300 }])]]) {
+      expect('until' in mapMtaAlerts({ entity }, 100)[0]).toBe(false);
+    }
   });
   it('dedupes repeated headers', () => {
     const entity = (route) => ({ alert: { informed_entity: [{ route_id: route }], header_text: { translation: [{ text: 'Same alert text for both.', language: 'en' }] } } });
@@ -150,5 +189,22 @@ describe('filterByCats', () => {
   });
   it('never filters to an empty slideshow', () => {
     expect(filterByCats([{ title: 'x', cat: 'european' }], ['asian'])).toHaveLength(1);
+  });
+});
+
+describe('isMtaFeed', () => {
+  const header = { gtfs_realtime_version: '2.0', timestamp: 1797827218 };
+  it('takes the real feed, and one whose empty entity list was left out', () => {
+    expect(isMtaFeed({ header, entity: [{ id: '1', alert: {} }] })).toBe(true);
+    expect(isMtaFeed({ header, entity: [] })).toBe(true);
+    expect(isMtaFeed({ header })).toBe(true);
+  });
+  it('refuses a body that is not a feed, so it cannot be read as no alerts', () => {
+    expect(isMtaFeed({})).toBe(false);
+    expect(isMtaFeed(null)).toBe(false);
+    expect(isMtaFeed({ message: 'Internal server error' })).toBe(false);
+    expect(isMtaFeed({ header: { gtfs_realtime_version: false }, entity: [] })).toBe(false);
+    expect(isMtaFeed({ header, entity: {} })).toBe(false);
+    expect(isMtaFeed({ header, entity: ['error'] })).toBe(false);
   });
 });

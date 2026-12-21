@@ -382,4 +382,82 @@ describe('rail banners expire between fetches', () => {
     expect(el.querySelectorAll('.talert')).toHaveLength(0);
     expect(el.classList.contains('has-alerts')).toBe(false);
   });
+
+  it.each([['LIRR', lirr.render], ['Metro-North', mnr.render]])('%s takes an alert down at its own end time, between fetches', (_n, render) => {
+    // The digest dates each alert's active period (until); a card redrawn on
+    // the same payload after that time no longer shows it, while an alert with
+    // no end beside it stays.
+    const now = 1_800_000_000;
+    const el = document.createElement('div');
+    const vm = {
+      departures: [{ t: now + 7200, dest: 'X', branch: '1' }],
+      alerts: [{ header: 'Delays until 9.', until: now + 600 }, { header: 'Planned work.' }],
+      alertsAt: now,
+    };
+    render(el, vm, {}, { nowMs: now * 1000 });
+    expect(el.querySelectorAll('.talert')).toHaveLength(2);
+    render(el, vm, {}, { nowMs: (now + 601) * 1000 });
+    expect([...el.querySelectorAll('.talert__text')].map((t) => t.textContent)).toEqual(['Planned work.']);
+  });
+
+  // NJ Transit and Amtrak drew vm.alerts with no age gate at all, so a payload
+  // restored at boot, or a card whose fetch had failed for hours, kept an old
+  // advisory above the trains. They follow the LIRR and Metro-North rule now.
+  const njtVm = (now) => ({
+    trains: [{ time: now + 7200, min: 120, dest: 'Trenton', line: 'Northeast Corridor Line', track: null, status: '' }],
+    alerts: [{ header: 'Delays of up to 30 minutes.' }], alertsAt: now,
+  });
+  const amtrakVm = (now) => ({
+    departures: [{ t: now + 7200, sch: now + 7200, dest: 'Boston', route: 'Northeast Regional', num: '171', status: '', platform: null, stops: [] }],
+    alerts: [{ header: 'Service disruption north of New Haven.' }], alertsAt: now, updatedAt: now,
+  });
+  it.each([['NJ Transit', njt, njtVm], ['Amtrak', amtrak, amtrakVm]])('%s redraws without the banner, card and tap view, once the advisory is over half an hour old', (_n, mod, mk) => {
+    const now = 1_800_000_000;
+    const { card, body } = mount(mod);
+    const vm = mk(now);
+    mod.render(body, vm, {}, { nowMs: now * 1000 });
+    expect(body.querySelectorAll('.talert')).toHaveLength(1);
+    expect(body.classList.contains('has-alerts')).toBe(true);
+    // Half an hour exactly is still current; a second past it is not, stale or not.
+    mod.render(body, vm, {}, { nowMs: (now + 1800) * 1000 });
+    expect(body.querySelectorAll('.talert')).toHaveLength(1);
+    mod.render(body, vm, {}, { nowMs: (now + 1801) * 1000 });
+    expect(body.querySelectorAll('.talert')).toHaveLength(0);
+    expect(body.classList.contains('has-alerts')).toBe(false);
+    // The tap view opens the trains, with no alert subview left behind.
+    card.click();
+    expect(isExpandOpen()).toBe(true);
+    expect(document.querySelector('#expand-view .alert-view')).toBeNull();
+    closeExpand();
+  });
+
+  it.each([['NJ Transit', njt, njtVm], ['Amtrak', amtrak, amtrakVm]])('%s shows no banner from old data that cannot be dated', (_n, mod, mk) => {
+    // A payload saved before alertsAt existed: shown while fresh, not once old.
+    const now = 1_800_000_000;
+    const { body } = mount(mod);
+    const { alertsAt, ...vm } = mk(now);
+    mod.render(body, vm, {}, { nowMs: now * 1000, stale: false });
+    expect(body.querySelectorAll('.talert')).toHaveLength(1);
+    mod.render(body, vm, {}, { nowMs: now * 1000, stale: true });
+    expect(body.querySelectorAll('.talert')).toHaveLength(0);
+  });
+});
+
+describe('the NJ Transit and Amtrak payloads date their advisories', () => {
+  it('NJ Transit takes the advisories\' own time from the worker, not the timetable\'s', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = { updatedAt: now - 3 * 3600, stale: false, alertsAt: now - 60, trains: [], alerts: [{ header: 'Delays.' }] };
+    const vm = await njt.fetchData({ njt: { lines: [], alerts: true } }, { fetchJSON: async () => payload });
+    expect(vm.alertsAt).toBe(now - 60);
+    expect(vm.updatedAt).toBeNull(); // still no "as of" stamp for a static timetable
+    // An older worker sends no alertsAt, and the payload carries none.
+    const old = await njt.fetchData({ njt: { lines: [], alerts: true } }, { fetchJSON: async () => ({ ...payload, alertsAt: undefined }) });
+    expect('alertsAt' in old).toBe(false);
+  });
+
+  it('Amtrak dates its advisories by the digest they came in', async () => {
+    const net = { fetchJSON: async (url) => (url.includes('stations-amtrak') ? [{ id: 'BOS', name: 'Boston' }] : { updatedAt: 1_800_000_000, stale: true, departures: [], alerts: [] }) };
+    const vm = await amtrak.fetchData({ amtrak: { dest: 'BOS' } }, net);
+    expect(vm.alertsAt).toBe(1_800_000_000);
+  });
 });

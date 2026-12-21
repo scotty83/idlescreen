@@ -9,9 +9,12 @@ import { WORKER_URL } from '../env.js';
 import { imageFit } from '../config.js';
 import { clearImageCard, openImageViewer, renderImageCard } from '../imageshow.js';
 
-// Worker digest → slideshow-shaped list ({img, ar, title, date}).
+// Worker digest → slideshow-shaped list ({img, id, ar, title, date}). id is the
+// photo's own name from its source (iCloud's photo guid, Drive's file id), the
+// one thing that stays put when its signed link is renewed. A digest saved
+// before the worker sent one has none, and '' sends the card back to the url.
 export function mapPhotos(digest) {
-  const photos = (digest?.photos ?? []).map((p) => ({ img: p.url, ar: p.ar, title: p.caption || '', date: p.date }));
+  const photos = (digest?.photos ?? []).map((p) => ({ img: p.url, id: p.id || '', ar: p.ar, title: p.caption || '', date: p.date }));
   // expiresAt (epoch seconds): when the first of these signed links dies. The
   // worker names it for iCloud, whose links live twenty minutes; null elsewhere.
   return { photos, stale: Boolean(digest?.stale), updatedAt: digest?.updatedAt ?? null, expiresAt: digest?.expiresAt ?? null };
@@ -83,8 +86,14 @@ export function createPhotoWidget({ id, cfgKey, endpoint, emptyAction, emptyDest
     // onOpen is re-read on every tap, so a tap always opens the photo and the
     // album list from the LATEST fetch, never the ones captured when this
     // photo first went up.
+    //
+    // "Unchanged" is judged by the photo's id, not its url: the worker renews
+    // iCloud's links every ten minutes, and by url each renewal was a new
+    // picture, so the card downloaded and dissolved to the very photo it was
+    // already showing. By id, a renewal only moves the tap to the new link.
     renderImageCard(el, {
       src: p.img,
+      key: p.id || p.img,
       alt: p.title,
       label: 'View photo full screen',
       caption: p.title ? `<span class="artwork__title">${escapeHtml(p.title)}</span>` : '',

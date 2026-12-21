@@ -55,6 +55,23 @@ describe('mapSubwayStatus', () => {
       'Weekend service change on the [1].',
     ]); // the station notice is the one a cap of four leaves out
   });
+  it('leaves out an alert whose active period has ended, so its line reads Good Service', () => {
+    // The digest is cached and a board keeps it up to half an hour: an alert
+    // that ended at 9:00 must not still head the card at 9:20.
+    const feed = [
+      { routes: ['A'], header: 'Delays until 9.', until: 1000 },
+      { routes: ['C'], header: 'C trains run local.', until: 1000 },
+      { routes: ['C'], header: 'Weekend work, no end.' },
+    ];
+    expect(mapSubwayStatus(feed, ['A', 'C'], 1000)).toEqual([
+      { line: 'A', ok: false, headers: ['Delays until 9.'] },
+      { line: 'C', ok: false, headers: ['C trains run local.', 'Weekend work, no end.'] },
+    ]);
+    expect(mapSubwayStatus(feed, ['A', 'C'], 1001)).toEqual([
+      { line: 'A', ok: true, headers: [] },
+      { line: 'C', ok: false, headers: ['Weekend work, no end.'] },
+    ]);
+  });
   it('handles empty selections and missing alerts', () => {
     expect(mapSubwayStatus(alerts, [])).toEqual([]);
     expect(mapSubwayStatus(undefined, ['7'])).toEqual([{ line: '7', ok: true, headers: [] }]);
@@ -87,6 +104,32 @@ describe('alertRank (one order for every alert surface)', () => {
     expect(rank('No Port Jefferson Branch service between Huntington and Port Jefferson')).toBe(0);
     expect(rank('There is no elevator service from the mezzanine')).toBe(UNCLASSIFIED_RANK);
     expect(rank('No change in service in Brooklyn this weekend')).toBe(UNCLASSIFIED_RANK);
+  });
+  it('ranks the railroads\' lateness, substitute buses and trains not running', () => {
+    // Live 2026-12-20, LIRR and Metro-North: these fell to unclassified, so a
+    // planned-work notice listed first could take their banner slot.
+    expect(rank('The 9:35pm train from Penn Station to Huntington is operating 10-15 minutes late due to a late train ahead.')).toBe(2);
+    expect(rank('The 3:28pm train from Stamford to Grand Central is operating 25-30 minutes late because of congestion resulting from a delayed train ahead at Rye.')).toBe(2);
+    expect(rank('The 7:10am train is running late.')).toBe(2);
+    expect(rank('Buses replace trains between Bridgeport and Waterbury')).toBe(0);
+    expect(rank('service is not operating because subways are running on a Sunday schedule for Christmas Day')).toBe(0);
+    expect(rank('Trains are not running between Jamaica and Long Beach.')).toBe(0);
+    // Fewer trains without a number sits with the headways.
+    expect(rank('Extremely limited service on the Port Jervis Line.')).toBe(3);
+    expect(rank('Limited service between Ronkonkoma and Greenport.')).toBe(3);
+    expect(rank('Hudson Line service is limited while crews clear a tree.')).toBe(3);
+    // Station prose about elevators stays where it was.
+    expect(rank('Elevator service is not running at 59 St.')).toBe(UNCLASSIFIED_RANK);
+    expect(rank('The elevator is not running at Jamaica.')).toBe(UNCLASSIFIED_RANK);
+    expect(rank('There is no elevator service from the mezzanine')).toBe(UNCLASSIFIED_RANK);
+  });
+  it('ranks stops a train adds with the other stop patterns (live 2026-12-20)', () => {
+    expect(rank('In Brooklyn, Coney Island-bound [N] stops at 45 St and 53 St')).toBe(4);
+    expect(rank('B stops at Neck Rd and Avenue U')).toBe(4);
+    expect(rank('Some trains will make added stops at Elmont-UBS Arena')).toBe(4);
+    expect(rank('In Brooklyn, Coney Island-bound [F] runs express from Smith-9 Sts to Kings Hwy')).toBe(4);
+    expect(rank('Downtown [1] trains are stopping at 116 St-Columbia University, Cathedral Pkwy-110 St, and 103 St, but real-time arrival information may be unavailable')).toBe(UNCLASSIFIED_RANK);
+    expect(rank('Shopper Express trains are running, making select stops between Ronkonkoma and Grand Central')).toBe(UNCLASSIFIED_RANK);
   });
   it('ranks an alert by the most serious fact it states', () => {
     expect(rank('[D] trains are rerouted via the [N] line and are making local stops.')).toBe(1);
@@ -205,6 +248,13 @@ describe('bannerAlerts (asked again at every draw)', () => {
     expect(bannerAlerts({ alerts, alertsAt: 10_000 }, 10_000 + STALE_ALERTS_MAX_S)).toBe(alerts);
     expect(bannerAlerts({ alerts, alertsAt: 10_000 }, 10_001 + STALE_ALERTS_MAX_S)).toEqual([]);
   });
+  it('drops an alert past its own end time at the draw, and keeps the list as it came otherwise', () => {
+    const dated = [{ header: 'Ends at 10,500.', until: 10_500 }, { header: 'No end.' }];
+    expect(bannerAlerts({ alerts: dated, alertsAt: 10_000 }, 10_500)).toBe(dated);
+    expect(bannerAlerts({ alerts: dated, alertsAt: 10_000 }, 10_501)).toEqual([{ header: 'No end.' }]);
+    // A payload with nothing to date it by still has its alerts' own ends.
+    expect(bannerAlerts({ alerts: dated }, 10_501)).toEqual([{ header: 'No end.' }]);
+  });
   it('keeps the alerts of a payload that does not say when they were read', () => {
     expect(bannerAlerts({ alerts }, 10_000)).toBe(alerts);
     expect(bannerAlerts({ alerts }, 10_000, true)).toEqual([]); // restored from a cache older than the field
@@ -229,6 +279,18 @@ describe('currentAlerts (stale alert digests)', () => {
     expect(currentAlerts({ alerts, stale: true, updatedAt: NOW - STALE_ALERTS_MAX_S - 1 }, NOW)).toEqual([]);
     expect(currentAlerts({ alerts, stale: true, updatedAt: NOW - 86400 }, NOW)).toEqual([]);
     expect(currentAlerts({ alerts, stale: true }, NOW)).toEqual([]);
+  });
+  it('leaves out alerts whose own end time has passed, fresh digest or stale', () => {
+    const dated = [
+      { routes: [], stops: [], header: 'Ended a minute ago.', until: NOW - 60 },
+      { routes: [], stops: [], header: 'Ends in an hour.', until: NOW + 3600 },
+      ...alerts,
+    ];
+    const kept = ['Ends in an hour.', 'Expect delays systemwide.'];
+    expect(currentAlerts({ alerts: dated, stale: false, updatedAt: NOW }, NOW).map((a) => a.header)).toEqual(kept);
+    expect(currentAlerts({ alerts: dated, stale: true, updatedAt: NOW - 60 }, NOW).map((a) => a.header)).toEqual(kept);
+    // Its last second still counts, as the worker reads a period's end.
+    expect(currentAlerts({ alerts: [{ header: 'x', until: NOW }] }, NOW)).toHaveLength(1);
   });
   it('handles a missing digest', () => {
     expect(currentAlerts(undefined, NOW)).toEqual([]);

@@ -18,18 +18,49 @@ const FEEDS = {
   mnr: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/camsys%2Fmnr-alerts.json',
 };
 
-// GTFS-RT ServiceAlerts (JSON flavor) -> [{routes, header}], active now only.
+// When the alert stops being true, as far as the digest can say: the end of
+// the period that is active now, or undefined when nothing ends it (no periods
+// at all, or an active one with no end). The digest is cached and a board keeps
+// it for up to half an hour, so without this an alert that ended at 9:00 went
+// on reading as current until the next fetch replaced it. Overlapping active
+// periods take the latest end. Returns null when no period is active now.
+function activeUntil(periods, nowSec) {
+  if (periods.length === 0) return undefined;
+  let until = null;
+  for (const p of periods) {
+    if ((p.start ?? 0) > nowSec || (p.end !== undefined && p.end < nowSec)) continue;
+    if (p.end === undefined) return undefined;
+    until = Math.max(until ?? p.end, p.end);
+  }
+  if (until === null) return null;
+  // A period that starts before that end carries the alert on past it without
+  // a gap, even one that had not started when the digest was made ([100, 200]
+  // and [180, 300] are one alert until 300). A period after a gap is a
+  // separate one, and waits for the digest that finds it active.
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of periods) {
+      if ((p.start ?? 0) > until) continue;
+      if (p.end === undefined) return undefined;
+      if (p.end > until) {
+        until = p.end;
+        grew = true;
+      }
+    }
+  }
+  return until;
+}
+
+// GTFS-RT ServiceAlerts (JSON flavor) -> [{routes, stops, kind, header, body,
+// until?}], active now only.
 export function mapMtaAlerts(json, nowSec) {
   const out = [];
   const byKey = new Map();
   for (const entity of json.entity ?? []) {
     const alert = entity.alert;
     if (!alert) continue;
-    const periods = alert.active_period ?? [];
-    const active =
-      periods.length === 0 ||
-      periods.some((p) => (p.start ?? 0) <= nowSec && (p.end === undefined || p.end >= nowSec));
-    if (!active) continue;
+    const until = activeUntil(alert.active_period ?? [], nowSec);
+    if (until === null) continue;
     const routes = [
       ...new Set((alert.informed_entity ?? []).map((ie) => ie.route_id).filter(Boolean)),
     ];
@@ -51,6 +82,10 @@ export function mapMtaAlerts(json, nowSec) {
     if (existing) {
       for (const r of routes) if (!existing.routes.includes(r)) existing.routes.push(r);
       for (const s of stops) if (!existing.stops.includes(s)) existing.stops.push(s);
+      // The merged row is true for as long as any of its entities is, so it
+      // keeps the latest end, and one with no end leaves it open.
+      if (until === undefined) delete existing.until;
+      else if (existing.until !== undefined) existing.until = Math.max(existing.until, until);
       continue;
     }
     // The MTA's Mercury extension names each alert's nature. "Station Notice"
@@ -68,15 +103,37 @@ export function mapMtaAlerts(json, nowSec) {
       alert.description_text?.translation?.[0];
     const body = desc?.text ? htmlToText(desc.text).slice(0, 1200) : '';
     const row = { routes: [...routes], stops: [...stops], kind, header, body };
+    if (until !== undefined) row.until = until;
     byKey.set(key, row);
     out.push(row);
   }
   return rankAlerts(out).slice(0, MAX_ALERTS);
 }
 
+// Whether a 200 body is a GTFS-RT feed at all. An error body or a bare {}
+// served with a 200 used to map to "no alerts": the subway card read Good
+// Service on every line and the monitor stayed green, because an empty digest
+// is a normal day. The real feed always opens with a header naming its
+// gtfs_realtime_version (checked live 2026-12-20). An ABSENT entity under a
+// good header is an empty feed, since a protobuf-to-JSON converter may leave an
+// empty repeated field out; an entity that is there but not a list is not.
+// Checked here and not in the mapper, which keeps its tests about mapping.
+export function isMtaFeed(json) {
+  const header = json?.header;
+  const version = header && typeof header === 'object' ? header.gtfs_realtime_version : null;
+  if (typeof version !== 'string' || !version) return false;
+  if (json.entity === undefined) return true;
+  // Every entity is an object; a list of error strings is not a feed.
+  return Array.isArray(json.entity) && json.entity.every((e) => e && typeof e === 'object');
+}
+
 export async function fetchMtaAlerts(system) {
   const res = await fetch(FEEDS[system], { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`mta alerts ${res.status}`);
+  const json = await res.json();
+  // Thrown, so the route serves its last good digest marked stale (cached() in
+  // index.js), which the board and the monitor both already read as old data.
+  if (!isMtaFeed(json)) throw new Error('mta alerts: not a GTFS-RT feed');
   const nowSec = Math.floor(Date.now() / 1000);
-  return { alerts: mapMtaAlerts(await res.json(), nowSec) };
+  return { alerts: mapMtaAlerts(json, nowSec) };
 }

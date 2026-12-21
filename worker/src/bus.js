@@ -67,6 +67,18 @@ export async function fetchBusStops(env, legs) {
     legs.map(async (leg) => {
       const res = await fetch(siriUrl(env.MTA_BUS_KEY, leg), { signal: AbortSignal.timeout(10000) });
       if (!res.ok) throw new Error(`bustime ${res.status}`);
+      const json = await res.json();
+      // A body with no StopMonitoringDelivery is not an answer about this stop
+      // (an error page, a reshaped API), and mapped as one it read "no buses".
+      // Thrown, so the route serves its last good digest marked stale. Only the
+      // structure is checked: a delivery carrying a SIRI ErrorCondition is
+      // still mapped as it always was.
+      const deliveries = json?.Siri?.ServiceDelivery?.StopMonitoringDelivery;
+      const delivery = Array.isArray(deliveries) ? deliveries[0] : null;
+      const visits = delivery?.MonitoredStopVisit;
+      if (!delivery || typeof delivery !== 'object' || (visits !== undefined && !Array.isArray(visits))) {
+        throw new Error('bustime: no StopMonitoringDelivery');
+      }
       // Stamp the leg's identity (stopId + lineRef) onto each entry so the page
       // can match results back to its OWN configured legs by key instead of by
       // array position. The route's cache key is order-insensitive (the legs are
@@ -74,7 +86,7 @@ export async function fetchBusStops(env, legs) {
       // one entry — positional matching then labels the wrong stop's arrivals.
       // stopId alone is not enough: two legs may be different routes at the SAME
       // stop, so the pair is the real key.
-      return { ...mapSiriStop(await res.json(), leg.stopId), lineRef: leg.lineRef };
+      return { ...mapSiriStop(json, leg.stopId), lineRef: leg.lineRef };
     }),
   );
   return { stops };

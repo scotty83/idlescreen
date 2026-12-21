@@ -368,6 +368,127 @@ describe('renderImageCard: unchanged src is left alone', () => {
   });
 });
 
+// A signed photo link (iCloud, Drive) is reissued for the same photo on every
+// renewal, which the worker now does every ten minutes for iCloud. Judged by
+// url, each renewal was a new picture: the card downloaded the photo it was
+// already showing and dissolved to it. A `key` names the picture instead.
+describe('renderImageCard: a renewed link is the same picture', () => {
+  const caption = (el) => el.querySelector('.artwork__caption')?.textContent ?? null;
+  let opened = null;
+  const tapOpens = (el) => {
+    opened = null;
+    el.querySelector('.artwork').click();
+    return opened;
+  };
+  // Photo `name`, served under link `link`: the key stays, the url moves.
+  const photo = (el, name, link, extra = {}) => renderImageCard(el, {
+    src: `https://x.test/${name}.jpg?sig=${link}`, key: name, alt: '', caption: `<span>${name} ${link}</span>`,
+    onOpen: () => { opened = `${name} ${link}`; }, ...extra,
+  });
+
+  it('keeps the pixels on screen untouched, with no load and no dissolve', async () => {
+    const el = host();
+    photo(el, 'a', 1);
+    await settle();
+    const up = el.querySelector('.artwork__img');
+    photo(el, 'a', 2);
+    expect(pending).toHaveLength(0); // nothing downloaded or decoded again
+    expect(imgs(el)).toEqual([up]); // the same node, and only it
+    expect(up.getAttribute('src')).toBe('https://x.test/a.jpg?sig=1');
+    expect(up.classList.contains('is-entering')).toBe(false);
+  });
+
+  it('moves the caption and the tap to the new link at once', async () => {
+    const el = host();
+    photo(el, 'a', 1);
+    await settle();
+    photo(el, 'a', 2);
+    expect(caption(el)).toBe('a 2');
+    expect(tapOpens(el)).toBe('a 2');
+  });
+
+  it('still rotates to a different picture, whatever its link', async () => {
+    const el = host();
+    photo(el, 'a', 1);
+    await settle();
+    photo(el, 'b', 1);
+    expect(pending).toHaveLength(1);
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=1', 'https://x.test/b.jpg?sig=1']);
+  });
+
+  it('tries the new link when the picture never loaded under the old one', async () => {
+    const el = host();
+    photo(el, 'a', 1);
+    await settle('reject'); // the saved album's link died overnight
+    expect(imgs(el)).toHaveLength(0);
+    photo(el, 'a', 2); // the first fetch brings the same photo under a live link
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=2']);
+    await settle();
+    expect(el.querySelector('.artwork__img').classList.contains('is-entering')).toBe(false);
+    expect(tapOpens(el)).toBe('a 2');
+  });
+
+  it('puts the new link up in place of a first load still waiting on the old one', async () => {
+    const el = host();
+    photo(el, 'a', 1);
+    const stuck = pending.splice(0); // the old link has not answered yet
+    photo(el, 'a', 2);
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=2']);
+    stuck[0].reject(new Error('401')); // the old one fails after all, and is ignored
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=2']);
+    expect(el.querySelector('.artwork__img').classList.contains('is-entering')).toBe(false);
+  });
+
+  it('starts a rotation again under the new link when its link is renewed mid-load', async () => {
+    const el = host();
+    photo(el, 'a', 1);
+    await settle();
+    photo(el, 'b', 1);
+    const stuck = pending.splice(0); // b's old link never answers
+    photo(el, 'b', 2);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].img.getAttribute('src')).toBe('https://x.test/b.jpg?sig=2');
+    expect(caption(el)).toBe('a 1'); // a stays up under its own caption meanwhile
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=1', 'https://x.test/b.jpg?sig=2']);
+    expect(caption(el)).toBe('b 2');
+    expect(tapOpens(el)).toBe('b 2');
+    // The old link answering late changes nothing.
+    stuck[0].resolve();
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=1', 'https://x.test/b.jpg?sig=2']);
+    // And once up, a renewed link changes nothing on the glass.
+    photo(el, 'b', 3);
+    expect(pending).toHaveLength(0);
+  });
+
+  it('a rotation stuck on a dead link does not hold the old picture up through every renewal', async () => {
+    const el = host();
+    photo(el, 'a', 1);
+    await settle();
+    photo(el, 'b', 1);
+    pending.splice(0); // stalls for good
+    photo(el, 'b', 2);
+    pending.splice(0); // and so does the next
+    photo(el, 'b', 3);
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=1', 'https://x.test/b.jpg?sig=3']);
+    expect(tapOpens(el)).toBe('b 3');
+  });
+
+  it('leaves a card that passes no key judging by url, exactly as before', async () => {
+    const el = host();
+    renderImageCard(el, { src: 'https://x.test/a.jpg?sig=1' });
+    await settle();
+    renderImageCard(el, { src: 'https://x.test/a.jpg?sig=2' });
+    expect(pending).toHaveLength(1);
+    await settle();
+    expect(shown(el)).toEqual(['https://x.test/a.jpg?sig=1', 'https://x.test/a.jpg?sig=2']);
+  });
+});
+
 describe('renderImageCard: the DOM does not grow', () => {
   it('keeps exactly one layer after each dissolve, over many rotations', async () => {
     const el = host();
@@ -511,6 +632,28 @@ describe('every rotating image card shares the surface', () => {
     el.querySelector('.artwork').click();
     expect(document.querySelector('#art-viewer .art-viewer__img').getAttribute('src')).toBe('https://x.test/l2.jpg');
     document.querySelector('#art-viewer')?.remove();
+  });
+
+  it('landscapes/photos hold a photo whose link was renewed, and a tap opens the new link', async () => {
+    document.querySelector('#art-viewer')?.remove();
+    const el = host();
+    landscapes.render(el, { photos: [{ img: 'https://x.test/l1.jpg?sig=1', id: 'file1', title: '' }] }, CFG);
+    await settle();
+    const up = el.querySelector('.artwork__img');
+    landscapes.render(el, { photos: [{ img: 'https://x.test/l1.jpg?sig=2', id: 'file1', title: '' }] }, CFG);
+    expect(pending).toHaveLength(0);
+    expect(imgs(el)).toEqual([up]);
+    el.querySelector('.artwork').click();
+    expect(document.querySelector('#art-viewer .art-viewer__img').getAttribute('src')).toBe('https://x.test/l1.jpg?sig=2');
+    document.querySelector('#art-viewer')?.remove();
+  });
+
+  it('landscapes/photos saved before photos carried an id fall back to the url', async () => {
+    const el = host();
+    landscapes.render(el, { photos: [{ img: 'https://x.test/l1.jpg?sig=1', title: '' }] }, CFG);
+    await settle();
+    landscapes.render(el, { photos: [{ img: 'https://x.test/l1.jpg?sig=2', title: '' }] }, CFG);
+    expect(pending).toHaveLength(1); // no id to match on, so a new url is a new picture
   });
 
   it('chart holds its infographic across the 30 minute refresh, and never loads it lazily', async () => {

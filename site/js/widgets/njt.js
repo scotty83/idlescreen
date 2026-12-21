@@ -7,7 +7,7 @@
 import { WORKER_URL } from '../env.js';
 import { escapeHtml, fmtMin, fmtTime } from '../util.js';
 import { setCardNote } from '../card.js';
-import { renderAlertRows } from '../transit-alerts.js';
+import { bannerAlerts, renderAlertRows } from '../transit-alerts.js';
 import { lineChip, metaLine } from '../lines.js';
 import { fitList } from '../capacity.js';
 import { wireTrainExpand } from '../train-expand.js';
@@ -40,7 +40,13 @@ export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.s
   // Station context lives in the corner note like PATH/Ferry/Weather — not
   // baked into the title (card-consistency contract).
   setCardNote(el, 'Penn Station');
-  el.classList.toggle('has-alerts', Boolean(vm.alerts?.length));
+  const clock = countFrom(vm, nowMs);
+  // An advisory comes off once it is over half an hour old and nothing has
+  // replaced it, the LIRR and Metro-North rule (bannerAlerts): a saved payload
+  // restored at boot, or a card whose fetch has failed for hours, otherwise
+  // kept an old delay notice above the trains.
+  const alerts = bannerAlerts(vm, clock.nowSec, stale);
+  el.classList.toggle('has-alerts', Boolean(alerts.length));
   const row = (t) => `<div class="train train--rail">
             <div class="train__min"><span>${fmtMin(t.min)}</span><small>min</small></div>
             <div class="train__info">
@@ -56,7 +62,6 @@ export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.s
   // Minutes from each train's own time, floored at 0 (a held train is still
   // boarding), departed trains left out; the boarding grace holds only while
   // the data is fresh (countdown.js, boarding above).
-  const clock = countFrom(vm, nowMs);
   const rowsAt = (nowSec) => liveDepartures(vm.trains, {
     nowSec, stale, timeKey: 'time', floor: 0, keep: stale ? null : boarding,
   }).map(row);
@@ -68,13 +73,13 @@ export function render(el, vm, _cfg, { nowMs = Date.now(), stale = Boolean(vm?.s
     items: rows,
     min: 1,
     draw: (n) => {
-      el.innerHTML = renderAlertRows(vm.alerts) + '<div class="trains">' + (rows.length
+      el.innerHTML = renderAlertRows(alerts) + '<div class="trains">' + (rows.length
         ? rows.slice(0, n).join('')
         : emptyLine(stale)) + '</div>';
     },
   });
   wireTrainExpand(el, {
-    title: meta.title, note: 'Penn Station', rows, alerts: vm.alerts ?? [],
+    title: meta.title, note: 'Penn Station', rows, alerts,
     openRows: () => rowsAt(openSec(clock)), empty: emptyText(stale),
   });
 }
@@ -108,7 +113,14 @@ export function mapNjt(payload, nowSec, showAlerts = true, lines = []) {
   // No "as of" stamp (updatedAt null): getStationSchedule is NJ Transit's static
   // daily timetable, not live predictions, so a cache-time stamp would frame it
   // as fresh intraday data. Outage staleness still shows via .is-stale dimming.
-  return { updatedAt: null, stale: Boolean(payload.stale), trains, alerts };
+  // The advisories carry their own time (alertsAt, stamped by the worker when
+  // it read them), which is what the banner is aged by; the payload's updatedAt
+  // is the timetable's and says nothing about them. A worker older than the
+  // field sends none, and the banner is then undated (see bannerAlerts).
+  return {
+    updatedAt: null, stale: Boolean(payload.stale), trains, alerts,
+    ...(Number.isFinite(payload.alertsAt) && { alertsAt: payload.alertsAt }),
+  };
 }
 
 export async function fetchData(cfg, net) {

@@ -16,10 +16,24 @@ export const FORCE_SPACING_MS = 60 * 1000;
 const forcedAt = new WeakMap();
 const renewed = new WeakMap(); // module -> { list, at, exp }
 
-// A list whose links die within this is not handed out again: the screensaver
-// asks about every five minutes (screensaver.js ASK_MS), so a list it is given
-// must outlive the wait for its next ask.
-export const EXPIRY_MARGIN_MS = 6 * 60 * 1000;
+// A list whose links die within this is not handed out again, because a list
+// that is handed out must outlive the wait for the next ask. The screensaver
+// asks once ASK_MS (five minutes, screensaver.js) has passed, but it only looks
+// on its minute tick, so the next ask can come up to 5 + 1 = 6 minutes after
+// this one. The 8 - 6 = 2 left over are room for the last picture's own
+// request and for a board's clock that disagrees with Apple's. (Six, the old
+// figure, could hand out a list with seconds left on it by the time the ask
+// that would replace it came round.)
+//
+// It must also stay under what the worker promises on a list it serves fresh:
+// /icloud/album holds an answer only while its links have ten minutes left
+// (worker/src/icloud.js LINK_HEADROOM_S), so even the oldest copy the worker or
+// the browser's cache can hand over passes this test. A margin at or past ten
+// would refuse every list, sending every ask to the network for a list it
+// would refuse again. What it does refuse is the
+// worker's last-good copy near the end of its links, served through an Apple
+// outage.
+export const EXPIRY_MARGIN_MS = 8 * 60 * 1000;
 
 // `net` with every JSON request sent past the browser's HTTP cache. 'reload'
 // skips the cached copy and refreshes it with what comes back, so the widget's
@@ -52,7 +66,8 @@ export const bypassHttpCache = (net) => ({ ...net, fetchJSON: (url, opts) => net
  * not load, which is the one thing the list's age cannot know: a fresh list
  * whose links died is still fresh. So a forced call always fetches, past the
  * browser's HTTP cache too (the worker's album answer carries a max-age of up
- * to half an hour, and the cached copy is the list that just failed), at most
+ * to ten minutes for iCloud and half an hour for Drive, and the cached copy is
+ * the list that just failed), at most
  * once per FORCE_SPACING_MS per album. Inside that spacing it answers as an
  * unforced call would.
  *

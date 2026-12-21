@@ -131,10 +131,23 @@ export const CHECKS = [
     ok: (j) => Array.isArray(j.hourly?.temperature_2m) && j.hourly.temperature_2m.length > 0,
   },
   {
-    name: 'gdrive', // curated photos + backdrops; also proves GDRIVE_KEY works
+    // Curated photos + backdrops; also proves GDRIVE_KEY works. A listing can
+    // be perfect while the pictures it names do not load (a thumbnailLink that
+    // expired early, Google refusing a hotlink), and the card shows nothing,
+    // so the first picture is fetched too (see `image`), as the iCloud check
+    // does. The host test is what the board hotlinks: a link off Google's
+    // image CDN means Drive changed what thumbnailLink is.
+    name: 'gdrive',
     path: '/gdrive/album?folder=1RHow60mcBwzMturimQSbziK3hqCvP2lz',
     maxStaleSec: STALE_MAX,
-    ok: (j) => Array.isArray(j.photos) && j.photos.length > 0,
+    ok: (j) => {
+      if (!Array.isArray(j.photos) || !j.photos.length) return 'no photos in the folder';
+      let u;
+      try { u = new URL(j.photos[0].url); } catch { return 'first photo has no url'; }
+      if (u.protocol !== 'https:' || !u.hostname.endsWith('.googleusercontent.com')) return 'photo is not https on googleusercontent.com';
+      return true;
+    },
+    image: (j) => j.photos[0].url,
   },
   {
     // iCloud shared albums. Added 2026-12-18 after a break nothing watched:
@@ -525,9 +538,6 @@ export const CHECKS = [
     maxStaleSec: NEWS_TTL_S + STALE_MAX,
     ok: (j) => (typeof j.xml === 'string' && /<item[\s>][\s\S]*?<title>[\s\S]*?<\/item>/i.test(j.xml)) || 'no titled <item> in the feed',
   },
-  // iCloud shared albums get no check: the route only reads an album a board
-  // owner shared, and there is no public album of our own to probe, so a check
-  // would watch someone else's photos or nothing.
   {
     // The setup-code service is the one dependency with no route worth probing:
     // a broken namespace, an exhausted quota or a KV outage stays invisible

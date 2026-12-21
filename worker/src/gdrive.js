@@ -18,6 +18,13 @@ export function mapGdriveAlbum(json) {
     // nothing the board can lay out.
     if (!f.thumbnailLink || !w || !h) continue;
     photos.push({
+      // The file's own id, which survives a renewal: thumbnailLink is reissued
+      // on every listing, so the board tells "same photo, new link" from "a
+      // different photo" by this (imageshow.js renderImageCard).
+      // The checksum rides along because a file can be replaced in place under
+      // the same id (a weekly notice uploaded as a new version), and that IS a
+      // different picture.
+      id: [f.id, f.md5Checksum].filter(Boolean).join('.'),
       url: f.thumbnailLink.replace(/=s\d+.*$/, '=s2048'),
       w,
       h,
@@ -38,7 +45,7 @@ export function mapGdriveAlbum(json) {
 export async function fetchGdriveAlbum(env, folderId) {
   const q = encodeURIComponent(`'${folderId}' in parents and mimeType contains 'image/'`);
   const fields = encodeURIComponent(
-    'files(id,name,mimeType,createdTime,thumbnailLink,imageMediaMetadata(width,height))',
+    'files(id,name,mimeType,createdTime,md5Checksum,thumbnailLink,imageMediaMetadata(width,height))',
   );
   const res = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=createdTime%20desc&pageSize=100&key=${env.GDRIVE_KEY}`,

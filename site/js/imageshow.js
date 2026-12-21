@@ -199,7 +199,7 @@ export function loadImageWithin(img, src, ms = AMBIENT_LOAD_TIMEOUT_MS) {
 // few ms of drift between the two is harmless.
 export const CARD_FADE_MS = 700;
 
-const cardState = new WeakMap(); // .card__body → { src, caption, gen, open, pending }
+const cardState = new WeakMap(); // .card__body → { key, src, caption, gen, open, pending }
 
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
 
@@ -269,14 +269,17 @@ function paintImage(frame, src, alt, state, landed = () => {}) {
     // A FAILED load stays invisible and comes out of the DOM: the glyph is
     // never the right pixel on a wall, and the usual cause heals itself —
     // boot renders the cached digest whose signed URL expired overnight, the
-    // fresh fetch replaces it within a second. Forgetting state.src is what
-    // arms the retry: the next 60 s render sees a "new" src and tries again
-    // even when the URL text is identical (art/APOD URLs are stable).
+    // fresh fetch replaces it within a second. Forgetting state.key and
+    // state.src is what arms the retry: the next 60 s render sees a "new"
+    // picture and tries again even when the URL text is identical (art/APOD
+    // URLs are stable), and a photo whose key survived a link renewal gets
+    // its new link tried rather than being taken for the picture on screen.
     frame.appendChild(next);
     loadImage(next, src).then((ok) => {
       if (state.gen !== gen) return;
       if (ok) { enter(next); return; }
       next.remove();
+      state.key = '';
       state.src = '';
     });
     return;
@@ -284,7 +287,7 @@ function paintImage(frame, src, alt, state, landed = () => {}) {
   // Rotation: decode off-screen first and only then stack the new layer over the
   // old one.  Nothing half-drawn ever reaches the glass — and a photo that
   // FAILS to load never evicts the one the card already shows; the card keeps
-  // what it has, state.src still names it, and the next render retries the
+  // what it has, state.key still names it, and the next render retries the
   // newcomer as the change it still is.
   loadImage(next, src).then((ok) => {
     if (state.gen !== gen) return;
@@ -322,6 +325,17 @@ const tapWired = new WeakSet();
 // '' means no caption box; `onOpen` is re-read on every tap, so a refreshed
 // photo list or config is always what the full-screen viewer receives.
 //
+// `key` names the picture, where its url cannot: a signed photo link (iCloud,
+// Drive) is reissued for the same photo on every renewal, so the url says
+// nothing about whether the picture changed. It defaults to `src`, which is
+// right for every card whose urls are stable (Art, APOD, the chart). Once the
+// picture under a key is up, a new url for it changes only the face (caption,
+// and the tap, so the viewer opens the live link): the pixels already on the
+// glass are that photo, and reloading them would be a download and a
+// dissolve to the same image. A picture that never made it up has nothing
+// worth keeping, so its new url is tried at once: that is how a card booted
+// on a saved album, whose links died overnight, recovers on the first fetch.
+//
 // The WHOLE CARD is the tap target (2026-08-01), the same grammar as weather
 // and markets. The figure used to hold role="button" and the click listener,
 // which made the picture tappable but left the title row and the padding
@@ -330,7 +344,7 @@ const tapWired = new WeakSet();
 // every other card that opens something. It draws no corner badge, because it
 // counts nothing hidden (see util.js paintMoreBadge) and the picture is
 // better off with the height a mark's reserve used to cost it.
-export function renderImageCard(el, { src, alt = '', caption = '', label = 'View image full screen', contain = false, onOpen } = {}) {
+export function renderImageCard(el, { src, key = src, alt = '', caption = '', label = 'View image full screen', contain = false, onOpen } = {}) {
   let state = cardState.get(el);
   let fig = el.querySelector('.artwork');
   if (!fig || !state) {
@@ -338,9 +352,10 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
     // empty/setup state), so any remembered src is void.
     el.innerHTML = '<figure class="artwork"><div class="artwork__frame"></div></figure>';
     fig = el.querySelector('.artwork');
-    // src is the picture ON SCREEN (or going up on first paint); pending is a
-    // rotation still loading: { src, caption, open, label }.
-    state = { src: '', caption: null, gen: 0, open: null, pending: null };
+    // key is the picture ON SCREEN (or going up on first paint) and src the
+    // url its pixels came from; pending is a rotation still loading:
+    // { key, src, caption, open, label }.
+    state = { key: '', src: '', caption: null, gen: 0, open: null, pending: null };
     cardState.set(el, state);
   }
   // No photo means nothing to open, so the card is neither tappable nor marked.
@@ -348,6 +363,8 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
   // would not actually give (an art manifest filtered down to nothing, a photo
   // album that came back empty).
   const face = { caption, open: src ? onOpen ?? null : null, label };
+  // No photo, no picture to name, whatever key came with it.
+  const id = src ? (key || src) : '';
   // `el` (the card body) is the stable key; the handler reads the live state
   // through it rather than closing over the object it was created beside.
   const target = el.closest?.('.card') ?? el;
@@ -376,18 +393,27 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
   // (the old picture stays up under its own caption, and the next render tries
   // again). A render for the picture already on its way updates what will be
   // committed, not what is shown.
-  if (src && state.pending?.src === src) {
+  if (src && state.pending?.key === id && state.pending.src === src) {
     Object.assign(state.pending, face);
     return;
   }
-  if (src && src !== state.src && visible) {
-    const pending = (state.pending = { src, ...face });
+  // The same picture on its way under a link since renewed: the download under
+  // way may be the dead link this one replaces, and a load has no deadline, so
+  // waiting on it could hold the old picture up for good. It is called off and
+  // the rotation starts again below with the new link.
+  if (src && state.pending?.key === id) {
+    state.pending = null;
+    state.gen++;
+  }
+  if (src && id !== state.key && visible) {
+    const pending = (state.pending = { key: id, src, ...face });
     paintImage(frame, src, alt, state, (ok) => {
       state.pending = null;
       // A card rebuilt since (an empty state, then a new scaffold) has a new
       // state, and this late load speaks for none of it.
       if (!ok || cardState.get(el) !== state) return;
-      state.src = src;
+      state.key = pending.key;
+      state.src = pending.src;
       showFace(el, fig, state, pending);
     });
     return;
@@ -401,9 +427,14 @@ export function renderImageCard(el, { src, alt = '', caption = '', label = 'View
   }
   showFace(el, fig, state, face);
   // The card re-renders every 60 s but the photo only changes when its rotation
-  // bucket flips.  Re-creating the <img> for an unchanged URL would re-decode
-  // and re-paint the same picture dozens of times an hour, on every image card.
-  if (state.src === src) return;
+  // bucket flips.  Re-creating the <img> for an unchanged picture would
+  // re-decode and re-paint it dozens of times an hour, on every image card.
+  // Unchanged means the same key, and either the same url or a picture that
+  // is already up (a renewed link; see above). A same-key picture still on
+  // its first load under its OLD url is not kept: that url may be the dead
+  // one this render's url replaces, so the new one goes up in its place.
+  if (state.key === id && (state.src === src || visible)) return;
+  state.key = id;
   state.src = src;
   if (!visible) frame.replaceChildren();
   paintImage(frame, src, alt, state);

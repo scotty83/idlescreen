@@ -4,9 +4,9 @@
 // alert feed — the raw feed runs ~800 KB, the digest ~2 KB.
 
 import { escapeHtml, fmtAsOf, setupPrompt } from '../util.js';
-import { routeBullets } from '../transit-alerts.js';
+import { liveAlerts, routeBullets } from '../transit-alerts.js';
 import {
-  rankAlerts, SUSPENDED_RE, REROUTE_RE, LOCAL_RE, SKIPPED_RE, HEADWAY_RE, DELAYS_RE,
+  rankAlerts, SUSPENDED_RE, REROUTE_RE, LOCAL_RE, SKIPPED_RE, EXTRA_RE, HEADWAY_RE, DELAYS_RE,
 } from '../alert-rank.js';
 import { WORKER_URL } from '../env.js';
 import { fitList } from '../capacity.js';
@@ -40,13 +40,18 @@ const LINE_ALIASES = {
 // thing to go.
 const HEADERS_KEPT = 4;
 
-// digest alerts: [{routes, header, kind}]. Returns one row per selected line,
-// its alerts most serious first (alert-rank.js), so the card's one header is
-// the worst news and not merely the first the feed listed.
-export function mapSubwayStatus(alerts, lines) {
+// digest alerts: [{routes, header, kind, until?}]. Returns one row per selected
+// line, its alerts most serious first (alert-rank.js), so the card's one header
+// is the worst news and not merely the first the feed listed. An alert past its
+// own end time (`until`) is left out, so a line whose only alert has ended
+// reads Good Service even from a digest made while it was still on. `nowSec`
+// is the fetch's time; the rows keep only headers, so a line is judged again
+// at the next fetch and not at each draw.
+export function mapSubwayStatus(alerts, lines, nowSec = Math.floor(Date.now() / 1000)) {
+  const live = liveAlerts(alerts, nowSec);
   return lines.map((line) => {
     const ids = LINE_ALIASES[line] ?? [line];
-    const hits = (alerts ?? []).filter((a) => a.routes.some((r) => ids.includes(r)));
+    const hits = live.filter((a) => a.routes.some((r) => ids.includes(r)));
     return {
       line,
       ok: hits.length === 0,
@@ -144,11 +149,15 @@ export const ALERT_STEPS = [
 // so the pill and the order read an alert the same way. The order here differs
 // from the rank's in one place on purpose: a headway or a stop pattern outranks
 // the delay it is phrased alongside, because it says more about the trip.
+// Skipped stops sits ahead of Extra stops: a header that both skips one
+// station and stops at another ("skips DeKalb Av and stops at 36 St") is
+// telling a rider at the skipped station that their train will not come.
 export const STATUS_RULES = [
   { re: SUSPENDED_RE, label: 'Suspended' },
   { re: REROUTE_RE, label: 'Reroute' },
   { re: LOCAL_RE, label: 'Local stops' },
   { re: SKIPPED_RE, label: 'Skipped stops' },
+  { re: EXTRA_RE, label: 'Extra stops' },
   { re: HEADWAY_RE, label: 'Every $1 min' },
   { re: DELAYS_RE, label: 'Delays' },
 ];

@@ -12,7 +12,7 @@ import { fetchTeamSummary, teamFreshS, LEAGUE_PATHS as SPORTS_LEAGUES } from './
 import { fetchPathRealtime, WEDGED_S } from './path.js';
 import { fetchFerryDepartures } from './ferry.js';
 import { fetchSubstackPosts, SUBSTACK_TTL_S } from './posts.js';
-import { fetchIcloudAlbum, icloudFreshS } from './icloud.js';
+import { fetchIcloudAlbum, icloudFreshS, icloudBackupOk } from './icloud.js';
 import { fetchGdriveAlbum } from './gdrive.js';
 import { fetchServiceRows, serviceDigest, mendServiceStatuses, SERVICES, SVC_DEADLINE_MS } from './svcstatus.js';
 import { fetchApod, APOD_TTL_S } from './apod.js';
@@ -226,7 +226,7 @@ const stamped = (digest) =>
     ? { updatedAt: Math.floor(Date.now() / 1000), stale: false, ...digest }
     : digest);
 
-async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0 } = {}) {
+async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0, backupOk } = {}) {
   const cache = caches.default;
   const freshKey = new Request(`${origin}/__cache/fresh/${encodeURIComponent(key)}`);
   const staleKey = new Request(`${origin}/__cache/stale/${encodeURIComponent(key)}`);
@@ -257,9 +257,23 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0 } = {
   // The answer when there is no fresh payload to give: last-good if a backup
   // survives, the error otherwise. Both are no-store, so the next poll reaches
   // the worker and gets the real thing back the moment upstream recovers.
+  //
+  // A route may hand in backupOk(digest, nowMs): whether its backup is still
+  // worth serving at all. Most payloads only grow old, and old is what `stale`
+  // already says, but some go bad: an iCloud album's picture links die twenty
+  // minutes after Apple signs them, so its day-long backup is, for most of that
+  // day, a list of dead links that a 200 would present as an album. A backup
+  // the route refuses is answered as if there were none, the 502, which every
+  // caller already reads as "could not get it" and handles by keeping what it
+  // has. Both ways in come through here: the fetcher's catch below and the
+  // failure backoff's hit. (mend reads the backup too, but only to fill holes
+  // in a fresh partial answer, and no route passes both.)
   const lastGoodOrError = async (detail) => {
     const stale = await cache.match(staleKey);
-    if (stale) return json({ ...(await stale.json()), stale: true }, 200, NO_STORE);
+    if (stale) {
+      const backup = await stale.json();
+      if (!backupOk || backupOk(backup, Date.now())) return json({ ...backup, stale: true }, 200, NO_STORE);
+    }
     return json({ error: 'upstream_failed', detail }, 502, NO_STORE);
   };
   // A fetcher that throws with `notFound` set is saying the upstream answered
@@ -363,6 +377,16 @@ const NJT_FAIL_BACKOFF_S = 60;
 
 // See the /posts/substack route.
 const SUBSTACK_FAIL_BACKOFF_S = 300;
+
+// /icloud/album's failure backoff. fetchIcloudAlbum makes two calls to Apple
+// (three when a partition redirect comes first), each allowed ten seconds, so
+// a stalled Apple costs twenty seconds or more a request, past a board's own
+// fifteen-second fetch timeout, and every board on the album would queue
+// behind it on every poll. Thirty seconds hands Apple
+// one attempt per half minute per colo, and is short beside the links' twenty
+// minutes, so a recovery reaches the boards long before anything they hold
+// has died.
+const ICLOUD_FAIL_BACKOFF_S = 30;
 
 // Per system, because the cards poll at different rates: Subway Status every
 // 2 minutes (180s ≈ 1.5x), while LIRR and Metro-North fetch their banner on
@@ -733,7 +757,11 @@ const handlers = {
         // its in-flight mint, spending two of them for one request.
         const schedule = await getNjtSchedule(env);
         const alerts = await fetchNjtAlerts(env).catch(() => []);
-        return { ...schedule, alerts };
+        // The advisories' own time. The digest's updatedAt is the TIMETABLE's
+        // fetch time (getNjtSchedule refreshes it every 30 minutes, and serves
+        // an older copy when a refresh fails), so it cannot date the banner; the
+        // board ages the banner from this (bannerAlerts in transit-alerts.js).
+        return { ...schedule, alerts, alertsAt: Math.floor(Date.now() / 1000) };
       }, { failBackoffS: NJT_FAIL_BACKOFF_S });
     }
 
@@ -887,8 +915,13 @@ const handlers = {
       const token = url.searchParams.get('token') ?? '';
       if (!/^[A-Za-z0-9]{8,25}$/.test(token)) return json({ error: 'bad_token' }, 400);
       // Not a fixed time: Apple's links die twenty minutes after issue, so the
-      // answer is held only while a board can still use them (icloud.js).
-      return cached(url.origin, `icloud:${token}`, icloudFreshS, () => fetchIcloudAlbum(token));
+      // answer is held only while a board can still use them (icloud.js). For
+      // the same reason the last-good copy is served through an Apple outage
+      // only until its links die (icloudBackupOk).
+      return cached(url.origin, `icloud:${token}`, icloudFreshS, () => fetchIcloudAlbum(token), {
+        backupOk: icloudBackupOk,
+        failBackoffS: ICLOUD_FAIL_BACKOFF_S,
+      });
     }
 
     const alertsMatch = /^\/alerts\/(subway|lirr|mnr)$/.exec(path);

@@ -24,7 +24,7 @@ const OK_BODIES = {
   'changelog.json': [{ date: 'August 18', items: [{ lead: 'A new name', text: 'Now called unsleep.' }] }],
   '/markets': { ...STAMP(), indices: [{ symbol: '^DJI', price: 52376.73 }] },
   'open-meteo': { hourly: { temperature_2m: [70, 71, 69] } },
-  'gdrive': { ...STAMP(), photos: [{ id: 'a' }, { id: 'b' }] },
+  'gdrive': { ...STAMP(), photos: [{ id: 'a', url: 'https://lh3.googleusercontent.com/drive-storage/FAKE1=s2048' }, { id: 'b', url: 'https://lh3.googleusercontent.com/drive-storage/FAKE2=s2048' }] },
   // Links fresh from Apple live twenty minutes; the route hands them out with ten or more left.
   '/icloud/album': { ...STAMP(), photos: [{ url: `https://cvws.icloud-content.com/S/x/1.JPG?o=a&e=${ICLOUD_E}&s=b`, w: 2049, h: 1537 }], expiresAt: ICLOUD_E },
   'amtrak': { ...STAMP(), station: 'New York Penn', departures: [] }, // empty at night is still healthy
@@ -121,8 +121,8 @@ function mockFetch(overrides = {}) {
     if (o?.throw) return Promise.reject(Object.assign(new Error('boom'), { name: o.throw }));
     const status = o?.status ?? 200;
     const body = o && 'body' in o ? o.body : JSON.stringify(bodyFor(url));
-    // The non-JSON answers a probe reads: the chart's and the album's image, by type.
-    const type = o?.type ?? (/cdn\.statcdn\.com|icloud-content\.com/.test(url) ? 'image/jpeg' : 'application/json');
+    // The non-JSON answers a probe reads: the chart's and the albums' images, by type.
+    const type = o?.type ?? (/cdn\.statcdn\.com|icloud-content\.com|googleusercontent\.com/.test(url) ? 'image/jpeg' : 'application/json');
     return Promise.resolve({
       ok: status >= 200 && status < 300,
       status,
@@ -191,9 +191,14 @@ describe('health CHECKS validators', () => {
     expect(byName.icloud({ ...live, expiresAt: now / 1000 - 9 * 60 }, at)).toBe('links expire in -9 min');
   });
 
-  it('gdrive: needs a non-empty photos array', () => {
-    expect(byName.gdrive({ photos: [{}] })).toBe(true);
-    expect(byName.gdrive({ photos: [] })).toBe(false);
+  it('gdrive: photos whose first link is https on Google\'s image host', () => {
+    const live = OK_BODIES.gdrive;
+    expect(byName.gdrive(live)).toBe(true);
+    expect(byName.gdrive({ ...live, photos: [] })).toBe('no photos in the folder');
+    expect(byName.gdrive({})).toBe('no photos in the folder');
+    expect(byName.gdrive({ ...live, photos: [{}] })).toBe('first photo has no url');
+    expect(byName.gdrive({ ...live, photos: [{ url: 'http://lh3.googleusercontent.com/x=s2048' }] })).toBe('photo is not https on googleusercontent.com');
+    expect(byName.gdrive({ ...live, photos: [{ url: 'https://drive.google.com/thumbnail?id=x' }] })).toBe('photo is not https on googleusercontent.com');
   });
   it('amtrak: shape-only (departures may be empty)', () => {
     expect(byName.amtrak({ station: 'NYP', departures: [] })).toBe(true);
@@ -470,6 +475,18 @@ describe('idlescreen aliases (same stacks, separately detachable names)', () => 
     expect(dead.results.find((r) => r.name === 'icloud')).toMatchObject({ ok: false, detail: 'image HTTP 401' });
     const old = await run({ '/icloud/album': { body: JSON.stringify({ ...OK_BODIES['/icloud/album'], updatedAt: Math.floor(Date.now() / 1000) - 16 * 60, stale: true }) } });
     expect(old.results.find((r) => r.name === 'icloud')).toMatchObject({ ok: false, detail: 'stale 16 min old' });
+  });
+
+  // The listing stayed green whatever happened to the pictures it named, so a
+  // Drive folder of dead links would never have paged.
+  it('gdrive: fetches the first picture, and a dead link fails the check', async () => {
+    const m = mockFetch();
+    await runHealthChecks(okEnv(), m, m);
+    expect(m.mock.calls.filter(([url]) => url === OK_BODIES.gdrive.photos[0].url)).toHaveLength(1);
+    const dead = await run({ 'googleusercontent.com': { status: 403 } });
+    expect(dead.results.find((r) => r.name === 'gdrive')).toMatchObject({ ok: false, detail: 'image HTTP 403' });
+    const page = await run({ 'googleusercontent.com': { type: 'text/html; charset=utf-8' } });
+    expect(page.results.find((r) => r.name === 'gdrive')).toMatchObject({ ok: false, detail: 'image answered as text/html' });
   });
 
 
@@ -884,8 +901,8 @@ describe('chart (the Statista card nothing watched through the 2026-11 redesign)
       expect(chart(brief)).toMatchObject({ ok: true, detail: 'ok (stale 90 min)', stale: true });
     });
 
-    it('is one of the two assets any check fetches', () => {
-      expect(CHECKS.filter((c) => c.image).map((c) => c.name)).toEqual(['icloud', 'chart']);
+    it('is one of the three assets any check fetches', () => {
+      expect(CHECKS.filter((c) => c.image).map((c) => c.name)).toEqual(['gdrive', 'icloud', 'chart']);
     });
   });
 });

@@ -36,6 +36,14 @@ describe('mapPhotos', () => {
     expect(vm.photos[0]).toMatchObject({ img: 'https://x/1.jpg', ar: 1.333, title: 'Beach' });
     expect(vm.stale).toBe(false);
   });
+  it('carries each photo\'s own id, which outlives its signed link', () => {
+    const vm = mapPhotos({ photos: [{ id: 'g1', url: 'https://x/1.jpg?e=1', ar: 1, caption: '', date: '' }] });
+    expect(vm.photos[0].id).toBe('g1');
+  });
+  it('leaves the id empty for a digest saved before the worker sent one, so the card falls back to the url', () => {
+    const vm = mapPhotos({ photos: [{ url: 'https://x/1.jpg', ar: 1, caption: '', date: '' }] });
+    expect(vm.photos[0].id).toBe('');
+  });
   it('handles the unconfigured/empty digest', () => {
     expect(mapPhotos({ photos: [] }).photos).toEqual([]);
     expect(mapPhotos(null).photos).toEqual([]);

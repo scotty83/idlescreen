@@ -12,7 +12,7 @@ import {
 } from '../site/js/imageshow.js';
 import { stripData, stripHtml, setStripSourceStale, isStripSourceStale, onStripStaleChange } from '../site/js/ambient.js';
 import { ambientSource } from '../site/js/modes.js';
-import { resolvePhotosManifest, bypassHttpCache, FORCE_SPACING_MS } from '../site/js/photos-manifest.js';
+import { resolvePhotosManifest, bypassHttpCache, FORCE_SPACING_MS, EXPIRY_MARGIN_MS } from '../site/js/photos-manifest.js';
 import { DEMO_VMS, DEMO_NOW_MS } from '../site/demo/fixtures.js';
 
 const MANIFEST = [
@@ -713,6 +713,28 @@ describe('photos screensaver cold-boot — manifest resolution', () => {
     // ...until it too is inside the margin.
     await resolvePhotosManifest({}, { fetchJSON: vi.fn() }, photosMod, { now: now + 10 * 60 * 1000 });
     expect(fetchData).toHaveBeenCalledTimes(2);
+  });
+
+  // The screensaver asks every five minutes but looks on a minute tick, so the
+  // list it is handed can be in use six minutes on. Seven minutes left was
+  // once enough to be handed out; it must not be.
+  it('refetches a list with seven minutes left, and keeps one with nine', async () => {
+    const now = Date.now();
+    const photo = { img: 'https://example.com/ok.jpg' };
+    const fetchData = vi.fn().mockResolvedValue({ photos: [photo], expiresAt: now / 1000 + 20 * 60 });
+    const base = { photoManifest: () => [photo], photoManifestAt: () => now, fetchData };
+    await resolvePhotosManifest({}, {}, { ...base, photoManifestExpires: () => now / 1000 + 9 * 60 }, { now });
+    expect(fetchData).not.toHaveBeenCalled();
+    await resolvePhotosManifest({}, {}, { ...base, photoManifestExpires: () => now / 1000 + 7 * 60 }, { now });
+    expect(fetchData).toHaveBeenCalledTimes(1);
+  });
+
+  // The worker holds an iCloud answer only while its links have ten minutes
+  // left, so the margin must sit under that or no list it serves would pass.
+  it('sits between the screensaver\'s longest wait for an ask and the worker\'s ten-minute promise', () => {
+    expect(EXPIRY_MARGIN_MS).toBe(8 * 60 * 1000);
+    expect(EXPIRY_MARGIN_MS).toBeGreaterThan(6 * 60 * 1000);
+    expect(EXPIRY_MARGIN_MS).toBeLessThan(10 * 60 * 1000);
   });
 
   it('keeps a list with plenty of life left, and one whose source names no expiry', async () => {
