@@ -1,5 +1,14 @@
 [
   {
+    "date": "December 21",
+    "items": [
+      {
+        "lead": "Alerts and photos",
+        "text": "Transit alerts are labelled more accurately and come off the board when they end. Photos no longer reload when nothing has changed."
+      }
+    ]
+  },
+  {
     "date": "December 18",
     "items": [
       {
