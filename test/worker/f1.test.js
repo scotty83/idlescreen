@@ -13,7 +13,7 @@ const call = (path, init, extraEnv = {}) =>
 
 const cacheKey = (kind, key) => new Request(`https://api.test/__cache/${kind}/${encodeURIComponent(key)}`);
 const clearCache = (key) =>
-  Promise.all([caches.default.delete(cacheKey('fresh', key)), caches.default.delete(cacheKey('stale', key))]);
+  Promise.all(['fresh', 'stale', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
 
 describe('mapF1', () => {
   const d = mapF1(nextFx, lastFx, driversFx, teamsFx);

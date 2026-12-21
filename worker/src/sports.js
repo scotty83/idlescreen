@@ -6,9 +6,9 @@
 //
 // Subrequest budget: the Workers Free plan allows 50 per invocation, and
 // fetch, Cache API match and Cache API put each count as one. /sports/team
-// spends at most 8: cached()'s fresh-entry match and its fresh + stale puts
-// (3), the team fetch (1), and 4 in here whichever way the two cached lookups
-// below go (see cachedLiveComp).
+// spends at most 9: cached()'s fresh-entry and failure-backoff matches and its
+// fresh + stale puts (4), the team fetch (1), and 4 in here whichever way the
+// two cached lookups below go (see cachedLiveComp).
 //
 // Every fetch here MUST carry ESPN_UA — ESPN's edge 403s a request without it.
 // See worker/src/espn.js for why the string looks the way it does.
@@ -357,6 +357,23 @@ export async function fetchTeamSummary(lg, id, origin) {
   }).then((teamRes) => {
     if (!teamRes.ok) throw new Error(`espn team ${teamRes.status}`);
     return teamRes.json();
+  }).then((teamJson) => {
+    // A 200 with no team in it is a failure too. Mapped, it was a null row, which
+    // the card reads as no team chosen and answers with its "pick your teams"
+    // prompt, and it took the last good row's place in the backup. So is a team
+    // without the two things a row cannot do without: its name, and the
+    // abbreviation that finds its side of each game. With no game in it either, a
+    // nameless row was kept for the idle quarter hour. A team out of season has no
+    // games and still has both. Checked here, before either reader has the
+    // answer: the schedule lines are digested against this abbreviation and kept
+    // for half an hour, so a bad one let through to them outlived the failure
+    // (cachedSchedLines falls back to the schedule's own when this rejects).
+    const t = teamJson?.team;
+    const named = (s) => typeof s === 'string' && s.trim() !== '';
+    if (!named(t?.abbreviation) || !named(t.shortDisplayName ?? t.displayName)) {
+      throw new Error('espn team: no team in the answer');
+    }
+    return teamJson;
   });
   // The team fetch and the schedule lines are independent, so they overlap.
   // allSettled, not all: a failed team fetch still waits for the schedule work

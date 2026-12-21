@@ -191,6 +191,13 @@ describe('the deploy-worker job in test.yml', () => {
     expect(job).toMatch(/^ {4}if: github\.ref == 'refs\/heads\/main' && github\.event_name == 'push'$/m);
   });
 
+  // A card may need a route the previous worker lacked, so the site must not
+  // publish over a worker deploy that failed.
+  it('the site deploy waits for it', () => {
+    const site = /\n {2}deploy-site:\n([\s\S]*?)(?=\n {2}\S|$)/.exec(yml)?.[1] ?? '';
+    expect(site).toMatch(/^ {4}needs: \[test-site, test-worker, build-docs, deploy-worker\]$/m);
+  });
+
   it('decides through tools/worker-changed.js over the full history, with read-only permissions', () => {
     expect(job).toMatch(/fetch-depth: 0/);
     expect(job).toMatch(/run: node tools\/worker-changed\.js "\$BASE_SHA"/);

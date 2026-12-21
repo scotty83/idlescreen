@@ -37,6 +37,10 @@ const cacheKey = (kind, key) => new Request(`https://api.test/__cache/${kind}/${
 const clearCache = (key) =>
   Promise.all(['fresh', 'stale', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
 
+// The state a route is in once its fresh entry and any failure backoff have run
+// out: the next request asks the upstream, with the last good digest behind it.
+const lapse = (key) => Promise.all(['fresh', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
+
 // /markets keeps a fleet-wide per-symbol quote map underneath its per-watchlist
 // entries (see sharedmap.js). Cleared after every case, so a quote one case
 // fetched can never answer another case's symbol.
@@ -56,10 +60,15 @@ const svcMapKey = new Request('https://api.test/__cache/map/svc%3Arows');
 // /njt/departures keys its entry by the New York service day (see the route).
 const njtKey = () => `njt:${nyDate()}`;
 
-// The least upstream bodies the alerts and bus routes accept as answers: an
-// MTA alerts feed with the header every real one opens with and no alerts
-// (isMtaFeed in alerts.js), and a SIRI delivery with no buses in it.
+// The least upstream bodies these routes accept as answers: an MTA alerts feed
+// with the header every real one opens with and no alerts (isMtaFeed in
+// alerts.js), a SIRI delivery with no buses in it, one PATH station with no
+// trains due, one Amtrak train that never calls at New York, and one Citi Bike
+// station nobody asked for.
 const MTA_EMPTY_FEED = { header: { gtfs_realtime_version: '2.0', incrementality: 'FULL_DATASET', timestamp: 1797827218 }, entity: [] };
+const RIDEPATH_LEAST = { results: [{ consideredStation: 'WTC', destinations: [] }] };
+const AMTRAK_LEAST = { 5: [{ trainNum: '5', trainID: '5-19', provider: 'Amtrak', stations: [{ code: 'CHI' }, { code: 'EMY' }] }] };
+const GBFS_LEAST = { data: { stations: [{ station_id: 'elsewhere' }] } };
 const SIRI_EMPTY = { Siri: { ServiceDelivery: { StopMonitoringDelivery: [{ MonitoredStopVisit: [] }] } } };
 
 // Route-based fetch stub: routes = [{match: RegExp, status, body}], each entry
@@ -171,6 +180,60 @@ describe('cached() response headers', () => {
     expect(dead.headers.get('access-control-allow-origin')).toBe('*');
     expect(stale.headers.get('x-content-type-options')).toBe('nosniff');
     expect(dead.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  // Every route remembers a failure for half a minute (FAIL_BACKOFF_S). News
+  // names no backoff of its own, so it stands for all of those that do not.
+  // Before, last-good went out as a 200 and each poll dialed the dead upstream
+  // again, timeout and all.
+  describe('the default failure backoff', () => {
+    const T = Date.now();
+    const at = (s) => vi.spyOn(Date, 'now').mockReturnValue(T + s * 1000);
+    const down = (times = 9) => stubFetch([{ match: /feeds\.npr\.org/, body: 'down', status: 500, times }]);
+    beforeEach(() => clearCache('news:npr'));
+    afterEach(async () => { vi.restoreAllMocks(); await clearCache('news:npr'); });
+
+    it('asks a dead upstream once inside the window, serving last-good both times', async () => {
+      stubFetch([{ match: /feeds\.npr\.org/, body: rss }]);
+      await call('/news/npr');
+      await lapse('news:npr');
+      const calls = down();
+      for (const s of [0, 29]) {
+        at(s);
+        const res = await call('/news/npr');
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+        expect(await res.json()).toMatchObject({ stale: true, xml: rss });
+      }
+      expect(calls).toHaveLength(1);
+      at(31); // the window has passed: asked again
+      expect((await (await call('/news/npr')).json()).stale).toBe(true);
+      expect(calls).toHaveLength(2);
+    });
+
+    it('asks once with no last-good behind it either, and a recovery is taken after the window', async () => {
+      const calls = down();
+      for (const s of [0, 29]) {
+        at(s);
+        const res = await call('/news/npr');
+        expect(res.status).toBe(502);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+        expect((await res.json()).error).toBe('upstream_failed');
+      }
+      expect(calls).toHaveLength(1);
+      stubFetch([{ match: /feeds\.npr\.org/, body: rss }]);
+      at(31);
+      expect((await (await call('/news/npr')).json()).stale).toBe(false);
+    });
+
+    it('a watchlist of the shared quote map backs off too', async () => {
+      await clearCache('markets:AAPL');
+      const calls = stubFetch([{ match: /yahoo/, body: 'down', status: 500, times: 9 }]);
+      expect((await call('/markets?symbols=aapl')).status).toBe(502);
+      expect((await call('/markets?symbols=aapl')).status).toBe(502);
+      expect(calls).toHaveLength(1);
+      await clearCache('markets:AAPL');
+    });
   });
 
   it('caches a PARTIAL digest only briefly, so a flake cannot linger for the route TTL', async () => {
@@ -746,15 +809,199 @@ describe('/bus/stops', () => {
     expect((await (await call(legs, {}, { MTA_BUS_KEY: 'k' })).json()).stops[0].arrivals).toHaveLength(1);
     const wrap = (d) => ({ Siri: { ServiceDelivery: { StopMonitoringDelivery: d } } });
     for (const junk of [{}, { Siri: {} }, wrap([]), wrap('Server error'), wrap(['Service unavailable']), wrap([{ MonitoredStopVisit: 'none' }])]) {
-      await caches.default.delete(cacheKey('fresh', key)); // the fresh entry lapses
-      stubFetch([{ match: /bustime\.mta\.info/, body: junk }]);
+      await lapse(key);
+      const calls = stubFetch([{ match: /bustime\.mta\.info/, body: junk }]);
       const res = await call(legs, {}, { MTA_BUS_KEY: 'k' });
+      expect(calls).toHaveLength(1);
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.stale).toBe(true);
       expect(body.stops[0].arrivals).toHaveLength(1);
     }
     await clearCache(key);
+  });
+});
+
+describe('a SIRI ErrorCondition at /bus/stops', () => {
+  const key = 'bus:550685:MTABC_QM24';
+  const get = () => call('/bus/stops?legs=550685:MTABC_QM24', {}, { MTA_BUS_KEY: 'sekret-key' });
+  const answer = (delivery) => stubFetch([{ match: /bustime\.mta\.info/, body: { Siri: { ServiceDelivery: { StopMonitoringDelivery: [delivery] } } } }]);
+  // As the server writes it (onebusaway-nyc's StopMonitoringAction).
+  const other = (text) => ({ ErrorCondition: { OtherError: { ErrorText: text }, Description: text } });
+  beforeEach(() => clearCache(key));
+  afterEach(() => clearCache(key));
+
+  it.each([
+    ['access refused', { ErrorCondition: { AccessNotAllowedError: { ErrorText: 'API key is not authorized.' } } }],
+    ['service unavailable', { ErrorCondition: { ServiceNotAvailableError: {} }, MonitoredStopVisit: [] }],
+    ['an error of another kind', other('Unable to complete request.')],
+    ['an error with no text', { ErrorCondition: {} }],
+    ['an empty string for an error', { ErrorCondition: '' }],
+    ['something else that is not an error object', { ErrorCondition: false }],
+  ])('%s is a failure, not a stop with no buses', async (_name, delivery) => {
+    answer(delivery);
+    expect((await get()).status).toBe(502);
+  });
+
+  it.each([
+    ['a stop the MTA does not know', other('No such stop: MTA_550685.')],
+    ['a route it does not know', other('No such route: MTABC_QM24.')],
+    ['nothing to report', { ErrorCondition: { NoInfoForTopicError: {} } }],
+    ['an ordinary quiet stop', { MonitoredStopVisit: [] }],
+    ['a quiet stop that says there is no error', { ErrorCondition: null, MonitoredStopVisit: [] }],
+  ])('%s stays an empty stop: asking again would get the same answer', async (_name, delivery) => {
+    answer(delivery);
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ stale: false, stops: [{ id: '550685', arrivals: [] }] });
+  });
+
+  it('never puts the key in the public error detail', async () => {
+    answer(other('Key sekret-key is over its limit.'));
+    const { detail } = await (await get()).json();
+    expect(detail).toContain('over its limit');
+    expect(detail).not.toContain('sekret-key');
+  });
+});
+
+// A 200 whose body is not the feed. Each of these mapped to an empty answer
+// marked fresh, and took the last good digest's place in the backup.
+describe('a malformed 200 is a failure', () => {
+  const soon = new Date(Date.now() + 3600e3).toISOString();
+  const recent = new Date(Date.now() - 60e3).toISOString();
+  const nypTrain = (updatedAt) => ({
+    trainNum: '171', trainID: '171-20', provider: 'Amtrak', destName: 'Washington', updatedAt,
+    stations: [{ code: 'NYP', status: 'Enroute', dep: soon, schDep: soon }, { code: 'WAS', arr: soon }],
+  });
+  const PATH_GOOD = { results: [{ consideredStation: 'WTC', destinations: [{ label: 'ToNJ', messages: [{ secondsToArrival: '60', headSign: 'Newark', lastUpdated: recent }] }] }] };
+  const GBFS_GOOD = { data: { stations: [{ station_id: '4703', num_bikes_available: 3, is_renting: 1, is_installed: 1 }] } };
+  const CASES = [
+    ['/amtrak/departures', 'amtrak', { 171: [nypTrain(recent)] }, (d) => d.departures, [
+      {}, [], null, { error: 'x' }, { error: { message: 'x' } }, { 171: [] }, { 171: [{ trainNum: '171', stations: [] }] },
+      { 97: [{ ...nypTrain(recent), provider: 'Via' }] }, // another railroad's half alone
+    ]],
+    ['/citibike/status?ids=4703', 'citibike:4703', GBFS_GOOD, (d) => d.stations, [{}, [], null, { data: {} }, { data: { stations: [] } }, { data: { stations: {} } }, { data: { stations: [{}] } }, { data: { stations: [{ num_bikes_available: 3, is_renting: 1 }] } }]],
+    ['/path/realtime', 'path', PATH_GOOD, (d) => Object.keys(d.stations), [{}, [], null, { results: [] }, { results: [{}] }]],
+    ['/sports/team?lg=mlb&id=10', 'sports:mlb:10', { team: { abbreviation: 'NYY', shortDisplayName: 'Yankees' } }, (d) => [d.row.abbr], [
+      {}, [], null, { error: 'x' }, { team: null }, { team: {} }, { team: { id: '10', nextEvent: [] } }, // no games is fine (the good one has none), no name is not
+      { team: { abbreviation: '', shortDisplayName: '' } }, { team: { abbreviation: 'NYY' } },
+    ]],
+  ];
+  const reset = async (key) => { await clearCache(key); await resetTeams('10'); };
+
+  it.each(CASES)('%s keeps the last good digest, stale, and is a 502 without one', async (path, key, good, held, junk) => {
+    await reset(key);
+    stubFetch([{ match: /./, body: good, times: 9 }]);
+    const first = await (await call(path)).json();
+    expect(first.stale).toBe(false);
+    expect(held(first)).toHaveLength(1);
+    for (const body of junk) {
+      await lapse(key);
+      stubFetch([{ match: /./, body, times: 9 }]);
+      const res = await call(path);
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      const d = await res.json();
+      expect(d.stale, JSON.stringify(body)).toBe(true);
+      expect(held(d)).toEqual(held(first));
+      await clearCache(key); // no backup
+      expect((await call(path)).status, JSON.stringify(body)).toBe(502);
+      stubFetch([{ match: /./, body: good, times: 9 }]);
+      await clearCache(key);
+      await call(path); // the backup again, for the next body
+    }
+    await reset(key);
+  });
+
+  describe('Amtraker\'s own clock', () => {
+    beforeEach(() => clearCache('amtrak'));
+    afterEach(() => clearCache('amtrak'));
+    const ago = (min) => new Date(Date.now() - min * 60e3).toISOString();
+    const get = async (body) => {
+      stubFetch([{ match: /amtraker/, body }]);
+      return call('/amtrak/departures');
+    };
+
+    it('dates the digest by the newest Amtrak train', async () => {
+      const newest = ago(3);
+      const body = await (await get({ 171: [nypTrain(newest)], 5: [{ ...nypTrain(ago(40)), trainID: '5-19' }], 97: [{ ...nypTrain(ago(0)), provider: 'Via' }] })).json();
+      expect(body.updatedAt).toBe(Math.floor(Date.parse(newest) / 1000));
+      expect(body.stale).toBe(false);
+    });
+
+    it('a clock past fifteen minutes is a failure, whatever the other railroads say', async () => {
+      const live = { ...nypTrain(ago(0)), trainID: '97-20', provider: 'Brightline' };
+      expect((await get({ 171: [nypTrain(ago(14))], 97: [live] })).status).toBe(200);
+      await clearCache('amtrak');
+      const res = await get({ 171: [nypTrain(ago(16))], 97: [live] });
+      expect(res.status).toBe(502);
+      expect((await res.json()).detail).toContain('feed clock stopped 16 min ago');
+    });
+
+    it.each(['Metrolink', 'VIA', 'brightline', ''])('nor does a railroad this file has never heard of (%j)', async (provider) => {
+      const live = { ...nypTrain(ago(0)), trainID: '97-20', provider };
+      expect((await get({ 171: [nypTrain(ago(20))], 97: [live] })).status).toBe(502);
+    });
+
+    it('a train that names no railroad counts as Amtrak\'s', async () => {
+      const { provider, ...unnamed } = nypTrain(ago(3));
+      expect((await get({ 171: [unnamed] })).status).toBe(200);
+      await clearCache('amtrak');
+      expect((await get({ 171: [{ ...unnamed, updatedAt: ago(20) }] })).status).toBe(502);
+    });
+
+    it('with a digest behind it, a stopped clock is a 200, stale and dated by the feed, that the health check fails past the hour', async () => {
+      const T = Date.now();
+      const clock = Math.floor((T - 3 * 60e3) / 1000);
+      const feed = { 171: [nypTrain(new Date(clock * 1000).toISOString())] };
+      const first = await (await get(feed)).json();
+      expect(first).toMatchObject({ stale: false, updatedAt: clock });
+      const at = vi.spyOn(Date, 'now');
+      try {
+        for (const [min, ok] of [[14, true], [62, false]]) { // 17 and 65 minutes behind
+          at.mockReturnValue(T + min * 60e3);
+          await lapse('amtrak');
+          const res = await get(feed);
+          expect(res.status).toBe(200);
+          expect(await res.json()).toEqual({ ...first, stale: true });
+          const self = async (p) => (p.startsWith('/amtrak') ? call(p) : new Response('', { status: 500 }));
+          const report = await runHealthChecks({ ...env, CODES: mockCodes() }, self);
+          expect(report.results.find((r) => r.name === 'amtrak'), `${min} min on`).toMatchObject({ ok });
+        }
+      } finally {
+        at.mockRestore();
+      }
+    });
+
+    it('a stamp from the future does not keep a stopped feed current', async () => {
+      expect((await get({ 171: [nypTrain(ago(20))], 5: [nypTrain(ago(-60))] })).status).toBe(502);
+    });
+
+    it('a feed with trains and no clock at all still serves, stamped with the fetch', async () => {
+      const body = await (await get({ 171: [nypTrain(null)] })).json();
+      expect(body.departures).toHaveLength(1);
+      expect(Math.abs(body.updatedAt - Date.now() / 1000)).toBeLessThan(5);
+    });
+
+    it('no train at New York in a feed that has others is an empty board, not a failure', async () => {
+      const res = await get(AMTRAK_LEAST);
+      expect(res.status).toBe(200);
+      expect((await res.json()).departures).toEqual([]);
+    });
+
+    it('the amtrak health check fails on an empty body and on a stopped feed', async () => {
+      const verdict = async (body) => {
+        await clearCache('amtrak');
+        stubFetch([{ match: /amtraker/, body }]);
+        // Only this route is asked for real: the others' failures would stay
+        // behind as backoff entries for later cases to trip over.
+        const self = async (p) => (p.startsWith('/amtrak') ? call(p) : new Response('', { status: 500 }));
+        const report = await runHealthChecks({ ...env, CODES: mockCodes() }, self);
+        return report.results.find((r) => r.name === 'amtrak');
+      };
+      expect(await verdict({ 171: [nypTrain(recent)] })).toMatchObject({ ok: true });
+      expect(await verdict({})).toMatchObject({ ok: false, detail: 'HTTP 502' });
+      expect(await verdict({ 171: [nypTrain(ago(20))] })).toMatchObject({ ok: false, detail: 'HTTP 502' });
+    });
   });
 });
 
@@ -1080,8 +1327,8 @@ describe('/sports/team live scores', () => {
   // Workers Free allows 50 subrequests per invocation, and every fetch, Cache
   // API match and put counts. The per-league digest adds a match and a put to
   // the scoreboard path, so sports.js takes it only when the schedule lines
-  // came from cache; either way one /sports/team call stays at the 8 it cost
-  // before the digest existed.
+  // came from cache; either way one /sports/team call costs no more than the 9
+  // it would without the digest.
   describe('subrequest budget', () => {
     const cacheProto = Object.getPrototypeOf(caches.default);
     let spies = [];
@@ -1091,7 +1338,7 @@ describe('/sports/team live scores', () => {
     };
     afterEach(() => spies.forEach((s) => s.mockRestore()));
 
-    it('spends at most 8 when the schedule lines miss (scoreboard fetched bare)', async () => {
+    it('spends at most 9 when the schedule lines miss (scoreboard fetched bare)', async () => {
       await resetTeams('10');
       const calls = stubFetch([
         { match: /teams\/10$/, body: TEAM_LIVE },
@@ -1100,14 +1347,14 @@ describe('/sports/team live scores', () => {
       ]);
       const spent = countSubrequests(calls);
       expect((await (await call('/sports/team?lg=mlb&id=10')).json()).row.line).toBe('3-2 vs MIN · Mid 5th');
-      expect(spent()).toBeLessThanOrEqual(8);
+      expect(spent()).toBeLessThanOrEqual(9);
       spies.forEach((s) => s.mockRestore());
       // This call neither read nor wrote the digest.
       expect(await caches.default.match(sportsKey('sb/mlb'))).toBeFalsy();
       await resetTeams('10');
     });
 
-    it('spends at most 8 when the schedule lines hit and the digest misses', async () => {
+    it('spends at most 9 when the schedule lines hit and the digest misses', async () => {
       await resetTeams('10');
       await seedSched('10');
       const calls = stubFetch([
@@ -1116,7 +1363,7 @@ describe('/sports/team live scores', () => {
       ]);
       const spent = countSubrequests(calls);
       expect((await (await call('/sports/team?lg=mlb&id=10')).json()).row.line).toBe('3-2 vs MIN · Mid 5th');
-      expect(spent()).toBeLessThanOrEqual(8);
+      expect(spent()).toBeLessThanOrEqual(9);
       spies.forEach((s) => s.mockRestore());
       expect(await caches.default.match(sportsKey('sb/mlb'))).toBeTruthy();
       await resetTeams('10');
@@ -1171,6 +1418,23 @@ describe('/sports/team team and schedule in parallel', () => {
 
     // Digested against the schedule's own team, so the next call reads it
     // back instead of downloading the schedule again (no stub for it now).
+    stubFetch([{ match: /teams\/10$/, body: TEAM }]);
+    const { row } = await fetchTeamSummary('mlb', '10', 'https://api.test');
+    expect(row.lastLine).toBe('W 5-2 vs TOR · Final');
+    await resetTeams('10');
+  });
+
+  // The schedule lines are digested against the team's abbreviation and kept
+  // half an hour. A blank one let through to them made every game read from the
+  // wrong side, and that outlived the bad answer: so the team is checked before
+  // the schedule reads it, and the schedule falls back to its own.
+  it('a team answer with a blank abbreviation does not poison the cached schedule lines', async () => {
+    await resetTeams('10');
+    stubFetch([
+      { match: /teams\/10$/, body: { team: { ...TEAM.team, abbreviation: ' ' } } },
+      { match: /teams\/10\/schedule$/, body: SCHED },
+    ]);
+    await expect(fetchTeamSummary('mlb', '10', 'https://api.test')).rejects.toThrow('no team in the answer');
     stubFetch([{ match: /teams\/10$/, body: TEAM }]);
     const { row } = await fetchTeamSummary('mlb', '10', 'https://api.test');
     expect(row.lastLine).toBe('W 5-2 vs TOR · Final');
@@ -1777,7 +2041,7 @@ describe('/markets', () => {
     put.mockRestore();
     expect(res.status).toBe(200);
     expect(calls).toHaveLength(40);
-    expect(spent).toBe(45);
+    expect(spent).toBe(46);
     expect(spent).toBeLessThan(50);
     await clearCache(key);
   });
@@ -3749,7 +4013,7 @@ describe('/services/status route', () => {
       expect(digest.services).toHaveLength(11);
       expect(digest.partial).toBeUndefined();
       expect(calls).toHaveLength(40);
-      expect(spent).toBe(45);
+      expect(spent).toBe(46);
       expect(spent).toBeLessThan(50);
     });
 
@@ -3765,7 +4029,7 @@ describe('/services/status route', () => {
       expect(digest.partial).toBe(true);
       expect(digest.services.find((s) => s.id === 'm365').state).toBe('minor');
       expect(calls).toHaveLength(40);
-      expect(spent).toBe(45); // the stale put becomes the mend's stale match
+      expect(spent).toBe(46); // the stale put becomes the mend's stale match
     });
   });
 
@@ -4054,17 +4318,17 @@ describe('every feed route carries the digest envelope', () => {
 
   const ROUTES = [
     ['/markets?symbols=aapl', 'markets:AAPL', any(YAHOO), {}],
-    ['/path/realtime', 'path', any({}), {}],
+    ['/path/realtime', 'path', any(RIDEPATH_LEAST), {}],
     ['/ferry/departures', 'ferry2', ferryUpstream(FERRY), {}],
     ['/posts/substack?pub=acx', 'sub:acx', any([]), {}],
     ['/services/status?ids=zoom', 'svc:zoom', any(STATUSPAGE), {}],
     ['/golf', 'golf', any({}), {}],
     ['/tennis', 'tennis', any({}), {}],
     ['/f1', 'f1', any({}), {}],
-    ['/amtrak/departures', 'amtrak', any({}), {}],
+    ['/amtrak/departures', 'amtrak', any(AMTRAK_LEAST), {}],
     ['/chart', 'chart', any(STATISTA), {}],
     ['/apod', 'apod', any(APOD_FEED), {}],
-    ['/citibike/status?ids=4703', 'citibike:4703', any({}), {}],
+    ['/citibike/status?ids=4703', 'citibike:4703', any(GBFS_LEAST), {}],
     ['/tfl/status', 'tfl', any([]), {}],
     ['/gdrive/album?folder=testfolder123', 'gdrive:testfolder123', any({ files: [] }), { GDRIVE_KEY: 'k' }],
     ['/icloud/album?token=B0dGe1KmGE7CVj', 'icloud:B0dGe1KmGE7CVj', any({}), {}],
@@ -4118,9 +4382,9 @@ describe('route TTLs sit above the card poll interval', () => {
 
   const TTLS = [
     // [path, cache key, upstream, env, TTL] — poller and its refreshMs alongside
-    ['/amtrak/departures', 'amtrak', any({}), {}, 90], // amtrak.js 60s
+    ['/amtrak/departures', 'amtrak', any(AMTRAK_LEAST), {}, 90], // amtrak.js 60s
     ['/ferry/departures', 'ferry2', ferryUpstream(FERRY), {}, 90], // ferry.js 60s
-    ['/path/realtime', 'path', any({}), {}, 90], // path.js 60s
+    ['/path/realtime', 'path', any(RIDEPATH_LEAST), {}, 90], // path.js 60s
     // markets.js 5 min. A quote that cannot say its market is closed is judged
     // trading: 240s, UNDER the poll on purpose. See 'quote freshness by trading'.
     ['/markets?symbols=aapl', 'markets:AAPL', any(YAHOO), {}, 240],
@@ -4344,14 +4608,14 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
   ];
   // The rail departure routes hold their feeds under keys of their own and
   // answer with no envelope (see rail.js): a slim feed with nothing running and
-  // a clock of now is a quiet, live board. TrainTime is left to fail, which
-  // the LIRR route tolerates.
+  // a clock of now is a quiet, live board. TrainTime answers with no trains:
+  // left to fail, it would leave the board standing and its check red.
   const RAIL_KEYS = ['lirr:feed', 'mnr:feed', 'lirr:tt:NYK'];
   const railKey = (key) => new Request(`${SELF_ORIGIN}/__cache/rail/${encodeURIComponent(key)}`);
   const railFailKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fail/rail-${encodeURIComponent(key)}`);
-  const seedRailFeeds = () => Promise.all(['lirr:feed', 'mnr:feed'].map((key) => caches.default.put(
+  const seedRailFeeds = () => Promise.all(RAIL_KEYS.map((key) => caches.default.put(
     railKey(key),
-    new Response(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), trips: [] }), {
+    new Response(JSON.stringify(key.startsWith('lirr:tt') ? [] : { timestamp: Math.floor(Date.now() / 1000), trips: [] }), {
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=300', 'X-Fresh-Until': String(Date.now() + 300000) },
     }),
   )));
@@ -4368,7 +4632,7 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
   )), seedRailFeeds()]);
   // The seeds are this describe's alone; anything left behind would quietly
   // green another file's report. So is the failure backoff a red run opens on
-  // the routes that keep one (Substack's lasts five minutes).
+  // every route (Substack's lasts five minutes).
   const failKey = (key) => new Request(`${SELF_ORIGIN}/__cache/fail/${encodeURIComponent(key)}`);
   afterEach(() => Promise.all([
     ...GREEN_FEEDS.flatMap(([key]) => [caches.default.delete(feedKey(key)), caches.default.delete(failKey(key))]),

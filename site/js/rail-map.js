@@ -185,7 +185,11 @@ export function mapTrainTime(perOrigin, cfgLirr, nowSec, stations = [], cut = ne
 export const trainTimeArrivals = (r) => (Array.isArray(r) ? r : Array.isArray(r?.arrivals) ? r.arrivals : []);
 
 // The LIRR card's whole view-model from its inputs:
-//   decoded    the official GTFS-RT feed, as decodeGtfsRt gives it
+//   decoded    the official GTFS-RT feed, as decodeGtfsRt gives it, or null when
+//              it could not be had: the board is then TrainTime's alone, and one
+//              without `viaTraintime` means TrainTime had no trains either, which
+//              is for the caller to refuse (an empty board would look like a
+//              quiet one)
 //   perOrigin  TrainTime per active terminal, [{ key, arrivals }]: track
 //              enrichment always, the full fallback board when the official
 //              feed is wedged. A terminal whose fetch failed has an empty list
@@ -199,19 +203,20 @@ export function lirrBoard({ decoded, perOrigin, stations, cfg, nowSec }) {
   const names = Object.fromEntries(stations.map((s) => [s.id, s.name]));
   // `cut` feeds the TrainTime merge below and stays out of the vm, which is
   // what the runtime caches.
-  const { cut, ...vm } = mapLirr(decoded, trackJson.length ? trackJson : null, cfg, nowSec, names);
+  const { cut, ...vm } = mapLirr(decoded ?? { trips: [] }, trackJson.length ? trackJson : null, cfg, nowSec, names);
   vm.destName = (cfg.dest && names[cfg.dest]) || null;
   // A 200 response can still carry a wedged feed (2026-07-18: the LIRR origin
   // served a 19h-old snapshot all day — every departure in the past, board
   // blank but looking fresh). Prefer a live TrainTime board over a dead one;
-  // otherwise surface the wedge through the standard stale idiom.
-  const wedged = Boolean(decoded.timestamp && nowSec - decoded.timestamp > WEDGED_FEED_S);
+  // otherwise surface the wedge through the standard stale idiom. A feed that
+  // could not be fetched at all is no better than a dead one.
+  const wedged = !decoded || Boolean(decoded.timestamp && nowSec - decoded.timestamp > WEDGED_FEED_S);
   if (wedged) {
     const fallback = mapTrainTime(perOrigin, cfg, nowSec, stations);
     if (fallback.departures.length) {
       vm.departures = fallback.departures;
       vm.viaTraintime = true;
-    } else {
+    } else if (decoded) {
       vm.stale = true;
       vm.updatedAt = decoded.timestamp;
     }

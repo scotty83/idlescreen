@@ -76,6 +76,14 @@ describe('lirrBoard', () => {
     expect(dead.viaTraintime).toBeUndefined();
   });
 
+  it('no feed at all is TrainTime\'s board, and without `viaTraintime` when it has no trains', () => {
+    const none = (perOrigin) => lirrBoard({ decoded: null, perOrigin, stations, cfg: { origin: 'penn', dest: '102' }, nowSec: NOW });
+    expect(none(tt)).toEqual(board(20 * 60));
+    expect(none(tt).viaTraintime).toBe(true);
+    // The caller refuses this one: nothing in it says how old it is.
+    expect(none([{ key: 'penn', arrivals: [] }])).toEqual({ departures: [], destName: 'Jamaica' });
+  });
+
   it('a feed with no clock is never read as wedged', () => {
     const vm = lirrBoard({ decoded: { timestamp: null, trips: [pennTrip('100', 300)] }, perOrigin: [], stations, cfg: { origin: 'penn', dest: '102' }, nowSec: NOW });
     expect(vm.stale).toBeUndefined();

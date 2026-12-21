@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { mapNjt, fetchData as fetchNjt } from '../site/js/widgets/njt.js';
 import { mapHistory } from '../site/js/widgets/history.js';
 import { quoteOfDay, quoteFit, pickQuote } from '../site/js/widgets/quote.js';
 import { mapMarkets } from '../site/js/widgets/markets.js';
-import { mapBus } from '../site/js/widgets/bus.js';
+import { mapBus, fetchData as fetchBus } from '../site/js/widgets/bus.js';
+import { fetchJSON } from '../site/js/net.js';
 import { fitViewport, narrowViewportToGlass } from '../site/js/util.js';
 import { mapSiriStop } from '../worker/src/bus.js';
 import { mapYahooChart } from '../worker/src/markets.js';
@@ -282,6 +283,27 @@ describe('mapBus (page side)', () => {
   });
   it('flags the unconfigured state', () => {
     expect(mapBus({ error: 'bus_not_configured' }, 0).configured).toBe(false);
+  });
+});
+
+// Any 503 used to read as a missing key, which replaced the saved arrivals with
+// a line about the server and counted as a good refresh.
+describe('a failed bus fetch', () => {
+  const cfg = { bus: { legs: [{ route: 'QM24', dir: 0, stopId: '550789', lineRef: 'MTABC_QM24', stopName: 'Madison Av' }] } };
+  const answering = (status, body) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })));
+    return fetchBus(cfg, { fetchJSON });
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('says the key is missing only when the worker says so', async () => {
+    expect(await answering(503, '{"error":"bus_not_configured"}')).toEqual({ configured: false, stops: [] });
+  });
+
+  it('is an outage for every other failure, so the card keeps its arrivals and backs off', async () => {
+    await expect(answering(503, '<html>Service Unavailable</html>')).rejects.toMatchObject({ status: 503 });
+    await expect(answering(503, '{"error":"code_service_unavailable"}')).rejects.toMatchObject({ status: 503 });
+    await expect(answering(502, '{"error":"upstream_unavailable"}')).rejects.toMatchObject({ status: 502 });
   });
 });
 

@@ -34,8 +34,9 @@ function wireSource(src) {
     status.className = 'hint';
     try {
       const res = await fetch(`${WORKER_URL}${path}${encodeURIComponent(id)}`);
-      if (res.status === 503) { fail('The server needs a Google Drive key (GDRIVE_KEY). Ask whoever runs it.'); return; }
       const digest = await res.json();
+      // The worker's own word for it, not the bare 503 an outage can also give.
+      if (digest?.error === 'gdrive_not_configured') { fail('The server needs a Google Drive key (GDRIVE_KEY). Ask whoever runs it.'); return; }
       if (!digest.photos?.length) throw new Error('empty');
       valid[src] = id;
       status.textContent = `✓ Found ${digest.photos.length} photo${digest.photos.length > 1 ? 's' : ''}.`;

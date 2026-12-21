@@ -34,6 +34,7 @@ import { setStripSourceStale } from './ambient.js';
 import { reportWidgetHealth } from './fleet.js';
 import { setExpandSource } from './expand.js';
 import { clearImageCard } from './imageshow.js';
+import { freshEnough } from './runplan.js';
 
 // The record main.js keeps for each running card. `draw(vm)` paints a payload
 // onto the card and answers whether it drew (drawCard). `good` is the last
@@ -87,15 +88,21 @@ export function drawCard(card, mod, vm, cfg, ctx = {}) {
 
 const isMarkedStale = (card) => card.classList.contains('is-stale');
 
+// Has the card gone too long without a fetch for what it shows to pass as
+// current? More than two refresh periods, so a fetch that is merely a little
+// late does not count. A daily card's content turns over with the local date
+// and not with its period (runplan.js freshEnough), so for it: not today's.
+const isOverdue = ({ mod: { meta }, fetchedAt }) => (meta.daily
+  ? !freshEnough({ fetchedAt, now: Date.now(), daily: true })
+  : Date.now() - fetchedAt > 2 * meta.refreshMs);
+
 // Is a redraw of what the card already has a draw of old data? Marked stale,
-// yes. And a countdown card (meta.tick) whose last fetch is more than two
-// refresh periods back, whatever its mark says: the mark is only as recent as
-// the last run, and a card that sat out the screensaver (or a board that slept)
-// had none. The mark itself stays the next fetch's to set. Asked by every
-// redraw that is not a fetch (repaintCard, tickCard), so the return's draw and
-// the minute ticks after it agree until that fetch settles.
-const holdsOldData = ({ card, mod, fetchedAt }) => isMarkedStale(card)
-  || (Boolean(mod.meta.tick) && Date.now() - fetchedAt > 2 * mod.meta.refreshMs);
+// yes. And overdue, whatever its mark says: the mark is only as recent as the
+// last run, and a card that sat out the screensaver (or a board that slept) had
+// none. Asked by every redraw that is not a fetch (repaintCard, which also puts
+// the mark on, and tickCard), so the return's draw and the minute ticks after
+// it agree until the next fetch settles.
+const holdsOldData = (runner) => isMarkedStale(runner.card) || isOverdue(runner);
 
 // Set the card's freshness mark: stale under `at` (the payload's own time, in
 // seconds; none dims the card without a stamp), or fresh. On most cards the
@@ -212,6 +219,16 @@ export function restoreCard(runner) {
   reportWidgetHealth(runner.mod.meta.id, 'render');
 }
 
+// The last good payload this card has, handed to its next fetch (main.js) for a
+// widget that must keep part of it when only part of its answer arrives: the
+// one a fetch-only run held, else the one that last drew, which after a reload
+// is the saved one the boot restore put up. Both belong to the config the board
+// is on, since a config change reloads and the restore reads only a cache
+// fetched for this setting. Null on a card that has none.
+export function lastPayload(runner) {
+  return (runner.held ?? runner.good)?.data ?? null;
+}
+
 // The fetch threw. The card keeps what it shows, dimmed under that payload's age.
 // The caller rethrows, so the scheduler backs off.
 //
@@ -283,15 +300,22 @@ export function fetchSettled(runner, vm, work) {
 // to its good payload, and so does the cache, which the held one had to be
 // written to for the strip's sake. Answers whether there was anything to paint.
 //
-// The freshness mark is already right (the runs behind the screensaver kept it
-// current), so the draw is told the mark the card has. A countdown card that
-// did NOT run behind the screensaver is the exception: its mark is from before,
-// and hours may have passed. Its draws are told the data is old until the fetch
-// that follows the return settles (holdsOldData), so it shows only what it can
-// recount. A card with nothing to paint keeps its status body as it stands:
-// still waiting, or failed as of its last attempt.
+// The freshness mark of a card that ran behind the screensaver is already right
+// (those runs kept it current), so the draw is told the mark the card has. One
+// that did NOT run is the exception: its mark is from before, and hours may
+// have passed, while the fetch that would say so waits up to twenty seconds and
+// its slot (runplan.js createResume). So an overdue card is marked here as a
+// failed fetch would mark it, dimmed under its payload's own time, and the next
+// fetch that settles clears it: "Good Service" from last evening must not stand
+// as this morning's. The strip and the health vector are left to that fetch,
+// as at boot, since nothing has failed.
+// A card with nothing to paint keeps its status body as it stands: still
+// waiting, or failed as of its last attempt.
 export function repaintCard(runner) {
   const entry = [runner.held, runner.good].find((e) => e?.data != null) ?? loadCache(runner.mod.meta.id, runner.fp);
+  // Marked while the card still counts as withheld, so the stamp's line on a
+  // two-wide card is there before the body is fitted, and it is drawn once.
+  if (entry?.data && isOverdue(runner)) setMark(runner, true, cacheAgeOf(entry));
   runner.withheld = false;
   runner.held = null;
   if (!entry?.data) return false;

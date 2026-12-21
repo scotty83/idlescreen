@@ -8,7 +8,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
-  createSelfReload, ACTIVE_MS, HOLD_RECHECK_MS, PROBE_RETRY_MS, ACTIVITY_EVENTS,
+  createSelfReload, msUntilNightlyReload, NIGHTLY_SPREAD_MS,
+  ACTIVE_MS, HOLD_RECHECK_MS, PROBE_RETRY_MS, ACTIVITY_EVENTS,
 } from '../site/js/selfreload.js';
 
 const MIN = 60 * 1000;
@@ -201,13 +202,39 @@ describe('createSelfReload', () => {
   });
 });
 
+// Every board used to reload at 04:00:00 local, and so to boot together too.
+describe('the nightly reload', () => {
+  const landsAt = (now, seed) => new Date(now.getTime() + msUntilNightlyReload({ now, random: () => seed }));
+
+  it('lands in the half hour from 4 AM, at a different moment on each board', () => {
+    const evening = new Date(2026, 11, 21, 22, 15);
+    const four = new Date(2026, 11, 22, 4, 0, 0).getTime();
+    expect(landsAt(evening, 0).getTime()).toBe(four);
+    expect(landsAt(evening, 0.5).getTime()).toBe(four + 15 * MIN);
+    expect(landsAt(evening, 0.2).getTime()).not.toBe(landsAt(evening, 0.8).getTime());
+    expect(landsAt(evening, 0.999999).getTime()).toBeLessThan(four + NIGHTLY_SPREAD_MS);
+    expect(NIGHTLY_SPREAD_MS).toBe(30 * MIN);
+  });
+
+  it('is tonight\'s for a board started after midnight', () => {
+    expect(landsAt(new Date(2026, 11, 22, 1, 0), 0.5)).toEqual(new Date(2026, 11, 22, 4, 15));
+  });
+
+  it('does not come round again the same night, for a page it has just brought up', () => {
+    for (const booted of [new Date(2026, 11, 22, 4, 0, 0), new Date(2026, 11, 22, 4, 12)]) {
+      expect(landsAt(booted, 0.5)).toEqual(new Date(2026, 11, 23, 4, 15));
+    }
+  });
+});
+
 describe('main.js sends both of its reloads through selfreload.js', () => {
   it('keeps no direct location.reload() in startSelfHealing but the watchdog', async () => {
     const { readFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
     const main = readFileSync(resolve(process.cwd(), 'site/js/main.js'), 'utf8');
     const healing = main.slice(main.indexOf('function startSelfHealing'), main.indexOf('function startRuntime'));
-    expect(healing).toMatch(/setTimeout\(\(\) => selfReload\.request\(\), next4 - now\)/);
+    expect(healing).toMatch(/setTimeout\(\(\) => selfReload\.request\(\), msUntilNightlyReload\(\)\)/);
+    expect(healing).toMatch(/cancels\.push\(\(\) => clearTimeout\(nightly\)\)/);
     expect(healing).toMatch(/v\.version !== bootVersion\) selfReload\.request\(\)/);
     // The watchdog is the one reload left direct here.
     expect(healing.match(/location\.reload\(\)/g)).toHaveLength(1);

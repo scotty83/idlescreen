@@ -7,15 +7,18 @@
  * main.js only decides when a run happens and hands the outcome over.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { installLocalStorage } from './stubs/localstorage.js';
 import { buildCard, cardStatus, setCardConfigSource } from '../site/js/card.js';
-import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, repaintCard, tickCard, tickCards, settingOf } from '../site/js/cardrun.js';
+import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, lastPayload, repaintCard, tickCard, tickCards, settingOf } from '../site/js/cardrun.js';
 import { saveCache, loadCache, forgetCacheWrites, cacheFingerprint } from '../site/js/store.js';
 import { initExpand, setExpandSource, isExpandOpen, closeExpand } from '../site/js/expand.js';
 import { renderImageCard } from '../site/js/imageshow.js';
 import { isStripSourceStale, setStripSourceStale } from '../site/js/ambient.js';
 import { healthVector, resetWidgetHealth } from '../site/js/fleet.js';
 import { schedule } from '../site/js/scheduler.js';
+import { createResume } from '../site/js/runplan.js';
 
 // A strip source, so the strip's side of each outcome is visible too. Its
 // renderer draws `text`, and on a payload of the wrong shape writes half a
@@ -181,6 +184,43 @@ describe('cardrun', () => {
       expect(isStripSourceStale('lirr')).toBe(true);
       expect(stale(card)).toBe(true);
       expect(body.textContent).toBe('8:01 8:15'); // what it showed, untouched
+    });
+  });
+
+  // What main.js hands the next fetch, for a widget that must keep part of it.
+  describe('lastPayload', () => {
+    it('is null on a card with nothing, then the payload it last drew', () => {
+      const { runner } = setup();
+      expect(lastPayload(runner)).toBeNull();
+      fetchSettled(runner, GOOD, 'render');
+      expect(lastPayload(runner)).toBe(GOOD);
+      fetchSettled(runner, BROKEN, 'render'); // did not draw, so it is not the last good one
+      expect(lastPayload(runner)).toBe(GOOD);
+      fetchFailed(runner);
+      expect(lastPayload(runner)).toBe(GOOD);
+    });
+
+    it('is the newer one a fetch behind the screensaver held', () => {
+      const { runner } = setup();
+      fetchSettled(runner, GOOD, 'render');
+      fetchSettled(runner, NEWER, 'fetch');
+      expect(lastPayload(runner)).toBe(NEWER);
+    });
+
+    it('is the saved one after a reload, but not one fetched for another setting', () => {
+      const here = cacheFingerprint({ lat: 1, lon: 2 });
+      fetchSettled(setup({ fp: here }).runner, GOOD, 'render');
+      const reloaded = setup({ fp: here }).runner;
+      restoreCard(reloaded);
+      expect(lastPayload(reloaded)).toEqual(GOOD);
+      const moved = setup({ fp: cacheFingerprint({ lat: 3, lon: 4 }) }).runner;
+      restoreCard(moved);
+      expect(lastPayload(moved)).toBeNull();
+    });
+
+    it('is handed to every fetch in main.js', () => {
+      const main = readFileSync(resolve(process.cwd(), 'site/js/main.js'), 'utf8');
+      expect(main).toMatch(/mod\.fetchData\(cfg, net, \{ last: lastPayload\(runner\) \}\)/);
     });
   });
 
@@ -630,7 +670,7 @@ describe('cardrun', () => {
       runner.fetchedAt = Date.now() - 8 * 3600 * 1000;
       expect(repaintCard(runner)).toBe(true);
       expect(body.textContent).toBe('old');
-      expect(stale(card)).toBe(false); // the mark is the fetch's to set
+      expect(stale(card)).toBe(true); // and says so, until the fetch settles
     });
 
     it('keeps it old on the minute ticks after that, until the fetch settles', () => {
@@ -642,8 +682,9 @@ describe('cardrun', () => {
       tickCard(runner);
       tickCard(runner);
       expect(body.textContent).toBe('old');
-      expect(stale(card)).toBe(false);
+      expect(stale(card)).toBe(true);
       fetchSettled(runner, { rows: [] }, 'render');
+      expect(stale(card)).toBe(false);
       expect(body.textContent).toBe('fresh');
       tickCard(runner);
       expect(body.textContent).toBe('fresh');
@@ -725,6 +766,97 @@ describe('cardrun', () => {
       fetchSettled(runner, GOOD, 'render');
       await new Promise((r) => setTimeout(r, 0));
       expect(body.textContent).toBe('8:01 8:15');
+    });
+  });
+
+  // A schedule window opens in the morning on a board that has shown its
+  // screensaver all night: the real repaint under the real return, whose
+  // fetches wait. The card must not pass last evening's answer off as current
+  // for the length of that wait.
+  describe('a scheduled return', () => {
+    const MIN = 60_000;
+    const EVENING = new Date(2026, 11, 20, 18, 0).getTime();
+    const MORNING = new Date(2026, 11, 21, 8, 0).getTime();
+    beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(EVENING); });
+    afterEach(() => vi.useRealTimers());
+
+    // One card on its own schedule, which last fetched at `fetched` and sat out
+    // the screensaver from then until `back`.
+    async function overnight({ meta = {}, fetched = EVENING, back = MORNING, answer = async () => ({ rows: ['Delays'] }), wide = false } = {}) {
+      vi.setSystemTime(fetched);
+      const draws = [];
+      const widget = {
+        meta: { id: 'subway', title: 'Subway Status', noun: 'status', refreshMs: 2 * MIN, ...meta },
+        render(body, vm, _cfg, { stale: old }) { draws.push(old); body.textContent = vm.rows.join(' '); if (wide) body.dataset.fit = 'measured'; },
+      };
+      const { card, runner, body } = setup({ widget });
+      if (wide) card.dataset.w = '2';
+      fetchSettled(runner, { rows: ['Good Service'] }, 'render');
+      runner.withheld = true;
+      vi.setSystemTime(back);
+      draws.length = 0;
+      const cancel = schedule(async () => {
+        let vm;
+        try { vm = await answer(); } catch (err) { fetchFailed(runner); throw err; }
+        fetchSettled(runner, vm, 'render');
+      }, 60 * MIN, { jitter: 0, startDelayMs: 60 * MIN });
+      runner.runSoon = cancel.runSoon;
+      const resumer = createResume({ repaint: repaintCard, stepMs: 120, maxMs: 1800, offset: () => 15_000, target: new EventTarget() });
+      resumer.resume([runner]);
+      return { card, body, draws, stamp: card.querySelector('.card__stamp'), done: () => { cancel(); resumer.cancel(); } };
+    }
+
+    it('shows last evening\'s answer at once, dimmed under its own time, until the refresh succeeds', async () => {
+      const b = await overnight();
+      expect(b.body.textContent).toBe('Good Service');
+      expect(stale(b.card)).toBe(true);
+      expect(b.stamp.hidden).toBe(false);
+      expect(b.stamp.textContent).toBe('as of Sun 6:00 PM');
+      expect(b.draws).toEqual([true]);
+      expect(healthVector()).toBe(''); // nothing has failed
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(stale(b.card)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(b.body.textContent).toBe('Delays');
+      expect(stale(b.card)).toBe(false);
+      expect(b.stamp.hidden).toBe(true);
+      b.done();
+    });
+
+    it('stays under that time when the refresh fails', async () => {
+      const b = await overnight({ answer: async () => { throw new Error('offline'); } });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(b.body.textContent).toBe('Good Service');
+      expect(b.stamp.textContent).toBe('as of Sun 6:00 PM');
+      expect(healthVector()).toBe('subway=error');
+      b.done();
+    });
+
+    it('leaves a payload inside its interval, or a little past it, as it was', async () => {
+      for (const minutes of [1, 3]) {
+        const b = await overnight({ back: EVENING + minutes * MIN });
+        expect(stale(b.card), `${minutes} min`).toBe(false);
+        expect(b.stamp.hidden).toBe(true);
+        expect(b.draws).toEqual([false]);
+        b.done();
+      }
+    });
+
+    it('holds a daily card to its date, not to its 24 hours', async () => {
+      const daily = { id: 'wotd', daily: true, refreshMs: 24 * 60 * MIN };
+      const yesterday = await overnight({ meta: daily });
+      expect(stale(yesterday.card)).toBe(true);
+      yesterday.done();
+      const today = await overnight({ meta: daily, fetched: MORNING - 7 * 60 * MIN });
+      expect(stale(today.card)).toBe(false);
+      today.done();
+    });
+
+    it('draws a two-wide card once, with its stamp line already in place', async () => {
+      const b = await overnight({ wide: true });
+      expect(b.stamp.hidden).toBe(false);
+      expect(b.draws).toEqual([true]);
+      b.done();
     });
   });
 

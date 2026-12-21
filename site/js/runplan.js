@@ -14,6 +14,7 @@
 // runtime loop had no coverage at all. main.js does what these answers say.
 
 import { STRIP_SOURCES } from './ambient.js';
+import { touchEndsWait } from './scheduler.js';
 
 // One run's work, given the screen:
 //
@@ -66,10 +67,71 @@ export function freshEnough({ fetchedAt, now, refreshMs, daily = false }) {
 // a morning return from an overnight screensaver is every card going stale at
 // once, the same herd of ~20 requests that boot spreads out on gen1's
 // embedded network stack. The strip's sources fetched all through the
-// screensaver, so they are usually current and take no slot at all.
-export function resumeFetchDelays(cards, { now, stepMs, maxMs }) {
+// screensaver, so they are usually current and take no slot at all. `startMs`
+// is how long the first slot waits (createResume).
+export function resumeFetchDelays(cards, { now, stepMs, maxMs, startMs = 0 }) {
   let slot = 0;
   return cards.map((c) => (c.hasCache && freshEnough({ ...c, now })
     ? null
-    : Math.min(slot++ * stepMs, maxMs)));
+    : startMs + Math.min(slot++ * stepMs, maxMs)));
+}
+
+// The dashboard's return, carried out. Every card that sat out the screensaver
+// is repainted at once from what it has (`repaint`, cardrun.js repaintCard),
+// and the ones whose data is no longer current fetch again in the slots above.
+//
+// The repaint never waits, but the fetches do: `offset` answers how long this
+// board holds them back (main.js passes a random one). The only thing that
+// lifts the screensaver without a reload is a schedule window opening, which
+// every board on that schedule does on the same minute, with nobody necessarily
+// in front of it. No touch lifts it: a tap or swipe there moves the picture on.
+// So a touch counts here instead, during the wait: someone is at the board, and
+// the fetches still waiting go out straight away.
+//
+// The wait and the touch that ends it are scheduler.js touchEndsWait's: spent
+// in the cards' own schedules, so cancelling those cancels it, and `cancel`
+// takes the listeners off. A touch moves only the fetches still waiting (see resume).
+export function createResume({
+  repaint,
+  stepMs,
+  maxMs,
+  offset = () => 0,
+  now = () => Date.now(),
+  target,
+}) {
+  const wait = touchEndsWait({ now, target });
+
+  // Deals the slots and answers which fetches it armed and when each is due
+  // (ms from now). A card that declined (its fetch is out, or due sooner) is
+  // not in the answer.
+  const deal = (due, startMs) => {
+    const delays = resumeFetchDelays(
+      due.map(({ r, hasCache }) => ({
+        fetchedAt: r.fetchedAt, refreshMs: r.mod.meta.refreshMs, daily: Boolean(r.mod.meta.daily), hasCache,
+      })),
+      { now: now(), stepMs, maxMs, startMs },
+    );
+    const armed = [];
+    due.forEach(({ r }, i) => {
+      if (delays[i] !== null && r.runSoon(delays[i]) !== false) armed.push({ r, at: delays[i] });
+    });
+    return armed;
+  };
+
+  return {
+    resume(runners) {
+      const due = runners.filter((r) => r.withheld).map((r) => ({ r, hasCache: repaint(r) }));
+      const startMs = offset();
+      const began = now();
+      const armed = deal(due, startMs);
+      // A touch brings forward only the fetches still waiting in their slots.
+      // One whose slot has come has run: asked again it would fetch twice, or,
+      // had it failed, retry at once in spite of its backoff.
+      wait.hold(startMs, () => {
+        const elapsed = now() - began;
+        armed.filter((a) => a.at > elapsed).forEach((a, i) => a.r.runSoon(Math.min(i * stepMs, maxMs)));
+      });
+    },
+    cancel: wait.cancel,
+  };
 }

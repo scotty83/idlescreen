@@ -4,6 +4,8 @@
 // departure carries its downstream stops so the widget can filter by
 // destination client-side. Amtraker isn't built for direct browser calls and
 // returns a large payload -> worker-proxied + fleet-cached (Cache API, 90s).
+import { WEDGED_S } from './path.js';
+
 const V3_TRAINS = 'https://api.amtraker.com/v3/trains';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 const NYP = 'NYP';
@@ -34,8 +36,37 @@ function nypDeparture(nyp) {
 // departures; the bound only keeps a malformed feed from bloating the digest.
 const MAX_DEPARTURES = 100;
 
+// Every train instance in the payload (see mapAmtrak for the shape).
+const instances = (trainsJson) => (trainsJson && typeof trainsJson === 'object'
+  ? Object.values(trainsJson).flatMap((entry) => (Array.isArray(entry) ? entry : [entry]))
+  : []);
+
+// Amtraker carries other railroads beside Amtrak, each collected on its own
+// (live 2026-12-21 the newest Amtrak train was 86 s old, Brightline's 21 s and
+// Via's 7 s, in one answer). They say nothing about whether the Amtrak half is
+// alive, and would keep the feed looking current while it was not. So only a
+// train that says it is Amtrak's counts, or one that names no railroad at all:
+// a list of the others would miss the next one Amtraker adds.
+const isAmtrak = (t) => t.provider === undefined || t.provider === null || t.provider === 'Amtrak';
+
+// The feed's own clock (epoch seconds): the newest time any Amtrak train was
+// updated, or null when no train carries one (a train not yet under way has
+// none). A stamp from the future is a mangled one, and would keep a stopped feed
+// current for good, so it does not count.
+// Throws when the body holds no Amtrak train at all: some are always running
+// nationwide, so that is an error or a reshaped feed, not a quiet hour. (No
+// train at NYP in a feed that has others is still an empty board.)
+export function amtrakClock(trainsJson, nowSec) {
+  const trains = instances(trainsJson)
+    .filter((t) => Array.isArray(t?.stations) && t.stations.length && isAmtrak(t));
+  if (!trains.length) throw new Error('amtrak: no trains in the feed');
+  const stamps = trains.map((t) => sec(t.updatedAt)).filter((s) => s !== null && s <= nowSec + 60);
+  return stamps.length ? Math.min(nowSec, Math.max(...stamps)) : null;
+}
+
 // Pure: Amtraker /v3/trains payload -> NYP departure digest. `nowMs` injected
-// for deterministic tests. Tolerant of a missing/empty feed (returns []).
+// for deterministic tests. Tolerant of a missing/empty feed (returns []);
+// fetchAmtrak is what refuses one.
 //
 // The feed keys trains by NUMBER, and each value is an array of every instance
 // of that number currently running: yesterday's late 171 still rolling south
@@ -53,8 +84,7 @@ export function mapAmtrak(trainsJson, nowMs) {
   // two real instances predicted for the same minute both print. Number + NYP
   // departure second stands in when the id is missing.
   const seen = new Set();
-  const trains = trainsJson && typeof trainsJson === 'object' ? Object.values(trainsJson) : [];
-  for (const t of trains.flatMap((entry) => (Array.isArray(entry) ? entry : [entry]))) {
+  for (const t of instances(trainsJson)) {
     const stops = Array.isArray(t?.stations) ? t.stations : [];
     const idx = stops.findIndex((s) => s?.code === NYP);
     if (idx === -1 || idx >= stops.length - 1) continue; // not served, or terminates at NYP
@@ -96,5 +126,18 @@ export function mapAmtrak(trainsJson, nowMs) {
 export async function fetchAmtrak() {
   const res = await fetch(V3_TRAINS, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`amtrak upstream ${res.status}`);
-  return mapAmtrak(await res.json(), Date.now());
+  const json = await res.json();
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  // Both failures are thrown, so the route serves its last good digest marked
+  // stale: a snapshot that stopped is otherwise a board that counts its last
+  // trains down to nothing, looking fresh throughout. The digest is dated by
+  // the feed's clock, as PATH's is, so the age the card then shows is the
+  // data's. A feed whose trains carry no time at all cannot be dated, and is
+  // stamped with the fetch (stamped() in index.js).
+  const clock = amtrakClock(json, nowSec);
+  if (clock !== null && nowSec - clock > WEDGED_S) {
+    throw new Error(`amtrak: feed clock stopped ${Math.round((nowSec - clock) / 60)} min ago`);
+  }
+  return { ...mapAmtrak(json, nowMs), ...(clock !== null && { updatedAt: clock }) };
 }

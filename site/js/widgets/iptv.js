@@ -298,7 +298,7 @@ export function render(el, vm, _cfg) {
   // Ambient mode hides the grid but this card's schedule keeps ticking
   // (meta.whileAmbient) — don't stream and decode video behind the
   // slideshow all night. The dashboard's return repaints the card from its
-  // cache (main.js resumeCards), which remounts the stream at once.
+  // cache (runplan.js createResume), which remounts the stream at once.
   if (isAmbient()) {
     destroyMount(el);
     el.innerHTML = '';

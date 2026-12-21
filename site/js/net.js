@@ -14,11 +14,28 @@ export let onWorkerFetch = null;
 export const setWorkerFetchHook = (fn) => { onWorkerFetch = fn; };
 
 export class NetError extends Error {
-  constructor(message, { url, status = null } = {}) {
+  // `code` is the `error` our worker names in a failed answer's JSON body
+  // ('bus_not_configured'), or null when the answer named none. It is what tells
+  // two failures with the same status apart: a 503 may be the worker's own word
+  // or an edge hiccup in front of it.
+  constructor(message, { url, status = null, code = null } = {}) {
     super(message);
     this.name = 'NetError';
     this.url = url;
     this.status = status;
+    this.code = code;
+  }
+}
+
+// The code in a failed response's body, if it has one. Never throws: the
+// request has failed either way, and its status must still be reported when the
+// body is an edge's HTML page, is cut short, or stalls until the deadline.
+async function errorCode(res) {
+  try {
+    const body = await res.json();
+    return typeof body?.error === 'string' ? body.error : null;
+  } catch {
+    return null;
   }
 }
 
@@ -29,12 +46,15 @@ export class NetError extends Error {
 // clearing the timer first left a stalled body pending forever, freezing the
 // widget's scheduled callback. The abort during a drain rejects as AbortError,
 // which the catch maps to a 'timeout' NetError like any header-stage timeout.
+// A failed response's body is read inside the same window, for its error code.
 async function fetchWithTimeout(url, opts = {}, consume) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? TIMEOUT_MS);
   try {
     const res = await fetch(url, { ...opts, signal: controller.signal });
-    if (!res.ok) throw new NetError(`HTTP ${res.status}`, { url, status: res.status });
+    if (!res.ok) {
+      throw new NetError(`HTTP ${res.status}`, { url, status: res.status, code: await errorCode(res) });
+    }
     return await consume(res);
   } catch (err) {
     if (err instanceof NetError) throw err;

@@ -62,6 +62,29 @@ export function siriUrl(key, leg) {
     `&LineRef=${encodeURIComponent(leg.lineRef)}&MaximumStopVisits=4`;
 }
 
+// A delivery that carries a SIRI ErrorCondition has no visits in it, and mapped
+// as an answer it read "no buses". Returns the condition's text when it is the
+// service's fault, null when there is none or it is about the setting.
+//
+// The developer pages do not describe the errors; the server's source does
+// (onebusaway-nyc, StopMonitoringAction): the ones it writes are "No such stop:
+// MTA_999999." and "No such route: ...", in OtherError.ErrorText and again in
+// Description. Those are answers about the leg asked for, and asking again gets
+// the same one, so they stay an empty stop: thrown, one leg whose stop the MTA
+// has retired would take the board's other, good leg down with it for good.
+// (That server also says "No such stop" when its own stop lookup fails, which
+// cannot be told apart here.) So does SIRI's NoInfoForTopicError, the standard's
+// own "valid question, nothing to report". Anything else (access refused,
+// service unavailable, an error with no text, one that is not even an object)
+// is a failure: only a condition that is not there, or is null, says nothing
+// went wrong.
+function serviceError(cond) {
+  if (cond === undefined || cond === null) return null;
+  if (typeof cond === 'object' && 'NoInfoForTopicError' in cond) return null;
+  const text = JSON.stringify(cond);
+  return /no such (stop|route)\b/i.test(text) ? null : text;
+}
+
 export async function fetchBusStops(env, legs) {
   const stops = await Promise.all(
     legs.map(async (leg) => {
@@ -70,14 +93,18 @@ export async function fetchBusStops(env, legs) {
       const json = await res.json();
       // A body with no StopMonitoringDelivery is not an answer about this stop
       // (an error page, a reshaped API), and mapped as one it read "no buses".
-      // Thrown, so the route serves its last good digest marked stale. Only the
-      // structure is checked: a delivery carrying a SIRI ErrorCondition is
-      // still mapped as it always was.
+      // Thrown, so the route serves its last good digest marked stale.
       const deliveries = json?.Siri?.ServiceDelivery?.StopMonitoringDelivery;
       const delivery = Array.isArray(deliveries) ? deliveries[0] : null;
       const visits = delivery?.MonitoredStopVisit;
       if (!delivery || typeof delivery !== 'object' || (visits !== undefined && !Array.isArray(visits))) {
         throw new Error('bustime: no StopMonitoringDelivery');
+      }
+      const fault = serviceError(delivery.ErrorCondition);
+      if (fault) {
+        // The text reaches the 502's public detail, so the key never rides along,
+        // should an access error quote it back.
+        throw new Error(`bustime error: ${fault.replaceAll(env.MTA_BUS_KEY, '[key]').slice(0, 160)}`);
       }
       // Stamp the leg's identity (stopId + lineRef) onto each entry so the page
       // can match results back to its OWN configured legs by key instead of by

@@ -26,5 +26,16 @@ export function mapCitibike(json, ids) {
 export async function fetchCitibike(ids) {
   const res = await fetch('https://gbfs.lyft.com/gbfs/1.1/bkn/en/station_status.json', { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`citibike ${res.status}`);
-  return mapCitibike(await res.json(), ids);
+  const json = await res.json();
+  // The feed lists every station in the system, always. A body without them is
+  // an error page or a reshaped feed, and mapped as an answer it was an empty
+  // card marked fresh. Thrown, so the route serves its last good digest marked
+  // stale. So is a list in which no entry says which station it is, which can
+  // answer for none of them. An id missing from a good list is still just left
+  // out (mapCitibike).
+  const all = json?.data?.stations;
+  if (!Array.isArray(all) || !all.some((s) => typeof s?.station_id === 'string' && s.station_id)) {
+    throw new Error('citibike: no stations in the feed');
+  }
+  return mapCitibike(json, ids);
 }

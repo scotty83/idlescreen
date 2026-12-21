@@ -5,14 +5,14 @@ import { loadConfig, saveConfig, widgetFingerprint, takePendingEdit, applyConfig
 import { fetchJSON, fetchText } from './net.js';
 import { fitViewport, narrowViewportToGlass } from './util.js';
 import { cardFor, setCardConfigSource } from './card.js';
-import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, repaintCard, tickCards, settingOf } from './cardrun.js';
+import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, lastPayload, repaintCard, tickCards, settingOf } from './cardrun.js';
 import { blockZoomGestures } from './zoomguard.js';
-import { schedule, dailyRefresh, backedOffWaker } from './scheduler.js';
+import { schedule, dailyRefresh, backedOffWaker, randomWithin, FLEET_SPREAD_MS } from './scheduler.js';
 import { resolveMode } from './modes.js';
 import { chooseBootConfig, fragmentConfig } from './boot.js';
 import { stripData, stripHtml, onStripStaleChange } from './ambient.js';
 import { stripCaches } from './stripcaches.js';
-import { ambientWork, resumeFetchDelays } from './runplan.js';
+import { ambientWork, createResume } from './runplan.js';
 import { initScreensaver, setMode, isAmbient, shownSource } from './screensaver.js';
 import { startBeacon } from './fleet.js';
 import { initTextViewer } from './textviewer.js';
@@ -22,7 +22,7 @@ import { CLOCK_SOURCES } from './clockfaces.js';
 import { icon } from './icons.js';
 import { ensureOceanProbe } from './surf-gate.js';
 import { trackTittle } from './tittle-probe.js';
-import { createSelfReload } from './selfreload.js';
+import { createSelfReload, msUntilNightlyReload } from './selfreload.js';
 
 import * as clock from './widgets/clock.js';
 import * as weather from './widgets/weather.js';
@@ -126,7 +126,7 @@ setCardConfigSource(() => cfg);
 let lastRender = Date.now();
 const cancels = [];
 // One record per running card (cardrun.js cardRunner), for the screensaver's
-// return (resumeCards) and the network's (wakeBackedOff): what each card needs
+// return (resumer) and the network's (wakeBackedOff): what each card needs
 // to repaint itself, whether it has to, and whether its schedule is backing off.
 const runners = [];
 // The hourly version check's schedule, the one non-card schedule the network's
@@ -150,6 +150,11 @@ function renderWidget(mod, vm, rect, ctx) {
 // inside 2 s, so the board is populated as fast as it ever was.
 const BOOT_STAGGER_STEP_MS = 120;
 const BOOT_STAGGER_MAX_MS = 1800;
+// Those slots are the same on every board, so a burst the whole fleet starts at
+// once (the network returning, a schedule window opening) waits a random moment
+// of this board's own first (scheduler.js FLEET_SPREAD_MS). Boot needs none:
+// the reloads that lead to one are already spread.
+const boardOffset = () => randomWithin(FLEET_SPREAD_MS);
 
 function startWidget(mod, rect, startDelayMs = 0) {
   const card = cardFor(mod, rect);
@@ -181,7 +186,9 @@ function startWidget(mod, rect, startDelayMs = 0) {
     if (work() === 'skip') return;
     let vm;
     try {
-      vm = await mod.fetchData(cfg, net);
+      // The third argument is the last good payload the card has, for a widget
+      // whose fetch may have to keep part of it (weather.js's warnings).
+      vm = await mod.fetchData(cfg, net, { last: lastPayload(runner) });
     } catch (err) {
       fetchFailed(runner);
       throw err; // let the scheduler back off
@@ -204,21 +211,16 @@ function startWidget(mod, rect, startDelayMs = 0) {
 // The screensaver has lifted and the grid is laid out again. Every card that
 // sat it out is repainted now, measured, from the newest payload it has (what a
 // fetch-only run held, else its saved cache), and the ones whose data is no
-// longer current fetch again in boot's staggered slots (runplan.js). Called
+// longer current fetch again in boot's staggered slots, after this board's own
+// offset or at a touch, whichever comes first (runplan.js createResume). Called
 // from applyMode on the ambient -> dashboard edge, which is every way the
 // dashboard comes back: setMode's only caller is applyMode, and the schedule
 // window, the ?mode= override and a saved Display change (which reloads) all
 // arrive through it. Demo boards start no runners, so this is a no-op there.
-function resumeCards() {
-  const due = runners.filter((r) => r.withheld).map((r) => ({ r, hasCache: repaintCard(r) }));
-  const delays = resumeFetchDelays(
-    due.map(({ r, hasCache }) => ({
-      fetchedAt: r.fetchedAt, refreshMs: r.mod.meta.refreshMs, daily: Boolean(r.mod.meta.daily), hasCache,
-    })),
-    { now: Date.now(), stepMs: BOOT_STAGGER_STEP_MS, maxMs: BOOT_STAGGER_MAX_MS },
-  );
-  due.forEach(({ r }, i) => { if (delays[i] !== null) r.runSoon(delays[i]); });
-}
+const resumer = createResume({
+  repaint: repaintCard, stepMs: BOOT_STAGGER_STEP_MS, maxMs: BOOT_STAGGER_MAX_MS, offset: boardOffset,
+});
+cancels.push(resumer.cancel);
 
 function renderStrip() {
   // The strip only shows in ambient mode; skip the cache reads + DOM rebuild
@@ -276,7 +278,7 @@ function applyMode() {
   const wasAmbient = isAmbient();
   setMode(mode, cfg);
   if (isAmbient()) renderStrip();
-  else if (wasAmbient) resumeCards();
+  else if (wasAmbient) resumer.resume(runners);
 }
 
 // The minute a countdown card was last redrawn on (tickMinute).
@@ -378,11 +380,9 @@ function startSelfHealing() {
   const selfReload = createSelfReload();
   cancels.push(selfReload.cancel);
 
-  // Reload nightly at ~4 AM to pick up deploys and clear any memory creep.
-  const now = new Date();
-  const next4 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 4, 0, 0);
-  if (next4 <= now) next4.setDate(next4.getDate() + 1);
-  const nightly = setTimeout(() => selfReload.request(), next4 - now);
+  // Reload nightly, at this board's own moment in the half hour after 4 AM, to
+  // pick up deploys and clear any memory creep.
+  const nightly = setTimeout(() => selfReload.request(), msUntilNightlyReload());
   cancels.push(() => clearTimeout(nightly));
 
   // Hourly version check → reload when the site is redeployed. Kept by name as
@@ -428,12 +428,15 @@ function startRuntime() {
   if (!DEMO) {
     startSelfHealing();
     // The network is back: every card whose fetches were failing, and the
-    // version check, fetch again in boot's staggered slots instead of sitting
-    // out the rest of their backoff, which after a Wi-Fi drop could be most of
-    // the ceiling (scheduler.js). At most one such wake a minute, so a
-    // connection flapping up and down cannot turn into a request storm.
-    const wakeBackedOff = backedOffWaker({ stepMs: BOOT_STAGGER_STEP_MS, maxMs: BOOT_STAGGER_MAX_MS });
+    // version check, fetch again in boot's staggered slots, after this board's
+    // own offset or at a touch, instead of sitting out the rest of their
+    // backoff, which after a Wi-Fi drop could be most of the ceiling
+    // (scheduler.js). At most one such
+    // wake a minute, so a connection flapping up and down cannot turn into a
+    // request storm.
+    const wakeBackedOff = backedOffWaker({ stepMs: BOOT_STAGGER_STEP_MS, maxMs: BOOT_STAGGER_MAX_MS, offset: boardOffset });
     window.addEventListener('online', () => wakeBackedOff([...runners, versionPoll]));
+    cancels.push(wakeBackedOff.cancel);
     cancels.push(startBeacon(() => cfg));
     // Ocean gate: keep the Surf card's add-picker verdict current for THIS
     // board's location, so the edit tray and the Settings widget list (both

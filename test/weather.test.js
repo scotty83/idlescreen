@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import {
   meta, mapWeather, liveAlert, wmoInfo, inUS, fetchData, trendSvg,
@@ -199,6 +199,63 @@ describe('weather warnings end', () => {
     expect(liveAlert(untimed, Date.now(), false)?.event).toBe('Special Weather Statement');
     expect(liveAlert(untimed, Date.now(), true)).toBeNull();
     expect(liveAlert({}, Date.now())).toBeNull();
+  });
+
+  // A failed alerts request used to be drawn, and saved, as "no warnings".
+  describe('when the Weather Service does not answer', () => {
+    afterEach(() => vi.useRealTimers());
+    const cfg = { loc: { lat: 40.71, lon: -73.99, units: 'F' } };
+    const fail = () => { throw new Error('HTTP 503'); };
+    // One refresh at `iso`, with the alerts request answered by `alerts`.
+    const refresh = async (iso, alerts, last) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: at(iso) });
+      const forecast = await fixture('open-meteo-forecast.json');
+      return fetchData(cfg, { fetchJSON: async (u) => (u.includes('api.weather.gov') ? alerts() : forecast) }, { last });
+    };
+    const events = (vm) => vm.alerts.map((a) => a.event);
+
+    it('keeps each warning from the last answer until its own end, however long the outage', async () => {
+      let vm = await refresh('2026-12-17T09:00:00-05:00', () => NWS);
+      vm = await refresh('2026-12-17T09:10:00-05:00', fail, vm);
+      expect(events(vm)).toEqual(['Winter Storm Warning', 'Wind Advisory']);
+      vm = await refresh('2026-12-17T18:00:00-05:00', fail, vm); // carried twice, past the storm's end
+      expect(events(vm)).toEqual(['Wind Advisory']);
+      vm = await refresh('2026-12-17T22:00:00-05:00', fail, vm);
+      expect(vm.alerts).toEqual([]);
+    });
+
+    it('still brings the new forecast, with no age claimed for it or for the warnings', async () => {
+      const first = await refresh('2026-12-17T09:00:00-05:00', () => NWS);
+      const vm = await refresh('2026-12-17T09:10:00-05:00', fail, { ...first, now: { ...first.now, temp: -40 } });
+      expect(vm.now.temp).toBe(first.now.temp);
+      expect(vm.updatedAt).toBeUndefined();
+      expect(vm.stale).toBeUndefined();
+    });
+
+    it('clears them on an answer with no warnings, and takes an answer with others as it is', async () => {
+      const last = await refresh('2026-12-17T09:00:00-05:00', () => NWS);
+      expect((await refresh('2026-12-17T09:10:00-05:00', () => ({ features: [] }), last)).alerts).toEqual([]);
+      const others = { features: [feature('Flood Watch', 'Severe', { ends: '2026-12-18T00:00:00-05:00' })] };
+      expect(events(await refresh('2026-12-17T09:10:00-05:00', () => others, last))).toEqual(['Flood Watch']);
+    });
+
+    it('takes an answer with no list in it as no answer', async () => {
+      const last = await refresh('2026-12-17T09:00:00-05:00', () => NWS);
+      for (const odd of [{}, null, { features: 'nope' }]) {
+        expect(events(await refresh('2026-12-17T09:10:00-05:00', () => odd, last))).toHaveLength(2);
+      }
+    });
+
+    it('does not keep a warning with no end of its own: nothing would take it down', async () => {
+      const last = { alerts: [{ event: 'Special Weather Statement', headline: '', ends: null }] };
+      expect((await refresh('2026-12-17T09:10:00-05:00', fail, last)).alerts).toEqual([]);
+      expect((await refresh('2026-12-17T09:10:00-05:00', fail, { alert: { event: 'Flood Watch' } })).alerts).toEqual([]);
+    });
+
+    it('shows none when there is nothing to keep: a new board, or one just moved', async () => {
+      expect((await refresh('2026-12-17T09:10:00-05:00', fail)).alerts).toEqual([]);
+      expect((await refresh('2026-12-17T09:10:00-05:00', fail, null)).alerts).toEqual([]);
+    });
   });
 });
 

@@ -12,8 +12,9 @@
 // that has no route to watch (the CODES KV setup-code service; see codeCanary).
 // A validator (`ok`) returns true to pass. Anything else fails, and a string is
 // the reason, which becomes the alert's detail in place of the generic one. It
-// is called as ok(payload, { now }), now in epoch ms, for the checks whose
-// verdict depends on the hour (ferry, f1); a run can inject that clock.
+// is called as ok(payload, { now, headers }), now in epoch ms, for the checks
+// whose verdict depends on the hour (ferry, f1); a run can inject that clock.
+// headers are the response's, for what a route says beside its payload (lirr).
 // `image` (optional): the URL of an image the payload hands a board. It is
 // fetched the way a board's <img> would and must answer as an image (see
 // imageFault): the payload can be perfect while the picture it points at is
@@ -39,6 +40,7 @@ import { CITIBIKE_TTL_S } from './citibike.js';
 import { BUS_TTL_S } from './bus.js';
 import { SCORES_TTL_S } from './scores.js';
 import { NEWS_TTL_S } from './news.js';
+import { RAIL_FAILED_HEADER } from './rail.js';
 
 const STALE_MAX = 3600; // 1h: past this, stale cache means the upstream is really down
 
@@ -90,14 +92,30 @@ const departsAfter = (trip, nowSec) => Array.isArray(trip?.stops)
   && trip.stops.some((s, i) => i < trip.stops.length - 1 && Number(s?.t) > nowSec);
 
 // The lirr and mnr checks' validator: departures with a time and a destination,
-// none at all being fine, and a wedged feed the one failure with a reason.
-function railBoardOk(j, now) {
+// none at all being fine, and every input behind the board still there. The
+// route covers for one it has lost, which is right for a board and is exactly
+// what would hide the loss, so each is a failure here with its reason:
+//   the feed: a stopped clock, or LIRR's board standing on TrainTime alone.
+//   TrainTime: no tracks, no trains past the feed's two hours, and nothing to
+//     fall back on. Only the route's header says so (rail.js); the board
+//     without it is a plausible one.
+//   the alerts digest: no alertsAt, or one past the hour every own route is
+//     allowed. cached() goes on handing out a last-good digest for a day, while
+//     the board stops showing its alerts at half an hour. An empty digest with
+//     a current time is a good day.
+function railBoardOk(j, { now = Date.now(), headers } = {}) {
   if (!Array.isArray(j.departures)) return false;
   if (!j.departures.every((d) => Number.isFinite(d?.t) && typeof d.dest === 'string' && d.dest.trim() !== '')) return 'a departure lost its time or destination';
   if (j.stale === true) {
     const mins = Math.round((now / 1000 - Number(j.updatedAt)) / 60);
     return Number.isFinite(mins) ? `feed clock stopped ${mins} min ago` : 'feed clock stopped';
   }
+  const failed = (headers?.get(RAIL_FAILED_HEADER) ?? '').split(',');
+  if (j.viaTraintime === true) return `MTA feed ${failed.includes('feed') ? 'failed' : 'clock stopped'}, TrainTime is covering`;
+  if (failed.includes('traintime')) return 'TrainTime failed: no tracks and no fallback';
+  if (!Number.isFinite(j.alertsAt)) return 'no alerts digest';
+  const alertsAge = now / 1000 - j.alertsAt;
+  if (alertsAge > STALE_MAX) return `alerts digest ${Math.round(alertsAge / 60)} min old`;
   return true;
 }
 
@@ -197,7 +215,12 @@ export const CHECKS = [
     image: (j) => j.photos[0].url,
   },
   {
-    name: 'amtrak', // Amtraker (unofficial) transit proxy
+    // Amtraker (unofficial) transit proxy. An empty board is legitimate, so
+    // only the shape is asked here: a body with no trains in it, or a feed whose
+    // clock has stopped, never gets this far. The route throws on both
+    // (fetchAmtrak), so either shows here as a 502, or as last-good dated by the
+    // feed's own clock, which fails once that is an hour back.
+    name: 'amtrak',
     path: '/amtrak/departures',
     maxStaleSec: STALE_MAX,
     ok: (j) => typeof j.station === 'string' && Array.isArray(j.departures),
@@ -300,9 +323,8 @@ export const CHECKS = [
     // Metro-North line does. alerts=1, so the banner half is exercised too.
     // Shape only, as for path and the alerts: an empty board is the overnight
     // gap, not an outage. What does page is a row that lost its time or its
-    // destination, and a wedged feed: the route marks a vm stale only when the
-    // MTA's own clock has stopped (and, for LIRR, TrainTime had nothing to fall
-    // back on), which is the 2026-07-18 failure, a 200 nobody would notice.
+    // destination, a wedged feed (the 2026-07-18 failure, a 200 nobody would
+    // notice), and an input the route is covering for (see railBoardOk).
     // envelope: false because these routes answer the card's view-model, which
     // carries updatedAt only when stale (a board reads a payload's updatedAt as
     // the age of its data), and never serve a cached last-good copy: a feed
@@ -310,13 +332,13 @@ export const CHECKS = [
     name: 'lirr',
     path: '/lirr/departures?origin=penn&dest=102&alerts=1',
     envelope: false,
-    ok: (j, { now = Date.now() } = {}) => railBoardOk(j, now),
+    ok: railBoardOk,
   },
   {
     name: 'mnr',
     path: '/mnr/departures?dest=4&alerts=1',
     envelope: false,
-    ok: (j, { now = Date.now() } = {}) => railBoardOk(j, now),
+    ok: railBoardOk,
   },
   {
     // Stands in for the whole /alerts/{subway,lirr,mnr} family: one upstream
@@ -723,7 +745,7 @@ async function probe(check, selfFetch, extFetch, ctx = {}) {
     let json;
     try { json = JSON.parse(body); } catch { return { name: check.name, ok: false, detail: 'unparseable response' }; }
     const now = ctx.now ? ctx.now() : Date.now();
-    const verdict = check.ok(json, { now });
+    const verdict = check.ok(json, { now, headers: res.headers });
     if (typeof verdict === 'string' || !verdict) {
       return { name: check.name, ok: false, detail: verdict || 'unexpected shape/content' };
     }

@@ -52,6 +52,37 @@ describe('fetchWithTimeout body consumption', () => {
     await settled;
   });
 
+  // A failed answer's body says which failure it was, so a caller can tell the
+  // worker's own 503 from an edge's.
+  const failing = async (status, body) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })));
+    return fetchJSON('https://example.com/x').catch((e) => e);
+  };
+  it('carries the error code a failed answer names, beside its status', async () => {
+    expect(await failing(503, '{"error":"bus_not_configured"}')).toMatchObject({
+      name: 'NetError', message: 'HTTP 503', status: 503, code: 'bus_not_configured',
+    });
+  });
+
+  it('has no code when the body names none, and keeps the status', async () => {
+    for (const body of ['<html>Service Unavailable</html>', '', 'null', '{}', '{"error":{"message":"x"}}']) {
+      expect(await failing(503, body), body).toMatchObject({ name: 'NetError', status: 503, code: null });
+    }
+  });
+
+  it('gives up on a failed answer whose body stalls, at the same deadline, and keeps the status', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async (_url, opts) => ({
+      ok: false,
+      status: 502,
+      json: () => stallingBody(opts.signal),
+    })));
+    const settled = expect(fetchJSON('https://example.com/x', { timeoutMs: 1000 }))
+      .rejects.toMatchObject({ name: 'NetError', status: 502, code: null });
+    await vi.advanceTimersByTimeAsync(1000);
+    await settled;
+  });
+
   it('still returns a parsed body when it arrives in time', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,

@@ -239,8 +239,12 @@ export async function fetchData(cfg, net) {
   if (!legs.length) return { configured: true, stops: [] };
   // Each leg carries its agency-prefixed lineRef (stored at pick time).
   const param = legs.map((l) => `${encodeURIComponent(l.stopId)}:${encodeURIComponent(l.lineRef)}`).join(',');
+  // Only the worker's own word that it has no key may say so on the card. Any
+  // other failure, a bare 503 from the edge included, is an outage: it rejects,
+  // and the card keeps its last arrivals under their "as of" while the
+  // schedule backs off.
   const payload = await net
     .fetchJSON(`${WORKER_URL}/bus/stops?legs=${param}`)
-    .catch((err) => (String(err).includes('503') ? { error: 'bus_not_configured' } : Promise.reject(err)));
+    .catch((err) => (err?.code === 'bus_not_configured' ? { error: err.code } : Promise.reject(err)));
   return mapBus(payload, Math.floor(Date.now() / 1000), legs);
 }

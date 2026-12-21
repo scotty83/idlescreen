@@ -135,7 +135,7 @@ function mockFetch(overrides = {}) {
     return Promise.resolve({
       ok: status >= 200 && status < 300,
       status,
-      headers: { get: (h) => (h.toLowerCase() === 'content-type' ? type : null) },
+      headers: new Headers({ 'content-type': type, ...o?.headers }),
       text: () => Promise.resolve(body),
     });
   });
@@ -268,10 +268,9 @@ describe('health CHECKS validators', () => {
     const now = 1_800_000_000_000;
     for (const name of ['lirr', 'mnr']) {
       const ok = (body) => byName[name](body, { now });
-      const live = OK_BODIES[`/${name}/departures`];
+      const live = { ...OK_BODIES[`/${name}/departures`], alertsAt: now / 1000 - 60 };
       expect(ok(live), name).toBe(true);
       expect(ok({ ...live, departures: [] }), name).toBe(true); // overnight
-      expect(ok({ ...OK_BODIES['/lirr/departures'], viaTraintime: true }), name).toBe(true); // a fallback board is a board
       expect(ok({}), name).toBe(false);
       expect(ok({ departures: {} }), name).toBe(false);
       expect(ok({ departures: [{ dest: 'Babylon' }] }), name).toBe('a departure lost its time or destination');
@@ -287,6 +286,27 @@ describe('health CHECKS validators', () => {
     const paths = Object.fromEntries(CHECKS.map((c) => [c.name, c.path]));
     expect(paths.lirr).toBe('/lirr/departures?origin=penn&dest=102&alerts=1');
     expect(paths.mnr).toBe('/mnr/departures?dest=4&alerts=1');
+  });
+  it('lirr and mnr: an input the route is covering for is a failure with its reason', () => {
+    const now = 1_800_000_000_000;
+    const says = (failed) => ({ now, headers: new Headers(failed ? { 'X-Rail-Failed': failed } : {}) });
+    const live = { ...OK_BODIES['/lirr/departures'], alertsAt: now / 1000 - 60 };
+    expect(byName.lirr(live, says())).toBe(true);
+    // The board is covered, but the MTA feed is down: by a stopped clock, or
+    // because it could not be had.
+    expect(byName.lirr({ ...live, viaTraintime: true }, says())).toBe('MTA feed clock stopped, TrainTime is covering');
+    expect(byName.lirr({ ...live, viaTraintime: true }, says('feed'))).toBe('MTA feed failed, TrainTime is covering');
+    // The board without TrainTime is a plausible one; only the header says.
+    expect(byName.lirr(live, says('traintime'))).toBe('TrainTime failed: no tracks and no fallback');
+    for (const name of ['lirr', 'mnr']) {
+      const ok = (body) => byName[name](body, says());
+      const { alertsAt, ...gone } = live;
+      expect(ok({ ...live, alerts: [] }), name).toBe(true); // a day with no alerts
+      expect(ok({ ...gone, alerts: [] }), name).toBe('no alerts digest');
+      // cached() hands a last-good digest out for a day.
+      expect(ok({ ...live, alertsAt: now / 1000 - 3600 }), name).toBe(true);
+      expect(ok({ ...live, alertsAt: now / 1000 - 90 * 60 }), name).toBe('alerts digest 90 min old');
+    }
   });
   it('ferry: landings, a schedule, live boats found in it, and a departure in service hours', () => {
     const live = OK_BODIES['/ferry/departures'];
@@ -723,6 +743,8 @@ describe('stale-age (cached routes serving old data)', () => {
     expect(byName(report, 'mnr')).toMatchObject({ ok: true, detail: 'ok' });
     const wedged = JSON.stringify({ departures: [], destName: 'Jamaica', stale: true, updatedAt: nowSec() - 3 * 3600 });
     expect(byName(await run({ '/lirr/departures': { body: wedged } }), 'lirr')).toMatchObject({ ok: false, detail: 'feed clock stopped 180 min ago' });
+    // What a route says in its headers reaches the validator.
+    expect(byName(await run({ '/lirr/departures': { headers: { 'x-rail-failed': 'traintime' } } }), 'lirr')).toMatchObject({ ok: false, detail: 'TrainTime failed: no tracks and no fallback' });
     expect(byName(await run({ '/mnr/departures': { status: 502 } }), 'mnr')).toMatchObject({ ok: false, detail: 'HTTP 502' });
   });
 

@@ -467,7 +467,7 @@ describe('loadFerrySchedule', () => {
 
 describe('GET /ferry/departures', () => {
   const { FeedMessage } = GtfsRt.transit_realtime;
-  const keys = ['https://api.test/__cache/fresh/ferry2', 'https://api.test/__cache/stale/ferry2',
+  const keys = ['https://api.test/__cache/fresh/ferry2', 'https://api.test/__cache/stale/ferry2', 'https://api.test/__cache/fail/ferry2',
     'https://api.test/__cache/gtfs/nycferry', 'https://api.test/__cache/fail/gtfs-nycferry'];
   const clear = () => Promise.all(keys.map((k) => caches.default.delete(new Request(k))));
   beforeEach(clear);

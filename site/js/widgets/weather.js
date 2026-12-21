@@ -626,7 +626,18 @@ export function inUS(lat, lon) {
     || (lat >= 18.5 && lat <= 22.5 && lon >= -160.5 && lon <= -154.5);
 }
 
-export async function fetchData(cfg, net) {
+// The warnings to keep when the Weather Service did not answer: those of the
+// card's last payload (`last`, for this same location, cardrun.js lastPayload)
+// that have not ended. No answer is not "no warnings", and drawing it as that
+// used to take down a tornado warning still in force and save its absence over
+// it. A warning with no end of its own is not kept, for the reason liveAlert
+// gives: old data cannot vouch for it, and nothing would ever take it down.
+function carriedAlerts(last, nowMs) {
+  const list = Array.isArray(last?.alerts) ? last.alerts : [];
+  return list.filter((a) => Number.isFinite(a?.ends) && a.ends > nowMs);
+}
+
+export async function fetchData(cfg, net, { last = null } = {}) {
   const { lat, lon } = cfg.loc;
   // ONE call, for the card AND the full-screen view. Open-Meteo weights a
   // request by its variable count (weight = variables / 10), so the nine fields
@@ -641,13 +652,16 @@ export async function fetchData(cfg, net) {
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,uv_index_max,precipitation_sum,wind_speed_10m_max' +
     '&forecast_days=7&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch';
   const forecast = await net.fetchJSON(url);
+  if (!inUS(lat, lon)) return mapWeather(forecast, null);
   let alerts = null;
-  if (inUS(lat, lon)) {
-    try {
-      alerts = await net.fetchJSON(`https://api.weather.gov/alerts/active?point=${lat},${lon}`);
-    } catch {
-      // Alerts are an enhancement; the widget renders without them.
-    }
+  try {
+    alerts = await net.fetchJSON(`https://api.weather.gov/alerts/active?point=${lat},${lon}`);
+  } catch {
+    // The forecast stands without them, so the refresh is not a failure.
   }
-  return mapWeather(forecast, alerts);
+  const vm = mapWeather(forecast, alerts);
+  // Only a list, empty or not, says which warnings are in force. A request that
+  // failed, or an answer with no list in it, leaves the known ones standing.
+  if (!Array.isArray(alerts?.features)) vm.alerts = carriedAlerts(last, Date.now());
+  return vm;
 }

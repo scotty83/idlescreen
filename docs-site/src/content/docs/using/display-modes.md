@@ -19,6 +19,9 @@ time of day.
 
 Scheduled mode takes up to four windows a day, in 15-minute steps — for
 example, the dashboard during office hours and a clock face in the evening.
+When a window opens, the board shows its saved information for up to about 20
+seconds before it refreshes, and a card whose information is old is dimmed and
+shows its time until then.
 
 Outside every window, the board shows whatever
 [screensaver](/docs/using/screensavers/) is selected.

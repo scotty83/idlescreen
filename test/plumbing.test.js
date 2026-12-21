@@ -306,7 +306,7 @@ describe('scheduler', () => {
     cancel();
   });
 
-  // The screensaver's return (main.js resumeCards): a card that sat it out
+  // The screensaver's return (runplan.js createResume): a card that sat it out
   // fetches in its stagger slot instead of waiting out the rest of its period.
   it('runSoon brings the next run forward, and the cadence carries on from it', async () => {
     const fn = vi.fn().mockResolvedValue(undefined);

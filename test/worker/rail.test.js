@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { env } from 'cloudflare:test';
 import GtfsRt from 'gtfs-realtime-bindings';
 import worker from '../../worker/src/index.js';
+import { CHECKS } from '../../worker/src/health.js';
 import { RAIL_TTL_S, RAIL_FAIL_BACKOFF_S } from '../../worker/src/rail.js';
 import { fetchData as lirrFetch } from '../../site/js/widgets/lirr.js';
 import { fetchData as mnrFetch } from '../../site/js/widgets/mnr.js';
@@ -60,7 +61,8 @@ const alertsFeed = () => ({
 
 // The upstreams by name. Each entry is a body (bytes for the feeds, an object
 // for the JSON ones), { status } for an error answer, or { throw: true } for a
-// network failure. Calls are counted per name.
+// network failure, or a function of the call's number (from 1) answering one of
+// those. Calls are counted per name.
 const NAMES = [
   ['lirrFeed', /lirr%2Fgtfs-lirr/],
   ['mnrFeed', /mnr%2Fgtfs-mnr/],
@@ -82,7 +84,7 @@ function upstream(over = {}) {
     if (!name) throw new Error(`unmocked fetch: ${url}`);
     calls[name] += 1;
     headers[name] = new Headers(init?.headers);
-    const b = bodies[name];
+    const b = typeof bodies[name] === 'function' ? bodies[name](calls[name]) : bodies[name];
     if (b?.throw) throw new TypeError('network down');
     if (b?.status) return new Response('upstream error', { status: b.status });
     if (b instanceof Uint8Array) return new Response(b.slice(), { headers: { 'Content-Type': 'application/x-protobuf' } });
@@ -360,6 +362,54 @@ describe('TrainTime failing', () => {
   });
 });
 
+describe('one bad moment at TrainTime', () => {
+  it.each([['an error answer', { status: 503 }], ['a network failure', { throw: true }], ['a body that is not a list', { nope: 1 }]])(
+    'is asked again before it counts (%s): the board keeps its tracks and nothing is reported', async (_name, bad) => {
+      at(LIRR_AT + 60);
+      const nyk = { ...TRAINTIME_NYK, arrivals: TRAINTIME_NYK.arrivals.map((a) => ({ ...a, track: '17' })) };
+      upstream({ nyk });
+      const good = await (await call(lirrPath('penn', '102', 0))).json();
+      expect(good.departures.some((d) => d.track !== null)).toBe(true);
+      await clearRail();
+      const { calls } = upstream({ nyk: (n) => (n === 1 ? bad : nyk) });
+      const res = await call(lirrPath('penn', '102', 0));
+      expect(res.headers.has('x-rail-failed')).toBe(false);
+      expect(await res.json()).toEqual(good);
+      expect(calls.nyk).toBe(2);
+    },
+  );
+
+  it('two in a row is a failure, remembered for the window like any other', async () => {
+    const clock = at(LIRR_AT + 60);
+    const { calls } = upstream({ nyk: { status: 503 } });
+    for (let i = 0; i < 2; i++) {
+      expect((await call(lirrPath('penn', '102', 0))).headers.get('x-rail-failed')).toBe('traintime');
+      expect(calls.nyk).toBe(2);
+    }
+    clock.mockReturnValue((LIRR_AT + 60 + RAIL_FAIL_BACKOFF_S + 1) * 1000);
+    await call(lirrPath('penn', '102', 0));
+    expect(calls.nyk).toBe(4);
+  });
+
+  it('both attempts end inside the time the feed may take, so a hung TrainTime cannot hold the board longer', async () => {
+    at(LIRR_AT + 60);
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    upstream({ nyk: { status: 503 } });
+    const spent = async (path) => {
+      timeout.mockClear();
+      await call(path);
+      return timeout.mock.calls.map(([ms]) => ms);
+    };
+    const feedOnly = Math.max(...await spent(mnrPath('4', 0)));
+    const lirr = await spent(lirrPath('penn', '102', 0));
+    expect(lirr).toHaveLength(3); // the feed, and TrainTime twice
+    expect(Math.max(...lirr)).toBe(feedOnly);
+    const attempts = lirr.filter((ms) => ms !== feedOnly);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0] + attempts[1] + 500).toBeLessThan(feedOnly); // 500: the pause between them
+  });
+});
+
 describe('alerts', () => {
   it('alerts=0 leaves both alert fields out and fetches no digest', async () => {
     at(LIRR_AT + 60);
@@ -395,6 +445,23 @@ describe('alerts', () => {
       expect((await (await call(mnrPath('4'))).json()).alerts).toEqual([]);
     },
   );
+});
+
+describe('an alerts feed that is down', () => {
+  it('costs one attempt per window, not one per departures request', async () => {
+    // A hung feed held every board's request for its ten seconds; the attempt
+    // count is what that wait is paid by.
+    const clock = at(LIRR_AT + 60);
+    const { calls } = upstream({ lirrAlerts: { throw: true }, mnrAlerts: { throw: true } });
+    await call(lirrPath('penn', '102'));
+    await call(lirrPath('penn', '27'));
+    await call(mnrPath('4'));
+    await call(mnrPath('124'));
+    expect(calls).toMatchObject({ lirrAlerts: 1, mnrAlerts: 1 });
+    clock.mockReturnValue((LIRR_AT + 60 + 31) * 1000);
+    await call(lirrPath('penn', '102'));
+    expect(calls.lirrAlerts).toBe(2);
+  });
 });
 
 describe('caching', () => {
@@ -448,7 +515,7 @@ describe('the feed failing', () => {
     ['an empty 200, no feed clock', new Uint8Array(0)],
   ])('is a 502 upstream_failed (%s), no-store, never a day-old board', async (_name, lirrFeed) => {
     at(LIRR_AT + 60);
-    upstream({ lirrFeed, mnrFeed: lirrFeed });
+    upstream({ lirrFeed, mnrFeed: lirrFeed, nyk: { status: 503 } });
     for (const path of [lirrPath('penn', '102'), mnrPath('4')]) {
       const res = await call(path);
       expect(res.status, path).toBe(502);
@@ -460,7 +527,7 @@ describe('the feed failing', () => {
 
   it('is remembered for the backoff window, so an outage is not re-asked on every poll', async () => {
     const clock = at(LIRR_AT + 60);
-    const { calls } = upstream({ lirrFeed: { status: 503 } });
+    const { calls } = upstream({ lirrFeed: { status: 503 }, nyk: { status: 503 } });
     expect((await call(lirrPath('penn', '102'))).status).toBe(502);
     expect((await call(lirrPath('gct', '27'))).status).toBe(502); // another board, same window
     expect(calls.lirrFeed).toBe(1);
@@ -480,6 +547,145 @@ describe('the feed failing', () => {
     expect((await call(lirrPath('penn', '102'))).status).toBe(200);
     upstream({ lirrFeed: { status: 503 } });
     expect((await call(lirrPath('penn', '102'))).status).toBe(200);
+  });
+});
+
+describe('the LIRR feed failing while TrainTime answers', () => {
+  it.each([
+    ['an error answer', { status: 503 }],
+    ['a network failure', { throw: true }],
+    ['an empty 200, no feed clock', new Uint8Array(0)],
+  ])('is TrainTime\'s board (%s), the one a wedged feed gets', async (_name, lirrFeed) => {
+    at(LIRR_AT + 20 * 60);
+    upstream();
+    const wedged = await (await call(lirrPath('penn', '102'))).json();
+    await clearRail();
+    upstream({ lirrFeed });
+    const res = await call(lirrPath('penn', '102'));
+    expect(res.status).toBe(200);
+    const vm = await res.json();
+    expect(vm).toEqual(wedged);
+    expect(vm.viaTraintime).toBe(true);
+    expect(vm.departures.length).toBeGreaterThan(0);
+    expect(vm.stale).toBeUndefined();
+    expect(Number.isFinite(vm.alertsAt)).toBe(true); // the banner half stands too
+  });
+
+  it('is held only as long as the TrainTime list behind it, and asks the feed again after its backoff', async () => {
+    const clock = at(LIRR_AT + 60);
+    const { calls } = upstream({ lirrFeed: { status: 503 } });
+    expect((await call(lirrPath('penn', '102'))).headers.get('cache-control')).toBe(`public, max-age=${RAIL_TTL_S}`);
+    clock.mockReturnValue((LIRR_AT + 60 + 20) * 1000);
+    expect((await call(lirrPath('penn', '102'))).headers.get('cache-control')).toBe(`public, max-age=${RAIL_TTL_S - 20}`);
+    expect(calls).toMatchObject({ lirrFeed: 2, nyk: 1 });
+  });
+
+  it('goes on naming the lost feed when the answer comes from the failure backoff', async () => {
+    at(LIRR_AT + 60);
+    const { calls } = upstream({ lirrFeed: { status: 503 } });
+    for (let i = 0; i < 2; i++) {
+      const res = await call(lirrPath('penn', '102'));
+      expect(res.headers.get('x-rail-failed')).toBe('feed');
+      expect((await res.json()).viaTraintime).toBe(true);
+    }
+    expect(calls.lirrFeed).toBe(1); // the second was not a new attempt
+  });
+
+  it('is a 502 when TrainTime has no trains for the setting', async () => {
+    at(LIRR_AT + 60);
+    upstream({ lirrFeed: { status: 503 }, nyk: { arrivals: [] } });
+    const res = await call(lirrPath('penn', '102'));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toBe('upstream_failed');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('one terminal\'s list is enough for a board of both', async () => {
+    at(LIRR_AT + 60);
+    upstream({ lirrFeed: { status: 503 }, gct: { status: 503 } });
+    const res = await call(lirrPath('both', '102'));
+    expect(res.status).toBe(200);
+    expect((await res.json()).departures.every((d) => d.origin === 'penn')).toBe(true);
+    expect(res.headers.get('x-rail-failed')).toBe('feed,traintime');
+  });
+
+  it('Metro-North has no second source: still a 502', async () => {
+    at(MNR_AT + 60);
+    upstream({ mnrFeed: { status: 503 } });
+    expect((await call(mnrPath('4'))).status).toBe(502);
+  });
+});
+
+describe('what the health checks read of a lost input', () => {
+  // The checks' own paths through the route, and their verdict on its answer.
+  const verdict = async (name) => {
+    const check = CHECKS.find((c) => c.name === name);
+    const res = await call(check.path);
+    return res.ok ? check.ok(await res.json(), { now: Date.now(), headers: res.headers }) : `HTTP ${res.status}`;
+  };
+
+  it('nothing lost: no header, and both checks pass', async () => {
+    at(LIRR_AT + 60);
+    upstream();
+    expect((await call(lirrPath('penn', '102'))).headers.has('x-rail-failed')).toBe(false);
+    expect(await verdict('lirr')).toBe(true);
+    at(MNR_AT + 60);
+    await clearRail();
+    expect((await call(mnrPath('4'))).headers.has('x-rail-failed')).toBe(false);
+    expect(await verdict('mnr')).toBe(true);
+  });
+
+  it('TrainTime refusing the worker fails lirr', async () => {
+    at(LIRR_AT + 60);
+    upstream({ nyk: { status: 403 } });
+    expect((await call(lirrPath('penn', '102'))).headers.get('x-rail-failed')).toBe('traintime');
+    expect(await verdict('lirr')).toBe('TrainTime failed: no tracks and no fallback');
+  });
+
+  it('a board covered by TrainTime fails lirr, for a feed that failed and one that stopped', async () => {
+    at(LIRR_AT + 60);
+    upstream({ lirrFeed: { status: 503 } });
+    expect(await verdict('lirr')).toBe('MTA feed failed, TrainTime is covering');
+    await clearRail();
+    at(LIRR_AT + 20 * 60);
+    upstream();
+    expect(await verdict('lirr')).toBe('MTA feed clock stopped, TrainTime is covering');
+  });
+
+  it('one TrainTime failure does not page; a board that cannot be had still does, at once', async () => {
+    at(LIRR_AT + 60);
+    upstream({ nyk: (n) => (n === 1 ? { throw: true } : TRAINTIME_NYK) });
+    expect(await verdict('lirr')).toBe(true);
+    await clearRail();
+    upstream({ lirrFeed: { status: 503 }, nyk: { status: 503 } });
+    expect(await verdict('lirr')).toBe('HTTP 502');
+  });
+
+  it('an alerts digest past the hour fails either, by the time the route gives it', async () => {
+    for (const [name, now] of [['lirr', LIRR_AT + 60], ['mnr', MNR_AT + 60]]) {
+      await clearRail();
+      upstream();
+      at(now - 61 * 60);
+      expect((await call(`/alerts/${name}`)).status, name).toBe(200);
+      // An hour on the alerts feed is down, and the last good digest stands in.
+      at(now);
+      upstream({ [`${name}Alerts`]: { status: 503 } });
+      const vm = await (await call(CHECKS.find((c) => c.name === name).path)).json();
+      expect(vm.alertsAt, name).toBe(now - 61 * 60);
+      expect(await verdict(name), name).toBe('alerts digest 61 min old');
+    }
+  });
+
+  it('an alerts digest that is gone fails either; an empty current one passes', async () => {
+    at(LIRR_AT + 60);
+    upstream({ lirrAlerts: { status: 503 } });
+    expect(await verdict('lirr')).toBe('no alerts digest');
+    at(MNR_AT + 60);
+    upstream({ mnrAlerts: { status: 503 } });
+    expect(await verdict('mnr')).toBe('no alerts digest');
+    await clearRail();
+    upstream({ mnrAlerts: { ...alertsFeed(), entity: [] } });
+    expect(await verdict('mnr')).toBe(true);
   });
 });
 
@@ -527,7 +733,7 @@ describe('the cards ask the route', () => {
 
   it('a feed that cannot be had is a failed fetch on the card', async () => {
     at(LIRR_AT + 60);
-    upstream({ lirrFeed: { status: 503 }, mnrFeed: { status: 503 } });
+    upstream({ lirrFeed: { status: 503 }, mnrFeed: { status: 503 }, nyk: { status: 503 } });
     await expect(lirrFetch({ lirr: { origin: 'penn', dest: '102', alerts: true } }, viaWorker())).rejects.toThrow('HTTP 502');
     await expect(mnrFetch({ mnr: { dest: '4', alerts: true } }, viaWorker())).rejects.toThrow('HTTP 502');
   });

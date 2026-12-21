@@ -999,8 +999,9 @@ function renderPhotoField(src) {
         ? `${WORKER_URL}/gdrive/album?folder=${encodeURIComponent(id)}`
         : `${WORKER_URL}/icloud/album?token=${encodeURIComponent(id)}`;
       const res = await fetch(endpoint);
-      if (res.status === 503) { status.textContent = 'The server needs a Google Drive key (GDRIVE_KEY).'; return; }
       const digest = await res.json();
+      // The worker's own word for it, not the bare 503 an outage can also give.
+      if (digest?.error === 'gdrive_not_configured') { status.textContent = 'The server needs a Google Drive key (GDRIVE_KEY).'; return; }
       if (!digest.photos?.length) throw new Error('empty');
       cfg[key].album = id;
       status.textContent = `Found ${digest.photos.length} photos.`;

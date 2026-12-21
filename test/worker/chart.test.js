@@ -16,7 +16,7 @@ const call = (path, init, extraEnv = {}) =>
 
 const cacheKey = (kind, key) => new Request(`https://api.test/__cache/${kind}/${encodeURIComponent(key)}`);
 const clearCache = (key) =>
-  Promise.all([caches.default.delete(cacheKey('fresh', key)), caches.default.delete(cacheKey('stale', key))]);
+  Promise.all(['fresh', 'stale', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
 
 // The chart index lives in one Cache API entry of its own, beside the route's
 // fresh/stale pair; tests read it to see what a refresh classified.

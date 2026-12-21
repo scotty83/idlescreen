@@ -1,4 +1,4 @@
-// The board's own reloads: the nightly one at ~4 AM and the one that follows a
+// The board's own reloads: the nightly one soon after 4 AM and the one that follows a
 // redeploy (main.js startSelfHealing). Both used to call location.reload()
 // outright, which had two ways to hurt an unattended board.
 //
@@ -24,6 +24,7 @@
 
 import { fetchJSON } from './net.js';
 import { isEditing } from './expand.js';
+import { randomWithin } from './scheduler.js';
 
 // How long a touch keeps an open Settings or editor holding the reload.
 export const ACTIVE_MS = 10 * 60 * 1000;
@@ -34,6 +35,22 @@ export const PROBE_RETRY_MS = 5 * 60 * 1000;
 // What counts as someone at the board. Passive capture listeners: they only
 // note the time, and nothing a handler does can stop them hearing it.
 export const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'input', 'wheel'];
+
+// The nightly reload picks up deploys and clears any memory creep, and neither
+// cares about the exact minute. So each board takes a random moment in the half
+// hour from 4 AM: at 4:00:00 sharp, every board in an office reloaded together
+// and then booted together, its whole first burst of fetches in step.
+const NIGHTLY_HOUR = 4;
+export const NIGHTLY_SPREAD_MS = 30 * 60 * 1000;
+
+// Milliseconds from `now` to this board's next nightly reload. Never before the
+// hour, so the page that reload brings, booted inside the window, finds today's
+// 4 AM behind it and waits for tomorrow's rather than reloading again.
+export function msUntilNightlyReload({ now = new Date(), random = Math.random } = {}) {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), NIGHTLY_HOUR, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  return next - now + randomWithin(NIGHTLY_SPREAD_MS, random);
+}
 
 // Every dependency is a parameter so the tests can drive the clock, the
 // network and the page; main.js takes the defaults. `busy` answers whether

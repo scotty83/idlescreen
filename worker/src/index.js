@@ -23,7 +23,7 @@ import { fetchChart, resolveTopic, CHART_TTL_S } from './chart.js';
 import { fetchF1, mendF1, F1_TTL_S } from './f1.js';
 import { fetchGolf, fetchTennis, SCORES_TTL_S } from './scores.js';
 import { fetchAmtrak } from './amtrak.js';
-import { lirrQuery, mnrQuery, lirrDepartures, mnrDepartures } from './rail.js';
+import { lirrQuery, mnrQuery, lirrDepartures, mnrDepartures, RAIL_FAILED_HEADER } from './rail.js';
 import { runHealthChecks, notify, alertPlan, nextFailingState, heartbeat } from './health.js';
 
 const CORS = {
@@ -227,7 +227,18 @@ const stamped = (digest) =>
     ? { updatedAt: Math.floor(Date.now() / 1000), stale: false, ...digest }
     : digest);
 
-async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0, backupOk } = {}) {
+// How long a route remembers that its upstream just failed, unless it names a
+// time of its own (see the failure backoff in cached()). Half the fastest
+// card's one-minute poll, so a lone board always finds the window closed again
+// by its next poll and a recovery reaches it no later than it would have with
+// no backoff at all, while any number of boards behind one colo cost a dead
+// upstream one attempt per half minute instead of one per poll each. A route
+// whose fresh life is shorter than this (a markets list down to its last
+// second) loses nothing by it: the window only opens on a failure, and what is
+// answered inside it is what the failure itself was answered with.
+const FAIL_BACKOFF_S = 30;
+
+async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = FAIL_BACKOFF_S, backupOk } = {}) {
   const cache = caches.default;
   const freshKey = new Request(`${origin}/__cache/fresh/${encodeURIComponent(key)}`);
   const staleKey = new Request(`${origin}/__cache/stale/${encodeURIComponent(key)}`);
@@ -286,22 +297,24 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0, back
   // every poll; nothing longer-lived is written, so a publication created
   // after the miss is found once that window passes.
   const notFound = () => json({ error: 'not_found' }, 404, NO_STORE);
-  // Failure backoff, off unless a route asks for it. A fetcher that fails SLOWLY
-  // (NJ Transit aborts at 10s) otherwise pays that stall on every board poll for
-  // as long as the outage lasts: a failure leaves nothing in the fresh entry, so
-  // the next request queues behind the same timing-out upstream, and the board's
-  // own 15s fetch timeout starts expiring first, so nothing refreshes at all.
+  // Failure backoff, on every route (FAIL_BACKOFF_S unless the route names its
+  // own). A fetcher that fails SLOWLY (most abort at 10s) otherwise pays that
+  // stall on every board poll for as long as the outage lasts: a failure leaves
+  // nothing in the fresh entry, so the next request queues behind the same
+  // timing-out upstream, and the board's own 15s fetch timeout starts expiring
+  // first, so nothing refreshes at all. Nor do the boards slow down by
+  // themselves: last-good is a 200, which reads to them as a working route.
   // Remembering the failure for a few seconds costs the reader nothing (the
   // answer inside the window is the one they would have got anyway, last-good or
   // the error) and hands the upstream one attempt per window instead of one per
   // poll. Deliberately NOT logged again here: the failure that opened the window
-  // already logged itself below.
-  if (failBackoffS) {
-    const failed = await cache.match(failKey);
-    if (failed) {
-      const detail = await failed.text();
-      return detail === NOT_FOUND ? notFound() : lastGoodOrError(detail);
-    }
+  // already logged itself below. The entry carries its own deadline, read here
+  // rather than trusted to its max-age, so one the edge keeps too long cannot
+  // hold a recovered upstream off (rail.js reads its own the same way).
+  const failed = await cache.match(failKey);
+  if (failed && Number(failed.headers.get(FRESH_UNTIL)) > Date.now()) {
+    const detail = await failed.text();
+    return detail === NOT_FOUND ? notFound() : lastGoodOrError(detail);
   }
   try {
     let fresh = stamped(await fetcher());
@@ -353,13 +366,13 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0, back
     console.warn(missing
       ? `[cached] ${key} not found upstream: ${String(err?.message ?? err)}`
       : `[cached] ${key} upstream failed, serving stale if available: ${String(err?.message ?? err)}`);
-    if (failBackoffS) {
-      try {
-        await cache.put(failKey, new Response(missing ? NOT_FOUND : String(err), { headers: { 'Cache-Control': `max-age=${failBackoffS}` } }));
-      } catch {
-        // Best effort, like every other put here: a failed write just means the
-        // next request tries the upstream again.
-      }
+    try {
+      await cache.put(failKey, new Response(missing ? NOT_FOUND : String(err), {
+        headers: { 'Cache-Control': `max-age=${failBackoffS}`, [FRESH_UNTIL]: String(Date.now() + failBackoffS * 1000) },
+      }));
+    } catch {
+      // Best effort, like every other put here: a failed write just means the
+      // next request tries the upstream again.
     }
     return missing ? notFound() : lastGoodOrError(String(err));
   }
@@ -370,7 +383,8 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = 0, back
 // longer refresh clock inside getNjtSchedule). 180s is ~1.5x the card's 2-minute
 // poll; at 120s the entry expired just before every poll, so a board alone on
 // the route missed about half the time (see the services route for the rule).
-// 60s of failure backoff, short enough that recovery costs at most one board
+// 60s of failure backoff rather than the usual 30, since the card polls half as
+// often as the fastest ones: short enough that recovery costs at most one board
 // poll and long enough that a dead NJT is not re-dialed by every board on every
 // refresh.
 const NJT_TTL_S = 180;
@@ -397,7 +411,9 @@ const ALERTS_TTL_S = { subway: 180, lirr: 120, mnr: 120 };
 
 // The /alerts/<system> answer. The rail departure routes read the same entry,
 // under the same key and TTL, so a board asking for its departures with alerts
-// and one asking for the digest itself share one MTA fetch. (Called with the
+// and one asking for the digest itself share one MTA fetch, and one failure: a
+// hung alerts feed costs a colo one ten-second wait per backoff window, not one
+// on every departures request, whose board waits for its banner. (Called with the
 // request's url, like every route's cached(), which the envelope sweep in
 // test/worker/worker.test.js counts by that spelling.)
 const mtaAlerts = (url, system) =>
@@ -407,11 +423,17 @@ const mtaAlerts = (url, system) =>
 // what is left of the shortest-lived input behind it, so feed age plus board
 // cache stays inside the inputs' half minute; the 502 is no-store like every
 // error, so the next poll reaches the worker.
-function railResponse({ status, vm, freshUntil, detail }) {
+// An input that failed behind a 200 is named in a header, for the health
+// checks (railBoardOk in health.js): the body is the card's view-model and says
+// nothing a card does not draw, and the card reads no headers.
+function railResponse({ status, vm, freshUntil, failed, detail }) {
   if (status !== 200) return json({ error: 'upstream_failed', detail }, 502, NO_STORE);
   // Rounded down: a board must not hold the answer past the inputs' deadline.
   const maxAge = Math.max(0, Math.floor((freshUntil - Date.now()) / 1000));
-  return json(vm, 200, { 'Cache-Control': `public, max-age=${maxAge}` });
+  return json(vm, 200, {
+    'Cache-Control': `public, max-age=${maxAge}`,
+    ...(failed?.length && { [RAIL_FAILED_HEADER]: failed.join(',') }),
+  });
 }
 
 const YAHOO_UA =
@@ -482,15 +504,16 @@ async function fetchQuote(symbol) {
 
 // Subrequest budget for one /markets miss, worst case (Free plan: 50, fetch()
 // and Cache API calls counted together):
-//   cached(): fresh match                                   1
+//   cached(): fresh match + failure backoff match           2
 //   quote map: match                                        1
 //   20 symbols (the route cap) x chart + daily-bars        40
 //   quote map: put                                          1
 //   cached(): fresh put + stale put                         2
 //                                                         ----
-//                                                          45
-// A total wipeout instead costs 1 + 1 + 20 + the stale match = 23. Raising the
-// symbol cap past 20 breaks this budget: re-count before touching it.
+//                                                          46
+// A total wipeout instead costs 2 + 1 + 20 + the backoff put and the stale
+// match = 25. Raising the symbol cap past 20 breaks this budget: re-count
+// before touching it.
 async function fetchMarkets(origin, symbols) {
   // One unresolvable symbol shouldn't 502 the whole batch (and, without a
   // negative cache, re-hit Yahoo for the good symbols on every retry). Drop
@@ -554,7 +577,7 @@ const SVC_MAP_MAX = Object.keys(SERVICES).length;
 // only on its last attempt. Only a 5xx, a network error or a 200 with the wrong
 // body spends a retry; a 4xx ends a source after one request (see fetchJson),
 // so a feed that 403s or 429s costs 1 here, not 3:
-//   cached(): fresh match                                         1
+//   cached(): fresh match + failure backoff match                 2
 //   row map: match                                                1
 //   10 single-feed providers x 3 attempts                        30
 //   m365: consumer feed + mirror, x 3 attempts each               6
@@ -564,10 +587,10 @@ const SVC_MAP_MAX = Object.keys(SERVICES).length;
 //   cached(): fresh put + stale put (a complete digest), or
 //     mend's stale match + fresh put (a partial one)              2
 //                                                               ----
-//                                                                45
-// A total wipeout instead costs 1 + 1 + 40 + the stale match = 43 (nothing to
-// put in the map). Adding a provider, an attempt or a source breaks this
-// budget: re-count before touching any of them.
+//                                                                46
+// A total wipeout instead costs 2 + 1 + 40 + the backoff put and the stale
+// match = 45 (nothing to put in the map). Adding a provider, an attempt or a
+// source breaks this budget: re-count before touching any of them.
 async function fetchServices(origin, ids, env) {
   // Started before the map read, so the fan-out's deadline covers it too.
   const deadline = Date.now() + SVC_DEADLINE_MS;

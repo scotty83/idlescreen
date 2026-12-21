@@ -66,5 +66,11 @@ export function mapRidePath(json, nowSec) {
 export async function fetchPathRealtime() {
   const res = await fetch(FEED, { signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`ridepath ${res.status}`);
-  return mapRidePath(await res.json(), Math.floor(Date.now() / 1000));
+  const digest = mapRidePath(await res.json(), Math.floor(Date.now() / 1000));
+  // PATH runs around the clock and the feed names every station even when no
+  // train is due, so no stations at all is a body that is not the feed (an
+  // error with a 200, a reshape), not a quiet hour. Thrown, so the route serves
+  // its last good digest marked stale.
+  if (!Object.keys(digest.stations).length) throw new Error('ridepath: no stations in the feed');
+  return digest;
 }
