@@ -983,6 +983,8 @@ describe('a malformed 200 is a failure', () => {
     ['/news/npr', 'news:npr', '<?xml version="1.0"?><rss version="2.0"><channel><item><title>Hi</title></item></channel></rss>', (d) => [d.xml], [
       '', '<!DOCTYPE html><html><body>Checking your browser</body></html>', '{"error":"x"}',
       '<!-- x --><html><!-- <rss version="2.0"> --><script>"<feed>"</script></html>', // a page that mentions a feed
+      '<!-- vendor --><html><body>Checking<!-- news --><feed></feed></body></html>', // after a comment of its own
+      `<!DOCTYPE html>${'<!-- x -->'.repeat(60)}<html></html>`, // refused at once, not after 2^60 tries
     ]],
   ];
   const reset = async (key) => { await clearCache(key); await resetTeams('10'); };

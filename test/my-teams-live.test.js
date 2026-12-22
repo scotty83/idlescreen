@@ -55,6 +55,15 @@ describe('My Teams: an old score is not a live one', () => {
     expect(live(el)).toEqual([]);
   });
 
+  it('does not bring the dot back when the same answer returns as last-good to a board running behind', async () => {
+    const ahead = S + 600; // the worker's clock
+    const first = await fetch({ mlb, nba: nba({ updatedAt: ahead }) });
+    vi.setSystemTime((S + 360) * 1000);
+    const again = await fetch({ mlb, nba: nba({ stale: true, updatedAt: ahead }) }, first);
+    expect(live(draw(again))).toEqual([]);
+    expect(order(again)).toEqual(['mlb', 'nba']);
+  });
+
   it('leaves the payload unchanged between polls when no game is on', async () => {
     const idle = { mlb, nba: { row: row('nba', 'post'), stale: false, updatedAt: S } };
     const first = JSON.stringify(await fetch(idle));

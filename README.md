@@ -260,8 +260,8 @@ One location drives all three cards.
   normalizer, the picker and the Worker. *Configure:* Settings → Markets
   (add/remove tickers; unknown symbols are rejected).
 - **Markets News** — newest finance stories merged across the sources you
-  enable (MarketWatch, WSJ Markets, FT Markets, CNBC, NYT Business, Yahoo
-  Finance on by default; Seeking Alpha opt-in). *Configure:* Settings →
+  enable (MarketWatch, WSJ Markets, FT Markets, Bloomberg, CNBC, NYT
+  Business on by default; Seeking Alpha opt-in). *Configure:* Settings →
   Markets News.
 
 ### Sports

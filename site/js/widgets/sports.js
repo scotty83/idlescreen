@@ -150,7 +150,11 @@ export async function fetchData(cfg, net, { last = null } = {}) {
       // a time that moved on every row would have the card's payload written to
       // storage at every poll, all day (store.js saveCache skips an unchanged one).
       const at = obtainedAt({ stale, updatedAt }, nowSec);
-      const liveUntil = stale ? (at === null ? 0 : at + LIVE_MAX_S) : nowSec + LIVE_MAX_S;
+      // The last good copy of an answer this board has already had keeps the end it
+      // was given then: dated again by the worker's clock, a board running behind
+      // would bring its dot back.
+      const had = stale && last?.rows?.find((r) => r.lg === lg && r.id === id && r.at === at);
+      const liveUntil = had ? liveEnd(had) : stale ? (at === null ? 0 : at + LIVE_MAX_S) : nowSec + LIVE_MAX_S;
       return row ? [{ row: { ...row, id, at, ...(row.state === 'in' && { liveUntil }) }, stale, updatedAt }] : [];
     }
     const row = last?.rows?.find((r) => r.lg === lg && r.id === id);

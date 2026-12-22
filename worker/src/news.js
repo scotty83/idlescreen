@@ -74,8 +74,10 @@ export function newsFeedUrl(id) {
 }
 
 // The document's own first element, past any XML declaration, comments and
-// doctype: a page that merely mentions a feed is still a page.
-const FEED_ROOT = /^\uFEFF?\s*(?:<\?[^>]*>\s*|<!--[^]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<(?:rss|feed|rdf:RDF)[\s/>]/i;
+// doctype: a page that merely mentions a feed is still a page. A comment ends at
+// its first -->, and may not match past it: allowed to, a page of thirty comments
+// took seconds to refuse.
+const FEED_ROOT = /^\uFEFF?\s*(?:<\?[^>]*>\s*|<!--(?:(?!-->)[^])*-->\s*|<!DOCTYPE[^>]*>\s*)*<(?:rss|feed|rdf:RDF)[\s/>]/i;
 
 export async function fetchNewsFeed(id) {
   const url = newsFeedUrl(id);
