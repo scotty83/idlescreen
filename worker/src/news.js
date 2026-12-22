@@ -9,7 +9,6 @@ const FEEDS = {
   marketwatch: 'https://feeds.content.dowjones.io/public/rss/mw_topstories',
   'wsj-markets': 'https://feeds.content.dowjones.io/public/rss/RSSMarketsMain',
   'ft-markets': 'https://www.ft.com/markets?format=rss',
-  'yahoo-finance': 'https://finance.yahoo.com/news/rssindex',
   seekingalpha: 'https://seekingalpha.com/feed.xml',
   espn: 'https://www.espn.com/espn/rss/news',
   'cbs-sports': 'https://www.cbssports.com/rss/headlines/',

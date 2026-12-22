@@ -25,9 +25,8 @@ export const MARKET_SOURCES = [
   ['sa', 'Seeking Alpha', 'proxy', 'seekingalpha', 'Professional'],
   ['cnbc', 'CNBC', 'proxy', 'cnbc', 'General'],
   ['nyt-business', 'NYT Business', 'direct', 'https://rss.nytimes.com/services/xml/rss/nyt/Business.xml', 'General'],
-  ['yahoo-finance', 'Yahoo Finance', 'proxy', 'yahoo-finance', 'General'],
 ];
-export const DEFAULT_MARKET_SOURCES = ['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business', 'yahoo-finance'];
+export const DEFAULT_MARKET_SOURCES = ['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business'];
 const SOURCE_BY_ID = Object.fromEntries(MARKET_SOURCES.map((s) => [s[0], s]));
 
 export function render(el, vm, _cfg, { nowMs } = {}) {

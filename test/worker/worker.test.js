@@ -1870,7 +1870,7 @@ describe('/news', () => {
     });
 
   it('resolves the finance feed ids and rejects unknown ids', () => {
-    for (const id of ['cnbc', 'marketwatch', 'yahoo-finance', 'seekingalpha']) {
+    for (const id of ['cnbc', 'marketwatch', 'seekingalpha']) {
       expect(newsFeedUrl(id)).toMatch(/^https:\/\//);
     }
     expect(newsFeedUrl('not-a-feed')).toBeNull();

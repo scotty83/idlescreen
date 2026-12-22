@@ -816,10 +816,14 @@ describe('weather units', () => {
 
 describe('marketsnews config', () => {
   it('defaults to all sources except Seeking Alpha and filters junk ids', () => {
-    const DEFAULTS = ['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business', 'yahoo-finance'];
+    const DEFAULTS = ['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business'];
     expect(normalizeConfig({}).marketsnews.sources).toEqual(DEFAULTS);
     expect(normalizeConfig({ marketsnews: { sources: ['cnbc', 'bogus'] } }).marketsnews.sources).toEqual(['cnbc']);
     expect(normalizeConfig({ marketsnews: { sources: [] } }).marketsnews.sources).toEqual(DEFAULTS);
+    // Yahoo Finance closed its news feed in December 2026: a saved pick is
+    // dropped, and a board that had nothing else gets the defaults.
+    expect(normalizeConfig({ marketsnews: { sources: ['yahoo-finance', 'cnbc'] } }).marketsnews.sources).toEqual(['cnbc']);
+    expect(normalizeConfig({ marketsnews: { sources: ['yahoo-finance'] } }).marketsnews.sources).toEqual(DEFAULTS);
   });
 });
 

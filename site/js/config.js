@@ -75,7 +75,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   mnr: Object.freeze({ dest: '', alerts: true }), // Grand Central board destination filter
   bus: Object.freeze({ legs: Object.freeze([]) }), // up to 2 route-first legs
   markets: Object.freeze({ symbols: Object.freeze(['^DJI', '^IXIC', '^GSPC']) }), // removable like any ticker
-  marketsnews: Object.freeze({ sources: Object.freeze(['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business', 'yahoo-finance']) }),
+  marketsnews: Object.freeze({ sources: Object.freeze(['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business']) }),
   services: Object.freeze({ list: Object.freeze(['webex', 'slack', 'm365']) }), // first-enable default; SERVICE_IDS is the full menu
   // Chart of the Day: hide-politics on by default (client-side keyword filter);
   // topics = curated CHART_TOPICS slugs the card cycles through on refresh.
@@ -357,7 +357,7 @@ export function normalizeConfig(raw) {
     },
     marketsnews: {
       sources: (() => {
-        const valid = new Set(['mw', 'wsj-markets', 'ft-markets', 'sa', 'cnbc', 'nyt-business', 'yahoo-finance']); // MARKET_SOURCES ids
+        const valid = new Set(['mw', 'wsj-markets', 'ft-markets', 'sa', 'cnbc', 'nyt-business']); // MARKET_SOURCES ids
         const picked = (Array.isArray(raw.marketsnews?.sources) ? raw.marketsnews.sources : []).filter((s) => valid.has(s));
         return picked.length ? picked : [...DEFAULT_CONFIG.marketsnews.sources];
       })(),
