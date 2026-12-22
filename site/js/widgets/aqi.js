@@ -1,11 +1,14 @@
-// Air quality + sun/moon widget. AQI from Open-Meteo's air-quality API
-// (browser-direct); sunrise/sunset piggyback on the weather view model;
-// moon phase is computed locally.
+// Air quality + sun/moon widget. AQI from Open-Meteo's air-quality API and
+// UV, sunrise and sunset from its forecast, both through the worker's /air
+// route; moon phase is computed locally.
 
 import { escapeHtml } from '../util.js';
 import { icon } from '../icons.js';
 import { cardSize, sizeTier } from '../capacity.js';
 import { timeLabel } from './weather.js';
+import { WORKER_URL } from '../env.js';
+import { workerFirst } from '../worker-first.js';
+import { airUrl, sunUrl } from '../weather-sources.js';
 
 export const meta = {
   id: 'aqi', title: 'Air & Sky', refreshMs: 60 * 60 * 1000,
@@ -113,19 +116,41 @@ export function mapAqi(aqJson, sunJson, now) {
   };
 }
 
-export async function fetchData(cfg, net) {
+// How long a refresh may take in all: the fifteen seconds its two requests,
+// sent together, could always take. The worker gives its upstreams five
+// (worker/src/weather.js), so six hears its answer even when they stall.
+const BUDGET_MS = 15000;
+const WORKER_MS = 6000;
+
+// The card's view-model from the parts of an answer, whoever fetched them.
+// `updatedAt` (epoch seconds) is when they left Open-Meteo, not when the worker
+// passed them on. The moon is worked out here, from the board's own clock.
+function toVm({ air, sun, updatedAt, stale }) {
+  const vm = mapAqi(air, sun, new Date());
+  vm.updatedAt = updatedAt;
+  if (stale) vm.stale = true;
+  return vm;
+}
+
+// The worker's /air first, which asks once per location for every board there;
+// the board's own two requests when it cannot answer (worker-first.js).
+export async function fetchData(cfg, net, { last = null, lastAt = null } = {}) {
   const { lat, lon } = cfg.loc;
-  const [aq, sun] = await Promise.all([
-    net.fetchJSON(
-      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi&timezone=auto`,
-    ),
-    // Own tiny forecast call for sun times — no dependency on the weather
-    // widget being enabled or having fetched first.
-    net
-      .fetchJSON(
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=uv_index&daily=sunrise,sunset,uv_index_max&forecast_days=1&timezone=auto`,
-      )
-      .catch(() => null),
-  ]);
-  return mapAqi(aq, sun, new Date());
+  return workerFirst(net, {
+    ask: `${WORKER_URL}/air?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+    toVm,
+    workerMs: WORKER_MS,
+    budgetMs: BUDGET_MS,
+    last,
+    lastAt,
+    direct: async (_answer, timeoutMs) => {
+      const opts = { timeoutMs: timeoutMs() };
+      const [air, sun] = await Promise.all([
+        net.fetchJSON(airUrl(cfg.loc), opts),
+        // Sun times and UV only: the air quality stands without them.
+        net.fetchJSON(sunUrl(cfg.loc), opts).catch(() => null),
+      ]);
+      return toVm({ air, sun, updatedAt: Math.floor(Date.now() / 1000) });
+    },
+  });
 }

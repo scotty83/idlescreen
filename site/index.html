@@ -56,19 +56,16 @@
      tag; a disallowed URL can still be listed from links, just blind. The setup
      pages and the audit harnesses carry the same line for the same reason. -->
 <meta name="robots" content="noindex">
-<!-- Warm the two hosts every board talks to before the module graph has even
-     parsed: the API worker (transit, markets, news, …) and Open-Meteo, which
-     the Weather card in the default layout fetches browser-direct. Both are
-     CORS fetches, so both hints are `crossorigin` — that is the connection
-     pool the fetches will actually reuse. Only Open-Meteo is listed here. The
-     API host depends on which name served the page (idlescreen.app talks to
-     api.idlescreen.app, unsleep.app to api.unsleep.app, and so on; js/env.js),
-     so a fixed link warmed the wrong one on every other name, and the CSP
-     forbids the inline script that could choose. js/bootguard.js, the classic
-     script that runs ahead of the module graph, adds that hint instead. Third-party per-widget hosts are
-     deliberately NOT listed: a preconnect a board never uses is a wasted
-     socket on a stack that has few to spare. -->
-<link rel="preconnect" href="https://api.open-meteo.com" crossorigin>
+<!-- No preconnect here on purpose. The one host every board talks to is the API
+     worker, and its name depends on which name served the page (idlescreen.app
+     talks to api.idlescreen.app, unsleep.app to api.unsleep.app, and so on;
+     js/env.js), so a fixed link warmed the wrong one on every other name, and
+     the CSP forbids the inline script that could choose. js/bootguard.js, the
+     classic script that runs ahead of the module graph, adds that hint
+     instead. Third-party hosts are deliberately NOT listed: a preconnect a
+     board never uses is a wasted socket on a stack that has few to spare.
+     Open-Meteo was listed while the Weather card asked it directly; that card
+     asks the worker now. -->
 <!-- SVG first for anything that takes one; the 32px PNG is the fallback and the
      touch icon must stay a PNG, which iOS is the only consumer of. All three are
      the small master except the touch icon, which uses the full one at a size

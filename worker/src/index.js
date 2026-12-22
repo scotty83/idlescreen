@@ -23,6 +23,12 @@ import { fetchChart, resolveTopic, CHART_TTL_S } from './chart.js';
 import { fetchF1, mendF1, F1_TTL_S } from './f1.js';
 import { fetchGolf, fetchTennis, SCORES_TTL_S } from './scores.js';
 import { fetchAmtrak } from './amtrak.js';
+import {
+  pointQuery, fetchForecast, fetchWarnings, fetchAir, WEATHER_TTL_S, WARNINGS_TTL_S, AIR_TTL_S,
+  AIR_PARTIAL_TTL_S, OPEN_METEO_FAIL_BACKOFF_S, WEATHER_WAIT_MS, AIR_WAIT_MS,
+} from './weather.js';
+import { shareInFlight } from './inflight.js';
+import { inUS, NO_ALERTS } from '../../site/js/weather-sources.js';
 import { lirrQuery, mnrQuery, lirrDepartures, mnrDepartures, RAIL_FAILED_HEADER } from './rail.js';
 import { runHealthChecks, notify, alertPlan, nextFailingState, heartbeat } from './health.js';
 
@@ -238,7 +244,13 @@ const stamped = (digest) =>
 // answered inside it is what the failure itself was answered with.
 const FAIL_BACKOFF_S = 30;
 
-async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = FAIL_BACKOFF_S, backupOk } = {}) {
+// The longest a partial answer is held, unless its route names a time of its own
+// (see where it is used, below).
+const PARTIAL_TTL_S = 120;
+
+// `backup: false` is for an entry whose old copies are never worth serving: none
+// is written, and none is looked for when the fetcher fails (or to mend from).
+async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = FAIL_BACKOFF_S, partialTtlS = PARTIAL_TTL_S, backupOk, backup = true } = {}) {
   const cache = caches.default;
   const freshKey = new Request(`${origin}/__cache/fresh/${encodeURIComponent(key)}`);
   const staleKey = new Request(`${origin}/__cache/stale/${encodeURIComponent(key)}`);
@@ -281,10 +293,10 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = FAIL_BA
   // failure backoff's hit. (mend reads the backup too, but only to fill holes
   // in a fresh partial answer, and no route passes both.)
   const lastGoodOrError = async (detail) => {
-    const stale = await cache.match(staleKey);
+    const stale = backup ? await cache.match(staleKey) : null;
     if (stale) {
-      const backup = await stale.json();
-      if (!backupOk || backupOk(backup, Date.now())) return json({ ...backup, stale: true }, 200, NO_STORE);
+      const lastGood = await stale.json();
+      if (!backupOk || backupOk(lastGood, Date.now())) return json({ ...lastGood, stale: true }, 200, NO_STORE);
     }
     return json({ error: 'upstream_failed', detail }, 502, NO_STORE);
   };
@@ -322,9 +334,9 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = FAIL_BA
     // complete 24h backup exists, the backup fills the holes. The mended
     // payload keeps partial: true, so it still caches briefly and still never
     // overwrites the backup it borrowed from.
-    if (fresh?.partial && mend) {
-      const backup = await cache.match(staleKey);
-      if (backup) fresh = mend(fresh, await backup.json());
+    if (fresh?.partial && mend && backup) {
+      const lastGood = await cache.match(staleKey);
+      if (lastGood) fresh = mend(fresh, await lastGood.json());
     }
     const body = JSON.stringify(fresh);
     const entry = (ttl) =>
@@ -345,13 +357,13 @@ async function cached(origin, key, ttlS, fetcher, { mend, failBackoffS = FAIL_BA
     // A function ttlS is resolved here, once, on the digest actually being
     // served (after any mend), and floored at MIN_FRESH_S.
     const ttl = typeof ttlS === 'function' ? freshSeconds(ttlS(fresh)) : ttlS;
-    const freshTtl = fresh?.partial ? Math.min(ttl, 120) : ttl;
+    const freshTtl = fresh?.partial ? Math.min(ttl, partialTtlS) : ttl;
     try {
       // A `partial` payload (some upstreams failed) is fine to serve fresh, but
       // must NOT overwrite the complete 24h stale backup.
       await Promise.all([
         cache.put(freshKey, entry(freshTtl)),
-        ...(fresh?.partial ? [] : [cache.put(staleKey, entry(STALE_TTL_S))]),
+        ...(fresh?.partial || !backup ? [] : [cache.put(staleKey, entry(STALE_TTL_S))]),
       ]);
     } catch {
       // Caching is best-effort — a put failure must not drop the fresh payload
@@ -434,6 +446,33 @@ function railResponse({ status, vm, freshUntil, failed, detail }) {
     'Cache-Control': `public, max-age=${maxAge}`,
     ...(failed?.length && { [RAIL_FAILED_HEADER]: failed.join(',') }),
   });
+}
+
+// How long an answer of cached()'s may be held, in seconds: its max-age, or 0
+// for one it marked no-store (last-good, or an error).
+const maxAgeS = (res) => Number(/max-age=(\d+)/.exec(res.headers.get('Cache-Control') ?? '')?.[1] ?? 0);
+
+// The /weather answer, from its two cached() halves: the forecast's envelope as
+// it is (so updatedAt and stale are the forecast's, and an outage of Open-Meteo
+// is that half's own 502), with the warnings put beside it. `warnings` is null
+// for a point the Weather Service does not cover, where there are none to have.
+// A failed warnings request leaves `alerts: null`, never an empty list: the
+// board keeps the warnings it knows on the first and takes them down on the
+// second (weather.js carriedAlerts).
+// Held no longer than the shorter-lived half. The board's own browser cache
+// answers inside max-age, and the forecast's fifteen minutes there would have
+// swallowed a ten-minute poll whole, warnings included.
+async function weatherResponse(forecast, warnings) {
+  if (!forecast.ok) {
+    // Nobody will read the warnings, so their body is let go of rather than left
+    // for the runtime to find.
+    await warnings?.body?.cancel().catch(() => {});
+    return forecast;
+  }
+  if (warnings && !warnings.ok) await warnings.body?.cancel().catch(() => {});
+  const alerts = !warnings ? NO_ALERTS : warnings.ok ? { features: (await warnings.json()).features } : null;
+  const maxAge = Math.min(maxAgeS(forecast), warnings ? maxAgeS(warnings) : Infinity);
+  return json({ ...(await forecast.json()), alerts }, 200, maxAge > 0 ? { 'Cache-Control': `public, max-age=${maxAge}` } : NO_STORE);
 }
 
 const YAHOO_UA =
@@ -806,6 +845,44 @@ const handlers = {
         // board ages the banner from this (bannerAlerts in transit-alerts.js).
         return { ...schedule, alerts, alertsAt: Math.floor(Date.now() / 1000) };
       }, { failBackoffS: NJT_FAIL_BACKOFF_S });
+    }
+
+    // The Weather and Air & Sky cards' upstreams, asked once per location (see
+    // weather.js), and once for the boards that ask at the same moment
+    // (shareInFlight). Each key is built from the point its upstream is asked
+    // about: the forecast's rounded one, which a building shares, and the
+    // warnings' as close as the Weather Service takes it.
+    // Subrequests, worst case (both entries cold, a US point): the forecast's
+    // fresh match, backoff match, fetch and two puts (or, when it fails, a
+    // backoff put and a stale match) = 5. The warnings' two matches, fetch and
+    // one put = 4, or 5 when they fail, with a second fetch. So 10 at most.
+    // Outside the US: 5. All held: 2.
+    if (path === '/weather' && request.method === 'GET') {
+      const q = pointQuery(url.searchParams);
+      if (q.error) return json({ error: q.error }, 400);
+      const forecastKey = `weather:${q.forecast.lat},${q.forecast.lon}`;
+      const warningsKey = `nws:${q.warnings.lat},${q.warnings.lon}`;
+      const share = { ctx, waitMs: WEATHER_WAIT_MS };
+      return weatherResponse(...await Promise.all([
+        cached(url.origin, forecastKey, WEATHER_TTL_S, () => shareInFlight(forecastKey, () => fetchForecast(q.forecast), share), { failBackoffS: OPEN_METEO_FAIL_BACKOFF_S }),
+        // No last-good copy: a day-old list of warnings is wrong in both
+        // directions, and the board does better with the ones it last heard of.
+        inUS(q.warnings.lat, q.warnings.lon)
+          ? cached(url.origin, warningsKey, WARNINGS_TTL_S, () => shareInFlight(warningsKey, () => fetchWarnings(q.warnings), share), { backup: false })
+          : null,
+      ]));
+    }
+
+    if (path === '/air' && request.method === 'GET') {
+      const q = pointQuery(url.searchParams);
+      if (q.error) return json({ error: q.error }, 400);
+      // Subrequests, worst case: fresh match, backoff match, two fetches, two
+      // puts = 6 (also 6 when the air quality fails).
+      const key = `air:${q.forecast.lat},${q.forecast.lon}`;
+      return cached(url.origin, key, AIR_TTL_S, () => shareInFlight(key, () => fetchAir(q.forecast), { ctx, waitMs: AIR_WAIT_MS }), {
+        failBackoffS: OPEN_METEO_FAIL_BACKOFF_S,
+        partialTtlS: AIR_PARTIAL_TTL_S,
+      });
     }
 
     if (path === '/markets' && request.method === 'GET') {

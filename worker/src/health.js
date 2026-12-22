@@ -41,6 +41,8 @@ import { BUS_TTL_S } from './bus.js';
 import { SCORES_TTL_S } from './scores.js';
 import { NEWS_TTL_S } from './news.js';
 import { RAIL_FAILED_HEADER } from './rail.js';
+import { WEATHER_TTL_S, AIR_TTL_S } from './weather.js';
+import { forecastDrawable, hasSunTimes } from '../../site/js/weather-sources.js';
 
 const STALE_MAX = 3600; // 1h: past this, stale cache means the upstream is really down
 
@@ -119,6 +121,16 @@ function railBoardOk(j, { now = Date.now(), headers } = {}) {
   return true;
 }
 
+// Why a last-good answer fails the weather and air checks at once, where the
+// other routes are allowed an hour of it: boards cover for a stale answer by
+// asking Open-Meteo themselves, so no card shows the trouble, and a building of
+// them can use up the allowance these routes exist to spare. With Open-Meteo's
+// daily allowance gone, a stale answer is how it shows here first.
+function staleFault(j, now) {
+  const age = Number.isFinite(j.updatedAt) ? ` ${Math.round((now / 1000 - j.updatedAt) / 60)} min old` : '';
+  return `Open-Meteo not answering, last good copy${age}`;
+}
+
 export const CHECKS = [
   {
     name: 'site',
@@ -158,9 +170,32 @@ export const CHECKS = [
     ok: (j) => Array.isArray(j.indices) && j.indices.length > 0 && Number.isFinite(j.indices[0].price),
   },
   {
-    name: 'weather', // Open-Meteo, browser-direct (not proxied) — core dependency
-    url: 'https://api.open-meteo.com/v1/forecast?latitude=40.75&longitude=-73.99&hourly=temperature_2m&forecast_days=1',
-    ok: (j) => Array.isArray(j.hourly?.temperature_2m) && j.hourly.temperature_2m.length > 0,
+    // The Weather card's route, for midtown Manhattan. Until 2026-12-21 this
+    // probed Open-Meteo itself, because the boards did. A US point on purpose,
+    // so the Weather Service half is watched as well: the route stands without
+    // it (alerts: null) and every board then quietly keeps the warnings it had,
+    // which looks right and never shows a new one. An empty list is a calm day.
+    name: 'weather',
+    path: '/weather?lat=40.75&lon=-73.99',
+    maxStaleSec: WEATHER_TTL_S + STALE_MAX,
+    ok: (j, { now = Date.now() } = {}) => {
+      if (j.stale === true) return staleFault(j, now);
+      if (!forecastDrawable(j.forecast)) return 'no forecast in the answer';
+      return Array.isArray(j.alerts?.features) || 'Weather Service warnings not to be had';
+    },
+  },
+  {
+    // The Air & Sky card's route, same place. Its two halves come from two
+    // Open-Meteo hosts, and the route stands without the second (sun: null),
+    // which costs every card its UV dial and its sun times.
+    name: 'air',
+    path: '/air?lat=40.75&lon=-73.99',
+    maxStaleSec: AIR_TTL_S + STALE_MAX,
+    ok: (j, { now = Date.now() } = {}) => {
+      if (j.stale === true) return staleFault(j, now);
+      if (!Number.isFinite(j.air?.current?.us_aqi)) return 'no air quality reading';
+      return hasSunTimes(j.sun) || 'no sun times or UV';
+    },
   },
   {
     // Curated photos + backdrops; also proves GDRIVE_KEY works. A listing can

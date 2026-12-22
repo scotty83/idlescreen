@@ -5,7 +5,8 @@
 // out into site/js (ferry.js decodes with site/js/gtfs.js, scores.js maps with
 // site/js/espn-scores.js, alerts.js ranks with site/js/alert-rank.js, rail.js
 // builds the LIRR and Metro-North boards with site/js/rail-map.js and
-// site/js/alert-filter.js and names their stations from site/data), and
+// site/js/alert-filter.js and names their stations from site/data, weather.js
+// asks its upstreams with site/js/weather-sources.js), and
 // package.json with package-lock.json pin the wrangler that builds it and the
 // packages it bundles. A change to any of those ships a different worker, so
 // each is listed here one by one.
@@ -38,6 +39,7 @@ export const WORKER_PATHS = Object.freeze([
   'site/js/alert-rank.js',
   'site/js/alert-filter.js',
   'site/js/rail-map.js',
+  'site/js/weather-sources.js',
   'site/data/stations-lirr.json',
   'site/data/stations-mnr.json',
   'package.json',

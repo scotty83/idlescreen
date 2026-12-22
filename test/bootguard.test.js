@@ -339,8 +339,7 @@ describe('bootguard API preconnect', () => {
     window.happyDOM.setURL(home);
   });
 
-  const apiHints = () => [...document.querySelectorAll('link[rel="preconnect"]')]
-    .filter((l) => l.getAttribute('href') !== 'https://api.open-meteo.com');
+  const apiHints = () => [...document.querySelectorAll('link[rel="preconnect"]')];
 
   it('warms exactly the API origin env.js routes each host to', async () => {
     const seen = new Set();
@@ -382,6 +381,8 @@ describe('bootguard API preconnect', () => {
     // A hardcoded one is the bug: it warmed api.roomboard.app on every name.
     const html = readFileSync(resolve(process.cwd(), 'site/index.html'), 'utf8');
     expect(html).not.toMatch(/<link[^>]+rel="preconnect"[^>]+api\.(roomboard|idlescreen|unsleep)\.app/);
-    expect(html).toMatch(/<link rel="preconnect" href="https:\/\/api\.open-meteo\.com" crossorigin>/);
+    // Nor any other host: the Weather card asks the worker, so no third party
+    // is one every board connects to.
+    expect(html).not.toMatch(/<link[^>]+rel="preconnect"/);
   });
 });

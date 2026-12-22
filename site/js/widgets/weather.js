@@ -1,5 +1,7 @@
-// Weather widget: Open-Meteo forecast (browser-direct, CORS-open, keyless)
-// plus NWS active-alert banner. All forecast time strings stay in the
+// Weather widget: Open-Meteo forecast plus NWS active-alert banner, both from
+// the worker's /weather route, which asks once per location for every board
+// there. When it cannot answer, the board asks the two upstreams itself (both
+// keyless and CORS-open; worker-first.js). All forecast time strings stay in the
 // device-local timezone Open-Meteo returns (timezone=auto), with no Date
 // parsing of those. The one exception is a warning's end, which NWS writes with its offset
 // and which is parsed to an instant (alertEnds).
@@ -9,6 +11,11 @@ import { setCardNote, cardStatus } from '../card.js';
 import { icon } from '../icons.js';
 import { setExpandSource } from '../expand.js';
 import { countFrom } from '../countdown.js';
+import { WORKER_URL } from '../env.js';
+import { workerFirst } from '../worker-first.js';
+import { forecastUrl, alertsUrl, inUS, NO_ALERTS, HOURLY_KEPT, firstHour, forecastDrawable } from '../weather-sources.js';
+
+export { inUS } from '../weather-sources.js';
 
 export const meta = {
   id: 'weather', title: 'Weather', refreshMs: 10 * 60 * 1000,
@@ -25,10 +32,6 @@ export const meta = {
 // An hour worth planning around. The card's own droplet threshold, hoisted to a
 // constant so the overlay's wet marking can't drift away from the card's.
 const WET_PP = 30;
-// How many hours mapWeather keeps. The card draws at most 8 (see render); the
-// rest exists for the full-screen view, and costs nothing — one request returns
-// the whole forecast horizon whatever we slice off it.
-const HOURLY_KEPT = 24;
 // Optional-by-construction readings: a vm cached by an older build, or a partial
 // API response, prints a dash rather than "NaN" or "undefined".
 const num = (v) => (Number.isFinite(v) ? v : null);
@@ -180,6 +183,8 @@ function alertEnds(p) {
   return Number.isFinite(t) ? t : null;
 }
 
+// The worker sends each warning with only the fields read here (slimAlerts in
+// weather-sources.js): one more read here is one more listed there.
 function pickAlerts(alertsJson, nowMs) {
   const feats = alertsJson?.features;
   if (!Array.isArray(feats) || feats.length === 0) return [];
@@ -221,8 +226,9 @@ export function mapWeather(json, alertsJson, nowMs = Date.now()) {
   const cur = json.current;
   const info = wmoInfo(cur.weather_code);
   // Hourly strip: the full-day run after the current observation time. The card
-  // slices the first 6-8 of these; the rest is what the full-screen view reads.
-  const startIdx = json.hourly.time.findIndex((t) => t > cur.time);
+  // slices the first 6-8 of these; the rest is what the full-screen view reads,
+  // and costs nothing: one request returns the whole forecast horizon whatever we
+  // slice off it.
   const hourly = [];
   // Precipitation chance is optional: an older cached payload (fetched before
   // the field was requested) or a partial API response leaves it missing or
@@ -230,7 +236,7 @@ export function mapWeather(json, alertsJson, nowMs = Date.now()) {
   // (`precipitation`) and the iso stamp are optional for the same reason.
   const pop = json.hourly.precipitation_probability;
   const amt = json.hourly.precipitation;
-  for (let i = Math.max(startIdx, 0); i < json.hourly.time.length && hourly.length < HOURLY_KEPT; i++) {
+  for (let i = firstHour(json); i < json.hourly.time.length && hourly.length < HOURLY_KEPT; i++) {
     const pp = Array.isArray(pop) ? pop[i] : null;
     hourly.push({
       iso: json.hourly.time[i],
@@ -618,14 +624,6 @@ export function render(el, vm, cfg, { nowMs = Date.now(), stale = Boolean(vm?.st
   }
 }
 
-// Rough US bounding boxes (continental, Alaska, Hawaii). Gates the US-only
-// NWS alerts call — a non-US point would 400 on every refresh otherwise.
-export function inUS(lat, lon) {
-  return (lat >= 24.5 && lat <= 49.5 && lon >= -125 && lon <= -66.9)
-    || (lat >= 51 && lat <= 72 && lon >= -170 && lon <= -129)
-    || (lat >= 18.5 && lat <= 22.5 && lon >= -160.5 && lon <= -154.5);
-}
-
 // The warnings to keep when the Weather Service did not answer: those of the
 // card's last payload (`last`, for this same location, cardrun.js lastPayload)
 // that have not ended. No answer is not "no warnings", and drawing it as that
@@ -637,31 +635,79 @@ function carriedAlerts(last, nowMs) {
   return list.filter((a) => Number.isFinite(a?.ends) && a.ends > nowMs);
 }
 
-export async function fetchData(cfg, net, { last = null } = {}) {
-  const { lat, lon } = cfg.loc;
-  // ONE call, for the card AND the full-screen view. Open-Meteo weights a
-  // request by its variable count (weight = variables / 10), so the nine fields
-  // the overlay adds take this from 1.1 to 2.0 weighted calls: at a 10-minute
-  // refresh that is 288 a day per board against a free ceiling of 10,000.
-  // Every unit is pinned to ONE canonical choice (°F, mph, inch) and converted
-  // at render per cfg.loc.units — see fmtTemp / fmtWind / fmtAmount.
-  const url =
-    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-    '&current=temperature_2m,apparent_temperature,weather_code,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m' +
-    '&hourly=temperature_2m,weather_code,precipitation_probability,precipitation' +
-    '&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,uv_index_max,precipitation_sum,wind_speed_10m_max' +
-    '&forecast_days=7&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch';
-  const forecast = await net.fetchJSON(url);
-  if (!inUS(lat, lon)) return mapWeather(forecast, null);
-  let alerts = null;
-  try {
-    alerts = await net.fetchJSON(`https://api.weather.gov/alerts/active?point=${lat},${lon}`);
-  } catch {
-    // The forecast stands without them, so the refresh is not a failure.
-  }
-  const vm = mapWeather(forecast, alerts);
-  // Only a list, empty or not, says which warnings are in force. A request that
-  // failed, or an answer with no list in it, leaves the known ones standing.
-  if (!Array.isArray(alerts?.features)) vm.alerts = carriedAlerts(last, Date.now());
+// How long a refresh may take in all, and how much of that the worker may have.
+// Thirty seconds is what the forecast and then the warnings could always take,
+// fifteen each. The worker gives its upstreams eight (worker/src/weather.js), so
+// ten hears its answer even when they stall, and leaves twenty to go direct.
+const BUDGET_MS = 30000;
+const WORKER_MS = 10000;
+
+// The card's view-model from a forecast, whoever fetched it, before its warnings.
+// `updatedAt` (epoch seconds) is when the forecast left Open-Meteo, which the
+// worker may have done up to fifteen minutes before a board asked: it is the
+// card's "as of" (store.js cacheAgeOf). Throws on one with a hole in it that
+// would be drawn as weather.
+function toVm({ forecast, updatedAt, stale }) {
+  if (!forecastDrawable(forecast)) throw new Error('weather: no forecast in the answer');
+  const vm = mapWeather(forecast, null);
+  vm.updatedAt = updatedAt;
+  if (stale) vm.stale = true;
   return vm;
+}
+
+export async function fetchData(cfg, net, { last = null, lastAt = null } = {}) {
+  const { lat, lon } = cfg.loc;
+
+  // The warnings in force: the ones that came with the worker's answer, which
+  // are current even when its forecast is stale, or, when it had none to give
+  // (or there was no answer), the board's own request for them. Asked once a
+  // refresh at most. Null when neither knows: only a list, empty or not, says
+  // which warnings are in force.
+  const known = (alerts) => (Array.isArray(alerts?.features) ? alerts : null);
+  let own = null;
+  const askOwn = async (timeoutMs) => {
+    if (!inUS(lat, lon)) return NO_ALERTS;
+    try {
+      return known(await net.fetchJSON(alertsUrl(cfg.loc), { timeoutMs: timeoutMs() }));
+    } catch {
+      return null; // The forecast stands without them, so the refresh is not a failure.
+    }
+  };
+  const warnings = async (answer, timeoutMs) => known(answer?.alerts) ?? (own ??= askOwn(timeoutMs));
+  // A request that failed leaves the known ones standing.
+  const withWarnings = async (vm, answer, timeoutMs) => {
+    const alerts = await warnings(answer, timeoutMs);
+    return { ...vm, alerts: alerts ? pickAlerts(alerts, Date.now()) : carriedAlerts(last, Date.now()) };
+  };
+
+  // The worker's /weather holds one forecast per location for fifteen minutes,
+  // about 200 weighted Open-Meteo calls a day however many boards share it. A
+  // board going direct spends 288 a day on this card alone (2.0 per refresh,
+  // see forecastUrl), against a free ceiling of 10,000 per network address: 34
+  // boards in one building would use it up. So direct is only the cover.
+  return workerFirst(net, {
+    ask: `${WORKER_URL}/weather?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+    toVm,
+    workerMs: WORKER_MS,
+    budgetMs: BUDGET_MS,
+    last,
+    lastAt,
+    finish: withWarnings,
+    // The card's own forecast is the newer one, but what is in force now is not
+    // the forecast's to say: a warning that has come or gone since still shows.
+    // Only where there are warnings to hear of. Elsewhere the list is empty by
+    // rule, not by anyone's answer, and a refresh that learned nothing must
+    // fail, so that the card is asked again the moment the network is back.
+    keepLast: async (vm, answer, timeoutMs) => (
+      inUS(lat, lon) && (await warnings(answer, timeoutMs)) ? withWarnings(vm, answer, timeoutMs) : null),
+    // Both at once, so that a slow forecast leaves the warnings their full time.
+    direct: async (answer, timeoutMs) => {
+      const [vm] = await Promise.all([
+        net.fetchJSON(forecastUrl(cfg.loc), { timeoutMs: timeoutMs() })
+          .then((forecast) => toVm({ forecast, updatedAt: Math.floor(Date.now() / 1000) })),
+        warnings(answer, timeoutMs),
+      ]);
+      return withWarnings(vm, answer, timeoutMs);
+    },
+  });
 }

@@ -5,6 +5,7 @@ import {
   hourLabel, timeLabel, compass, fmtWind, fmtAmount, meteoBoard, meteoCanvas,
 } from '../site/js/widgets/weather.js';
 import { mapAqi, moonPhase } from '../site/js/widgets/aqi.js';
+import { WORKER_URL } from '../site/js/env.js';
 import { DEMO_VMS } from '../site/demo/fixtures.js';
 
 const fixture = async (name) =>
@@ -210,7 +211,12 @@ describe('weather warnings end', () => {
     const refresh = async (iso, alerts, last) => {
       vi.useFakeTimers({ toFake: ['Date'], now: at(iso) });
       const forecast = await fixture('open-meteo-forecast.json');
-      return fetchData(cfg, { fetchJSON: async (u) => (u.includes('api.weather.gov') ? alerts() : forecast) }, { last });
+      // The worker is down here, so these are the board's own requests; what the
+      // worker's answer does with the same warnings is in weather-fetch.test.js.
+      return fetchData(cfg, { fetchJSON: async (u) => {
+        if (u.startsWith(WORKER_URL)) fail();
+        return u.includes('api.weather.gov') ? alerts() : forecast;
+      } }, { last });
     };
     const events = (vm) => vm.alerts.map((a) => a.event);
 
@@ -224,11 +230,11 @@ describe('weather warnings end', () => {
       expect(vm.alerts).toEqual([]);
     });
 
-    it('still brings the new forecast, with no age claimed for it or for the warnings', async () => {
+    it('still brings the new forecast, dated by its own fetch and not as old data', async () => {
       const first = await refresh('2026-12-17T09:00:00-05:00', () => NWS);
       const vm = await refresh('2026-12-17T09:10:00-05:00', fail, { ...first, now: { ...first.now, temp: -40 } });
       expect(vm.now.temp).toBe(first.now.temp);
-      expect(vm.updatedAt).toBeUndefined();
+      expect(vm.updatedAt).toBe(at('2026-12-17T09:10:00-05:00') / 1000);
       expect(vm.stale).toBeUndefined();
     });
 
@@ -360,6 +366,13 @@ describe('moonPhase', () => {
   });
 });
 
+// A net on which the worker is down, recording the board's own requests.
+const directNet = (urls) => ({ fetchJSON: async (u) => {
+  if (u.startsWith(WORKER_URL)) throw new Error('HTTP 404');
+  urls.push(u);
+  return EMPTY_FORECAST;
+} });
+
 describe('inUS + alerts gating', () => {
   it('covers NYC, Honolulu, Anchorage; excludes London and Berlin', () => {
     expect(inUS(40.75, -73.99)).toBe(true);
@@ -370,15 +383,13 @@ describe('inUS + alerts gating', () => {
   });
   it('fetchData skips the NWS alerts call for a non-US point', async () => {
     const urls = [];
-    const net = { fetchJSON: async (u) => { urls.push(u); return EMPTY_FORECAST; } };
-    await fetchData({ loc: { lat: 51.5, lon: -0.12, units: 'C' } }, net);
+    await fetchData({ loc: { lat: 51.5, lon: -0.12, units: 'C' } }, directNet(urls));
     expect(urls).toHaveLength(1);
     expect(urls[0]).not.toContain('api.weather.gov');
   });
   it('asks for the whole board in ONE call, in canonical units', async () => {
     const urls = [];
-    const net = { fetchJSON: async (u) => { urls.push(u); return EMPTY_FORECAST; } };
-    await fetchData({ loc: { lat: 51.5, lon: -0.12, units: 'C' } }, net);
+    await fetchData({ loc: { lat: 51.5, lon: -0.12, units: 'C' } }, directNet(urls));
     const [url] = urls;
     expect(url).toContain('&current=temperature_2m,apparent_temperature,weather_code,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m');
     expect(url).toContain('&hourly=temperature_2m,weather_code,precipitation_probability,precipitation');
@@ -390,8 +401,8 @@ describe('inUS + alerts gating', () => {
     expect(url).toContain('&wind_speed_unit=mph');
     expect(url).toContain('&precipitation_unit=inch');
     // Open-Meteo weights a request by its variable count (weight = vars / 10):
-    // 7 current + 4 hourly + 9 daily = 20 → 2.0 weighted calls, and 288 a day at
-    // the 10-minute refresh against a free ceiling of 10,000.
+    // 7 current + 4 hourly + 9 daily = 20 → 2.0 weighted calls, whether it is
+    // the worker asking (every 15 minutes) or a board (every 10).
     const vars = ['current', 'hourly', 'daily']
       .map((k) => url.match(new RegExp(`&${k}=([^&]+)`))[1].split(',').length)
       .reduce((a, b) => a + b, 0);
@@ -402,8 +413,8 @@ describe('inUS + alerts gating', () => {
 // A structurally valid but data-free forecast: enough for fetchData to map.
 const EMPTY_FORECAST = {
   current: { time: '2026-07-12T10:00', temperature_2m: 70, apparent_temperature: 70, weather_code: 0 },
-  hourly: { time: [], temperature_2m: [], weather_code: [] },
-  daily: { time: [], temperature_2m_max: [], temperature_2m_min: [], weather_code: [], sunrise: ['x'], sunset: ['x'] },
+  hourly: { time: ['2026-07-12T11:00'], temperature_2m: [71], weather_code: [0] },
+  daily: { time: ['2026-07-12'], temperature_2m_max: [80], temperature_2m_min: [60], weather_code: [0], sunrise: ['x'], sunset: ['x'] },
 };
 
 describe('clock + unit formatting', () => {

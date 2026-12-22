@@ -5,7 +5,7 @@ import { loadConfig, saveConfig, widgetFingerprint, takePendingEdit, applyConfig
 import { fetchJSON, fetchText } from './net.js';
 import { fitViewport, narrowViewportToGlass } from './util.js';
 import { cardFor, setCardConfigSource } from './card.js';
-import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, lastPayload, repaintCard, tickCards, settingOf } from './cardrun.js';
+import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, lastPayload, lastPayloadAt, repaintCard, tickCards, settingOf } from './cardrun.js';
 import { blockZoomGestures } from './zoomguard.js';
 import { schedule, dailyRefresh, backedOffWaker, randomWithin, FLEET_SPREAD_MS } from './scheduler.js';
 import { resolveMode } from './modes.js';
@@ -187,8 +187,9 @@ function startWidget(mod, rect, startDelayMs = 0) {
     let vm;
     try {
       // The third argument is the last good payload the card has, for a widget
-      // whose fetch may have to keep part of it (weather.js's warnings).
-      vm = await mod.fetchData(cfg, net, { last: lastPayload(runner) });
+      // whose fetch may have to keep part of it (weather.js's warnings), and how
+      // old it is.
+      vm = await mod.fetchData(cfg, net, { last: lastPayload(runner), lastAt: lastPayloadAt(runner) });
     } catch (err) {
       fetchFailed(runner);
       throw err; // let the scheduler back off

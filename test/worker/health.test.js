@@ -11,6 +11,7 @@ import { CITIBIKE_TTL_S } from '../../worker/src/citibike.js';
 import { BUS_TTL_S } from '../../worker/src/bus.js';
 import { SCORES_TTL_S } from '../../worker/src/scores.js';
 import { NEWS_TTL_S } from '../../worker/src/news.js';
+import FORECAST from '../fixtures/open-meteo-full-nyc.json';
 
 // Valid response bodies keyed by a unique substring of each check's URL, so a
 // mock fetch can answer every probe with a shape its validator accepts. The
@@ -23,7 +24,8 @@ const OK_BODIES = {
   'version.json': { version: '2026.07.22-abc1234' },
   'changelog.json': [{ date: 'August 18', items: [{ lead: 'A new name', text: 'Now called unsleep.' }] }],
   '/markets': { ...STAMP(), indices: [{ symbol: '^DJI', price: 52376.73 }] },
-  'open-meteo': { hourly: { temperature_2m: [70, 71, 69] } },
+  '/weather': { ...STAMP(), forecast: FORECAST, alerts: { features: [] } }, // a calm day
+  '/air': { ...STAMP(), air: { current: { us_aqi: 52 } }, sun: { current: { uv_index: 0 }, daily: { sunrise: ['2026-12-21T07:16'] } } },
   'gdrive': { ...STAMP(), photos: [{ id: 'a', url: 'https://lh3.googleusercontent.com/drive-storage/FAKE1=s2048' }, { id: 'b', url: 'https://lh3.googleusercontent.com/drive-storage/FAKE2=s2048' }] },
   // Links fresh from Apple live twenty minutes; the route hands them out with ten or more left.
   '/icloud/album': { ...STAMP(), photos: [{ url: `https://cvws.icloud-content.com/S/x/1.JPG?o=a&e=${ICLOUD_E}&s=b`, w: 2049, h: 1537 }], expiresAt: ICLOUD_E },
@@ -179,10 +181,23 @@ describe('health CHECKS validators', () => {
     expect(byName.markets({ indices: [{ price: 'x' }] })).toBe(false);
     expect(byName.markets({})).toBe(false);
   });
-  it('weather: needs an hourly temperature series', () => {
-    expect(byName.weather({ hourly: { temperature_2m: [1, 2] } })).toBe(true);
-    expect(byName.weather({ hourly: { temperature_2m: [] } })).toBe(false);
-    expect(byName.weather({ hourly: {} })).toBe(false);
+  it('weather: needs a forecast the card can draw, and a warnings list even if empty', () => {
+    const alerts = { features: [] };
+    expect(byName.weather({ forecast: FORECAST, alerts })).toBe(true);
+    // Each of these the card would throw on, or draw as a zero.
+    for (const forecast of [
+      undefined,
+      { hourly: { temperature_2m: [1, 2] } },
+      { ...FORECAST, hourly: { ...FORECAST.hourly, temperature_2m: [] } },
+      { ...FORECAST, daily: { ...FORECAST.daily, sunset: undefined } },
+      { ...FORECAST, current: { ...FORECAST.current, temperature_2m: null } },
+    ]) expect(byName.weather({ forecast, alerts })).toBe('no forecast in the answer');
+    expect(byName.weather({ forecast: FORECAST, alerts: null })).toBe('Weather Service warnings not to be had');
+  });
+  it('weather and air: a last good copy with no date of its own is not given an age', () => {
+    for (const updatedAt of [null, undefined]) {
+      for (const name of ['weather', 'air']) expect(byName[name]({ stale: true, updatedAt })).toBe('Open-Meteo not answering, last good copy');
+    }
   });
   it('icloud: photos on Apple\'s host whose links name an expiry with a real margin left', () => {
     const now = 1_800_000_000_000;
@@ -645,15 +660,15 @@ describe('runHealthChecks', () => {
     expect(report.results).toHaveLength(CHECKS.length);
     expect(report.results.every((r) => r.ok)).toBe(true);
   });
-  it('carries all 29 checks, each under a distinct name', () => {
+  it('carries all 30 checks, each under a distinct name', () => {
     // A hard count on purpose: toHaveLength(CHECKS.length) above is circular and
     // would happily pass with a check silently deleted. 13 → 16 on 2026-08-21
     // (site-unsleep and the two idlescreen aliases), 17 on 2026-09-30 (apod),
     // 18 on 2026-11-18 (chart), 19 on 2026-12-03 (substack), 26 on 2026-12-17
     // (f1, tfl, citibike, bus, golf, tennis, news), 27 on 2026-12-18 (icloud),
-    // 29 on 2026-12-21 (lirr, mnr).
-    expect(CHECKS).toHaveLength(29);
-    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(29);
+    // 29 on 2026-12-21 (lirr, mnr), then 30 the same day (air).
+    expect(CHECKS).toHaveLength(30);
+    expect(new Set(CHECKS.map((c) => c.name)).size).toBe(30);
   });
   it('validators read the injected clock, not the wall', async () => {
     // 03:00 in New York: an empty ferry board is night, not an outage. At noon
@@ -673,12 +688,30 @@ describe('runHealthChecks', () => {
     expect(markets).toMatchObject({ ok: false, detail: 'HTTP 503' });
   });
   it('flags an unparseable body', async () => {
-    const report = await run({ 'open-meteo': { body: '<html>down</html>' } });
+    const report = await run({ '/weather': { body: '<html>down</html>' } });
     expect(report.results.find((r) => r.name === 'weather')).toMatchObject({ ok: false, detail: 'unparseable response' });
   });
   it('flags a 200 with the wrong shape (the reshaped-JSON case)', async () => {
     const report = await run({ '/markets': { body: JSON.stringify({ indices: [] }) } });
     expect(report.results.find((r) => r.name === 'markets')).toMatchObject({ ok: false, detail: 'unexpected shape/content' });
+  });
+  // Boards ask Open-Meteo themselves when these routes cannot, so no card shows
+  // the trouble: the check is the only place it can be seen.
+  it.each([
+    ['weather', '/weather', { stale: true, updatedAt: Math.floor(Date.now() / 1000) - 20 * 60 }, /^Open-Meteo not answering, last good copy 20 min old$/],
+    ['weather', '/weather', { forecast: undefined }, /^no forecast in the answer$/],
+    ['weather', '/weather', { forecast: { hourly: { temperature_2m: [] } } }, /^no forecast in the answer$/],
+    ['weather', '/weather', { alerts: null }, /^Weather Service warnings not to be had$/],
+    ['air', '/air', { stale: true, updatedAt: Math.floor(Date.now() / 1000) - 45 * 60 }, /^Open-Meteo not answering, last good copy 45 min old$/],
+    ['air', '/air', { air: { current: { us_aqi: null } } }, /^no air quality reading$/],
+    ['air', '/air', { sun: null }, /^no sun times or UV$/],
+    ['air', '/air', { sun: { current: { uv_index: 0 }, daily: { sunrise: [] } } }, /^no sun times or UV$/],
+  ])('%s fails on %s answering %o', async (name, path, change, detail) => {
+    const report = await run({ [path]: { body: JSON.stringify({ ...OK_BODIES[path], ...change }) } });
+    const check = report.results.find((r) => r.name === name);
+    expect(check.ok).toBe(false);
+    expect(check.detail).toMatch(detail);
+    expect(report.results.filter((r) => !r.ok)).toHaveLength(1);
   });
   it('flags a timeout by name', async () => {
     const report = await run({ gdrive: { throw: 'TimeoutError' } });

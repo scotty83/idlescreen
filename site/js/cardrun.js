@@ -229,6 +229,12 @@ export function lastPayload(runner) {
   return (runner.held ?? runner.good)?.data ?? null;
 }
 
+// How old that payload is, in epoch seconds, or null: its own source time, or
+// the moment it was saved for one that carries none (cacheAgeOf).
+export function lastPayloadAt(runner) {
+  return cacheAgeOf(runner.held ?? runner.good);
+}
+
 // The fetch threw. The card keeps what it shows, dimmed under that payload's age.
 // The caller rethrows, so the scheduler backs off.
 //

@@ -62,13 +62,18 @@ const njtKey = () => `njt:${nyDate()}`;
 
 // The least upstream bodies these routes accept as answers: an MTA alerts feed
 // with the header every real one opens with and no alerts (isMtaFeed in
-// alerts.js), a SIRI delivery with no buses in it, one PATH station with no
+// alerts.js), a SIRI delivery with no buses in it, a one-hour forecast, one PATH station with no
 // trains due, one Amtrak train that never calls at New York, and one Citi Bike
 // station nobody asked for.
 const MTA_EMPTY_FEED = { header: { gtfs_realtime_version: '2.0', incrementality: 'FULL_DATASET', timestamp: 1797827218 }, entity: [] };
 const RIDEPATH_LEAST = { results: [{ consideredStation: 'WTC', destinations: [] }] };
 const AMTRAK_LEAST = { 5: [{ trainNum: '5', trainID: '5-19', provider: 'Amtrak', stations: [{ code: 'CHI' }, { code: 'EMY' }] }] };
 const GBFS_LEAST = { data: { stations: [{ station_id: 'elsewhere' }] } };
+const FORECAST_LEAST = {
+  current: { time: '2026-12-21T09:15', temperature_2m: 40, apparent_temperature: 38, weather_code: 0 },
+  hourly: { time: ['2026-12-21T10:00'], temperature_2m: [40], weather_code: [0] },
+  daily: { time: ['2026-12-21'], temperature_2m_max: [45], temperature_2m_min: [31], weather_code: [0], sunrise: ['2026-12-21T07:16'], sunset: ['2026-12-21T16:32'] },
+};
 const SIRI_EMPTY = { Siri: { ServiceDelivery: { StopMonitoringDelivery: [{ MonitoredStopVisit: [] }] } } };
 
 // Route-based fetch stub: routes = [{match: RegExp, status, body}], each entry
@@ -4319,6 +4324,10 @@ describe('every feed route carries the digest envelope', () => {
   const ROUTES = [
     ['/markets?symbols=aapl', 'markets:AAPL', any(YAHOO), {}],
     ['/path/realtime', 'path', any(RIDEPATH_LEAST), {}],
+    ['/weather?lat=51.5&lon=-0.12', 'weather:51.5,-0.12', any(FORECAST_LEAST), {}],
+    // A US point goes through cached() a second time, for its warnings.
+    ['/weather?lat=40.75&lon=-73.99', 'weather:40.75,-73.99', any({ ...FORECAST_LEAST, features: [] }), {}, ['nws:40.75,-73.99']],
+    ['/air?lat=40.75&lon=-73.99', 'air:40.75,-73.99', any({ current: { us_aqi: 52 }, daily: { sunrise: ['2026-12-21T07:16'] } }), {}],
     ['/ferry/departures', 'ferry2', ferryUpstream(FERRY), {}],
     ['/posts/substack?pub=acx', 'sub:acx', any([]), {}],
     ['/services/status?ids=zoom', 'svc:zoom', any(STATUSPAGE), {}],
@@ -4342,8 +4351,10 @@ describe('every feed route carries the digest envelope', () => {
     ], NJT_ENV],
   ];
 
-  it.each(ROUTES)('%s', async (path, key, routes, extraEnv) => {
-    await clearCache(key);
+  // `others` are the entries a route fills beside its own.
+  it.each(ROUTES)('%s', async (path, key, routes, extraEnv, others = []) => {
+    const clearAll = async () => { for (const k of [key, ...others]) await clearCache(k); };
+    await clearAll();
     await clearFerrySchedule();
     stubFetch(routes);
     const res = await call(path, {}, extraEnv);
@@ -4351,7 +4362,9 @@ describe('every feed route carries the digest envelope', () => {
     const body = await res.json();
     expect(Number.isInteger(body.updatedAt)).toBe(true);
     expect(typeof body.stale).toBe('boolean');
-    await clearCache(key);
+    for (const k of others) expect(await caches.default.match(cacheKey('fresh', k)), k).toBeTruthy(); // named right, or the clearing below does nothing
+    await clearAll();
+    for (const k of others) expect(await caches.default.match(cacheKey('fresh', k)), k).toBeFalsy();
   });
 
   it('sweeps every route that goes through cached(), with none left out', () => {
@@ -4388,6 +4401,10 @@ describe('route TTLs sit above the card poll interval', () => {
     // markets.js 5 min. A quote that cannot say its market is closed is judged
     // trading: 240s, UNDER the poll on purpose. See 'quote freshness by trading'.
     ['/markets?symbols=aapl', 'markets:AAPL', any(YAHOO), {}, 240],
+    ['/weather?lat=51.5&lon=-0.12', 'weather:51.5,-0.12', any(FORECAST_LEAST), {}, 900], // weather.js 10 min
+    // aqi.js 60 min, UNDER the poll on purpose: what it saves is many boards
+    // asking about one place, and an hourly card should not start an hour behind.
+    ['/air?lat=40.75&lon=-73.99', 'air:40.75,-73.99', any({ current: { us_aqi: 52 }, daily: { sunrise: ['2026-12-21T07:16'] } }), {}, 1800],
     ['/golf', 'golf', any({}), {}, 450], // golf.js 5 min
     ['/tennis', 'tennis', any({}), {}, 450], // tennis.js 5 min
     ['/tfl/status', 'tfl', any([]), {}, 180], // tfl.js 2 min
@@ -4574,6 +4591,9 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
   // 503 *_not_configured, which the monitor scores as a skip, not an outage.
   const GREEN_FEEDS = [
     ['markets:^DJI,^GSPC,^IXIC', { indices: [{ symbol: '^DJI', price: 52376.73 }] }],
+    ['weather:40.75,-73.99', { forecast: FORECAST_LEAST }],
+    ['nws:40.75,-73.99', { features: [] }],
+    ['air:40.75,-73.99', { air: { current: { us_aqi: 52 } }, sun: { daily: { sunrise: ['2026-12-21T07:16'] } } }],
     ['amtrak', { station: 'New York Penn', departures: [] }],
     ['svc:m365', { services: [{ id: 'm365', state: 'ok' }] }],
     ['sports:mlb:nyy', { row: { lg: 'mlb', abbr: 'NYY' } }],
@@ -4639,7 +4659,7 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     ...RAIL_KEYS.flatMap((key) => [caches.default.delete(railKey(key)), caches.default.delete(railFailKey(key))]),
   ]));
 
-  // The green network: the six externally-probed origins. Built fresh per run —
+  // The green network: the five externally-probed origins. Built fresh per run —
   // stubFetch consumes a route's `times` in place, so a shared table would run
   // dry partway through the file.
   const greenNet = () => [
@@ -4648,7 +4668,6 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     { match: /idlescreen\.app\/version\.json/, body: { version: '2026.08.21-abc1234' } },
     { match: /unsleep\.io\/data\/changelog\.json/, body: [{ date: 'August 18', items: [] }] },
     { match: /idlescreen\.io\/data\/changelog\.json/, body: [{ date: 'August 18', items: [] }] },
-    { match: /api\.open-meteo\.com/, body: { hourly: { temperature_2m: [70, 71] } } },
     // The chart check fetches the image its payload names.
     { match: /cdn\.statcdn\.com\/Infographic\/images\/normal\/35531\.jpeg/, body: 'jpeg', ctype: 'image/jpeg' },
     // ...and so does the iCloud check.

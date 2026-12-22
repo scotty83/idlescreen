@@ -47,6 +47,7 @@ with its ambient info band.*
 │ /markets         tickers via Yahoo, cached 5 min             │
 │ /alerts/*        MTA service-alert digests (subway/lirr/mnr) │
 │ /amtrak/departures     NYP board from the Amtraker feed      │
+│ /weather, /air   Open-Meteo + NWS warnings, once per location│
 │ /lirr/departures, /mnr/departures    rail boards built from  │
 │                        the MTA GTFS-RT feeds, held 30 s      │
 │ /sports/team     ESPN digest + live scoreboard score join    │
@@ -67,12 +68,12 @@ with its ambient info band.*
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- Weather/AQI/marine (Open-Meteo), NWS alerts, art (Met / Art Institute of
-  Chicago / Cleveland), Bluesky, and history (Wikimedia) are fetched **directly
-  from the browser** — all verified CORS-open and keyless. Everything else
-  (LIRR and Metro-North boards, subway alert digests, Amtrak, PATH, ferry, bus,
-  Citi Bike, TfL, sports, news, Substack, photo albums, cloud-service status,
-  NASA photo, the Statista chart) rides the Worker's Cache-API layer. The LIRR
+- Marine (Open-Meteo), art (Met / Art Institute of Chicago / Cleveland),
+  Bluesky, and history (Wikimedia) are fetched **directly from the browser**,
+  all verified CORS-open and keyless. Everything else (weather, air quality and
+  NWS alerts, LIRR and Metro-North boards, subway alert digests, Amtrak, PATH,
+  ferry, bus, Citi Bike, TfL, sports, news, Substack, photo albums, cloud-service
+  status, NASA photo, the Statista chart) rides the Worker's Cache-API layer. The LIRR
   and Metro-North GTFS-RT feeds are decoded in the Worker by a small
   hand-rolled protobuf reader, `site/js/gtfs.js`, oracle-tested against
   `gtfs-realtime-bindings`.
@@ -232,7 +233,8 @@ One location drives all three cards.
 - **Weather** — current conditions, an hourly temperature trend line, and a
   multi-day forecast strip, worldwide (Open-Meteo). US locations also get a
   National Weather Service alert banner when one is active. Tap for the fuller
-  picture — a single upstream call serves both the card and the overlay.
+  picture; a single forecast call serves both the card and the overlay. The
+  worker makes it once per location and shares the answer, NWS alerts included.
   *Configure:* Settings → Weather (search any city worldwide or a 5-digit US
   ZIP). Picking a location defaults the unit by region (US → °F, elsewhere →
   °C); the °F/°C toggle overrides.
@@ -851,9 +853,9 @@ welcome screen; re-enter a setup code to restore.
 
 | Source | Access | Notes |
 |---|---|---|
-| Open-Meteo (weather, AQI) | direct, keyless | free tier is "non-commercial" — buy their inexpensive key if strictness matters. Requests are weighted by variable count (weight = variables / 10), so the weather card plus the fields its overlay adds costs ~2.0 weighted calls per refresh: ~288/day per board against a 10,000/day free ceiling |
+| Open-Meteo (weather, AQI) | Worker-first, keyless | `/weather` and `/air` ask once per location (rounded to two decimals, about a kilometre) and share the answer: the forecast is held 15 min, the air quality with its sun and UV half 30 min (10 when that half is missing), each with a day-long last-good copy marked stale. Boards asking at the same moment share one request (`worker/src/inflight.js`), and a refusal is remembered for 5 min. The free tier is "non-commercial" (buy their inexpensive key if strictness matters) and allows 10,000 weighted calls a day per network address, a request weighing its variable count / 10 with a floor of one. A location costs about 290 a day per Cloudflare colo that asks, however many boards are there. When the Worker cannot answer, or answers stale, a board makes the same requests itself (`site/js/worker-first.js`), at about 340 a day per board, which some 30 boards behind one address would use up (`worker/src/weather.js`, requests shared in `site/js/weather-sources.js`) |
 | Open-Meteo Marine (surf) | direct, keyless | same free tier; ~1.9 weighted calls per 30-min refresh — the marine payload plus a minimal forecast call for the wind, which the marine endpoint accepts as a parameter but answers null for (it serves marine variables only) |
-| api.weather.gov (alerts) | direct, keyless | enhancement-only; skipped outside the US bounding boxes so a non-US board doesn't 400 on every refresh |
+| api.weather.gov (alerts) | Worker-first, keyless | part of `/weather`, held 3 min and slimmed to the fields the card reads. Asked about the board's own point to four decimals, the most the API supports, because a warning's edge can fall inside the forecast's kilometre. No last-good copy: a request that fails twice is answered `alerts: null`, unknown, and the board asks for itself; if that fails too it keeps the warnings it had until they end. It asks clients to identify themselves in the User-Agent, so the Worker sends the app name and public site (`NWS_UA` in `worker/src/weather.js`; a self-hoster should put their own). Skipped outside the US bounding boxes; inside them, the API's own "out of bounds" (Toronto, Tijuana, Nassau) counts as no warnings |
 | MTA LIRR + MNR GTFS-RT | Worker, keyless | `/lirr/departures` and `/mnr/departures` answer each card's whole board. GET only (HEAD returns 403). No key and no documented rate limit, but their terms bar serving MTA data to end users straight off MTA servers, so boards never fetch the feeds: the Worker holds each feed for 30 s per colo (the terms also ask that riders see it less than a minute late), slimmed to what the boards read, and runs each board's stops-at filter on it. There is no last-good copy, since a stale departure board lists trains that have left. An LIRR feed it cannot fetch is covered by the TrainTime board when that has trains for the setting; with none, and for Metro-North always, the answer is a 502 and the card keeps its last board up, dimmed. A feed that failed is not asked again for 15 s; every route that serves a last-good copy remembers a failed upstream the same way, for 30 s unless it names a longer time (`FAIL_BACKOFF_S` in `worker/src/index.js`) (`worker/src/rail.js`, mapping shared in `site/js/rail-map.js`) |
 | MTA alert feeds (camsys) | Worker digest | raw subway feed ~800 KB → ~2 KB digest shared fleet-wide |
 | MTA BusTime SIRI | Worker + free key | `wrangler secret put MTA_BUS_KEY`; widget reports unconfigured until set |
@@ -957,7 +959,8 @@ checks in `worker/src/health.js`:
 | `frontdoor` | `unsleep.io/data/changelog.json` returns a non-empty JSON array — the public guide is a separate Pages project with its own deploy job, probed **externally** on purpose, because DNS, TLS and routing are the failure modes under test, and a self-fetch would bypass all three |
 | `frontdoor-idlescreen` | `idlescreen.io/data/changelog.json` returns the same array — the name the front door answers to now, byte-identical to `frontdoor`'s unsleep.io because it rides the same Pages project, and probed externally for the identical reason. The third idlescreen name, `api.idlescreen.app`, deliberately gets no check: it is one of this worker's own custom domains, and a worker fetching those gets a Cloudflare 522 every time |
 | `markets` | `/markets` returns indices with a finite price (Yahoo is unofficial and the flakiest dependency) |
-| `weather` | Open-Meteo answers with a populated hourly temperature series (browser-direct, so not covered by any proxy check) |
+| `weather` | `/weather` for midtown Manhattan returns a forecast the card can draw (`forecastDrawable` in `site/js/weather-sources.js`), and a Weather Service warnings list (an empty one passes). A **stale** answer fails at once, with no grace: boards cover for it by asking Open-Meteo themselves, so no card shows it, and it is how an exhausted Open-Meteo allowance appears here |
+| `air` | `/air` for the same point returns an air-quality reading and the sun times. A stale answer fails at once here too |
 | `gdrive` | `/gdrive/album` returns photos for a curated folder, which also proves `GDRIVE_KEY` still works, and the first photo's link loads as an image |
 | `icloud` | `/icloud/album` returns photos for a shared album kept for the purpose, their links name an expiry with at least 5 minutes left, the answer is under 15 minutes old, and the first picture loads as an image. Apple's shared-album API is unofficial, and a link past its 20 minutes is a blank card |
 | `amtrak` | `/amtrak/departures` returns a station and a departures array |

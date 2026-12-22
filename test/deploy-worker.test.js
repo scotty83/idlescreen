@@ -49,6 +49,7 @@ describe('the worker deploy path list', () => {
     expect(files).toContain('site/js/alert-rank.js');
     expect(files).toContain('site/js/rail-map.js');
     expect(files).toContain('site/js/alert-filter.js');
+    expect(files).toContain('site/js/weather-sources.js');
     expect(files).toContain('site/data/stations-lirr.json');
     expect(files).toContain('site/data/stations-mnr.json');
     // The rail routes borrow the pure alert filter, not the card-side module

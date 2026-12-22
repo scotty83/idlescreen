@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { installLocalStorage } from './stubs/localstorage.js';
 import { buildCard, cardStatus, setCardConfigSource } from '../site/js/card.js';
-import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, lastPayload, repaintCard, tickCard, tickCards, settingOf } from '../site/js/cardrun.js';
+import { cardRunner, drawCard, restoreCard, nameSetting, fetchFailed, fetchSettled, lastPayload, lastPayloadAt, repaintCard, tickCard, tickCards, settingOf } from '../site/js/cardrun.js';
 import { saveCache, loadCache, forgetCacheWrites, cacheFingerprint } from '../site/js/store.js';
 import { initExpand, setExpandSource, isExpandOpen, closeExpand } from '../site/js/expand.js';
 import { renderImageCard } from '../site/js/imageshow.js';
@@ -218,9 +218,18 @@ describe('cardrun', () => {
       expect(lastPayload(moved)).toBeNull();
     });
 
+    it('comes with its age: its own source time, or when it was saved', () => {
+      const { runner } = setup();
+      expect(lastPayloadAt(runner)).toBeNull();
+      runner.good = { data: { ...GOOD, updatedAt: undefined }, t: 1000 };
+      expect(lastPayloadAt(runner)).toBe(1000);
+      runner.held = { data: { ...GOOD, updatedAt: 2000 }, t: 3000 };
+      expect(lastPayloadAt(runner)).toBe(2000);
+    });
+
     it('is handed to every fetch in main.js', () => {
       const main = readFileSync(resolve(process.cwd(), 'site/js/main.js'), 'utf8');
-      expect(main).toMatch(/mod\.fetchData\(cfg, net, \{ last: lastPayload\(runner\) \}\)/);
+      expect(main).toMatch(/mod\.fetchData\(cfg, net, \{ last: lastPayload\(runner\), lastAt: lastPayloadAt\(runner\) \}\)/);
     });
   });
 
