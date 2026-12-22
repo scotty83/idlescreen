@@ -5,6 +5,10 @@
       {
         "lead": "Cards keep what they had",
         "text": "If one news source or team can't be reached, its card keeps the last stories or score instead of dropping them. Story ages now stay current between refreshes."
+      },
+      {
+        "lead": "Bloomberg replaces Yahoo Finance",
+        "text": "Yahoo closed the feed used by Markets News. Bloomberg is now on by default. If you chose your own sources, you keep all but Yahoo Finance and can turn on Bloomberg under Markets News in Settings."
       }
     ]
   },
