@@ -51,11 +51,15 @@ function matchScore(m) {
 
 const LIVE_DOT = '<b class="tennis-row__live">●</b> ';
 
-// The overlay's small text: the tournament, then the calendar day it is being
-// read on. The feed carries no tournament day number, and the date is the fact
-// a reader actually wants beside a mixed board of finals and start times.
-export const boardDay = (date = new Date()) =>
-  date.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+// The overlay's small text: the tournament, then the calendar day the matches
+// are from. The feed carries no tournament day number, and the date is the fact
+// a reader actually wants beside a mixed board of finals and start times. It is
+// the day the scores were fetched (`updatedAt`, epoch seconds), not the day of
+// the tap: an outage leaves yesterday's matches up, and they are yesterday's.
+// Undated matches (saved by a version that did not date them) name no day.
+export const boardDay = (updatedAt) => (Number.isFinite(updatedAt)
+  ? new Date(updatedAt * 1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+  : '');
 
 // The board's round chip: the feed's displayName, compressed to the draw-sheet
 // shorthand ("Round of 16" and "Round 3" are both feed-real; slams use one,
@@ -132,7 +136,7 @@ export function render(el, vm, _cfg) {
   // tournament and the day ride the overlay's small text.
   setExpandSource(el, () => ({
     title: meta.title,
-    note: [vm.name, boardDay()].filter(Boolean).join(' · '),
+    note: [vm.name, boardDay(vm.updatedAt)].filter(Boolean).join(' · '),
     bodyHtml: tennisBoard(vm.rows),
   }));
 }
@@ -147,9 +151,12 @@ export async function fetchData(_cfg, net) {
   } catch {
     const [atp, wta] = await Promise.allSettled(FEEDS.map(([, u]) => net.fetchJSON(u)));
     if (atp.status === 'rejected' && wta.status === 'rejected') throw new Error('tennis: both tours failed');
-    return mapTennis(
-      atp.status === 'fulfilled' ? atp.value : null,
-      wta.status === 'fulfilled' ? wta.value : null,
-    );
+    return {
+      updatedAt: Math.floor(Date.now() / 1000), // the worker's digest carries one
+      ...mapTennis(
+        atp.status === 'fulfilled' ? atp.value : null,
+        wta.status === 'fulfilled' ? wta.value : null,
+      ),
+    };
   }
 }

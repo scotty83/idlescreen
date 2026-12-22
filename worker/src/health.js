@@ -44,6 +44,15 @@ import { RAIL_FAILED_HEADER } from './rail.js';
 import { WEATHER_TTL_S, AIR_TTL_S } from './weather.js';
 import { forecastDrawable, hasSunTimes } from '../../site/js/weather-sources.js';
 
+// How long the subway alerts feed may go without one edit before it counts as
+// frozen. The subway feed carries well over a hundred alerts and somebody
+// touches it most hours, so a whole day of silence is the feed's publisher
+// stopped, not a quiet holiday. (Edits to the alerts still standing on
+// 2026-12-22 had a gap of some 16 hours in them, so half a day was too tight.) The railroads' feeds do go quiet for hours, so they
+// have no such limit: all three come from the one MTA system, and the subway's
+// speaks for it.
+const ALERTS_FROZEN_S = 24 * 3600;
+
 const STALE_MAX = 3600; // 1h: past this, stale cache means the upstream is really down
 
 // The NASA photo's own clock (see the apod check). NASA posts one picture per
@@ -386,7 +395,14 @@ export const CHECKS = [
     name: 'subway',
     path: '/alerts/subway',
     maxStaleSec: STALE_MAX,
-    ok: (j) => Array.isArray(j.alerts) && j.alerts.every((a) => typeof a?.header === 'string'),
+    ok: (j, { now = Date.now() } = {}) => {
+      if (!Array.isArray(j.alerts) || !j.alerts.every((a) => typeof a?.header === 'string')) return false;
+      // A frozen feed still answers, and each answer is stamped with the time it
+      // was fetched, so only the feed's own clock (alerts.js) gives it away. A
+      // digest without one is judged on the rest.
+      const quiet = Number.isFinite(j.editedAt) ? now / 1000 - j.editedAt : 0;
+      return quiet > ALERTS_FROZEN_S ? `alerts feed unchanged for ${Math.round(quiet / 3600)} h` : true;
+    },
   },
   {
     // NYC Ferry: the schedule joined with the live feed (worker/src/ferry.js).

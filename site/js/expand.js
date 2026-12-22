@@ -172,7 +172,7 @@ function tellClosing() {
 // close" and every view that IS just a canvas keeps that default; a view whose
 // rows are themselves tappable (the news reading list) overrides it, because
 // "tap anywhere" is a lie once one region does something else.
-export function openExpand({ title = '', note = '', stamp = '', bodyHtml = '', hint = 'Tap anywhere to close', onRowTap = null, onOpen = null, onClose = null } = {}) {
+export function openExpand({ title = '', note = '', stamp = '', stale = false, bodyHtml = '', hint = 'Tap anywhere to close', onRowTap = null, onOpen = null, onClose = null } = {}) {
   if (isExpandOpen()) return false; // single instance: opening while open is a no-op
   if (isEditing()) return false;
   // Counted here, past the guards: an expansion that actually opened is a tap
@@ -187,8 +187,10 @@ export function openExpand({ title = '', note = '', stamp = '', bodyHtml = '', h
   tellClosing();
   rowTap = onRowTap;
   // A stale-stamped card hands its stamp through: the overlay must not read
-  // fresher than the card it came from.
-  host.classList.toggle('is-stale', Boolean(stamp));
+  // fresher than the card it came from. A card can be stale with no stamp to
+  // hand over (NJ Transit's payload is an undated timetable), so the dimming is
+  // the card's own mark and not the stamp's presence.
+  host.classList.toggle('is-stale', stale || Boolean(stamp));
   host.innerHTML = `
     <div class="expand__head">
       <span class="expand__title" id="expand-view-title">${escapeHtml(title)}</span>
@@ -346,7 +348,7 @@ export function initExpand(host) {
       if (swipeAction(e.clientX - gesture.x, e.clientY - gesture.y) !== 'tap') return; // a drag, not a tap
     }
     const view = sub ? sub.build(e.target.closest(sub.selector)) : source.build();
-    if (view) openExpand({ ...view, stamp: staleStamp(card) });
+    if (view) openExpand({ ...view, stamp: staleStamp(card), stale: card.classList.contains('is-stale') });
   });
   // An expandable card carries role="button" + tabindex, and a non-<button>
   // never gets a synthesised click from the keyboard — so Enter/Space become

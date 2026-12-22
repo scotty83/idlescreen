@@ -261,20 +261,31 @@ const tennisVm = (n, over = {}) => ({
 });
 
 describe('Tennis: the one-line ledger rows', () => {
+  // Local noon on June 30: the day of the data, months from the day of the tap.
+  const at = new Date(2026, 5, 30, 12).getTime() / 1000;
+  it('dates the browser-direct answer, and names no day for undated matches', async () => {
+    const net = { fetchJSON: async (url) => { if (url.endsWith('/tennis')) throw new Error('down'); return { events: [] }; } };
+    expect(Math.abs((await tennis.fetchData({}, net)).updatedAt - Date.now() / 1000)).toBeLessThan(5);
+    const { card } = board('tennis', renderTennis, tennisVm(2), { size: [3, 4] });
+    card.click();
+    expect(overlay().querySelector('.expand__note').textContent).toBe('Wimbledon');
+  });
+
   it('registers unconditionally and carries tournament + day in the small text', () => {
-    const { card } = board('tennis', renderTennis, tennisVm(3), { size: [3, 8] });
+    expect(boardDay(at)).toBe('June 30');
+    const { card } = board('tennis', renderTennis, tennisVm(3, { updatedAt: at }), { size: [3, 8] });
     expect(card.querySelector('.card__more')).toBeNull(); // a 3x8 holds seventeen
     expect(card.classList.contains('is-expandable')).toBe(true);
     card.click();
     expect(overlay().querySelector('.expand__title').textContent).toBe('Tennis');
     // Derived from the widget's own formatter: CI runs UTC.
-    expect(overlay().querySelector('.expand__note').textContent).toBe(`Wimbledon · ${boardDay()}`);
+    expect(overlay().querySelector('.expand__note').textContent).toBe(`Wimbledon · ${boardDay(at)}`);
   });
 
   it('names the day alone when no tournament is named', () => {
-    const { card } = board('tennis', renderTennis, tennisVm(2, { name: null }), { size: [3, 4] });
+    const { card } = board('tennis', renderTennis, tennisVm(2, { name: null, updatedAt: at }), { size: [3, 4] });
     card.click();
-    expect(overlay().querySelector('.expand__note').textContent).toBe(boardDay());
+    expect(overlay().querySelector('.expand__note').textContent).toBe(boardDay(at));
   });
 
   it('lines up round chip, matchup and score, winner-first when the match is done', () => {

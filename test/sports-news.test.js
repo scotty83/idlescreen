@@ -1,10 +1,14 @@
 import { fetchAll, fetchBskyRows } from '../site/js/widgets/posts.js';
-import { describe, it, expect } from 'vitest';
-import { logoUrl } from '../site/js/widgets/sports.js';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { logoUrl, fetchData as sportsFetch } from '../site/js/widgets/sports.js';
 import { mapTeamSummary, digestSchedule, pickLogo, LEAGUE_PATHS } from '../worker/src/sports.js';
 import { mapPosts } from '../site/js/widgets/posts.js';
 import { fetchHeadlines } from '../site/js/widgets/newscore.js';
-import { fetchData as substackFetch } from '../site/js/widgets/substack.js';
+import * as substackMod from '../site/js/widgets/substack.js';
+import * as bskyMod from '../site/js/widgets/bsky.js';
+import * as newsMod from '../site/js/widgets/news.js';
+import * as marketsnewsMod from '../site/js/widgets/marketsnews.js';
+import * as sportsnewsMod from '../site/js/widgets/sportsnews.js';
 import { parseRss, mergeNews, ageLabel } from '../site/js/widgets/news.js';
 import { renderHeadlines } from '../site/js/widgets/newscore.js';
 
@@ -290,7 +294,6 @@ describe('mapPosts', () => {
     expect(vm.items[0].source).toBe('NYT');
     // link + desc survive the merge so renderHeadlines makes the row tap-to-read.
     expect(vm.items[0]).toMatchObject({ link: 'https://ex.com/p', desc: 'summary' });
-    expect(vm.nowMs).toBe(2100e3);
   });
   it('keeps two authors on the same topic (no cross-outlet same-story merge)', () => {
     // The trade trio that collapses to one row on the news cards: here they are
@@ -359,7 +362,7 @@ describe('old stories say so (feedAge)', () => {
   });
   it('leaves a card with one current source alone', async () => {
     const vm = await get({ a: { xml: xml('One'), stale: true, updatedAt: 1000 }, b: { xml: xml('Two'), stale: false, updatedAt: 2000 } });
-    expect(Object.keys(vm).sort()).toEqual(['items', 'nowMs']);
+    expect(Object.keys(vm).sort()).toEqual(['got', 'items']);
   });
   it('counts neither a source that is down nor a current one with no stories', async () => {
     const vm = await get({ a: { xml: xml('One'), stale: true, updatedAt: 1000 }, b: { xml: '', stale: false, updatedAt: 2000 } }, ['a', 'b', 'c']);
@@ -376,7 +379,7 @@ describe('old stories say so (feedAge)', () => {
   });
   it('does the same for Substack, whose worker route serves its last good copy', async () => {
     const digest = (stale, updatedAt) => ({ posts: [{ title: `P${updatedAt}`, t: 1_797_000_000, url: '', subtitle: '' }], stale, updatedAt });
-    const run = (one, two) => substackFetch(
+    const run = (one, two) => substackMod.fetchData(
       { substack: { pubs: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }] } },
       { fetchJSON: async (url) => (url.endsWith('=one') ? one : two) },
     );
@@ -398,6 +401,135 @@ describe('fetchAll total-failure resilience', () => {
   it('resolves empty when there are no accounts', async () => {
     const vm = await fetchAll([], rejecting, {});
     expect(vm.items).toEqual([]);
+  });
+});
+
+describe('one failed source keeps its last good rows (carry.js)', () => {
+  const NOW = Date.parse('2026-12-22T18:00:00Z');
+  const S = NOW / 1000;
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
+  afterEach(() => vi.useRealTimers());
+  const xml = (title, min) => `<rss><channel><item><title>${title}</title><link>https://x.test/1</link><pubDate>${new Date(NOW - min * 60e3).toUTCString()}</pubDate></item></channel></rss>`;
+  const SRC = { a: ['a', 'A', 'proxy', 'a'], b: ['b', 'B', 'proxy', 'b'] };
+  const down = (status = 502) => Object.assign(new Error('down'), { status });
+  const net = (answers) => ({ fetchJSON: async (url) => {
+    const a = answers[url.split(/[/=]/).pop()];
+    if (a instanceof Error) throw a;
+    return a;
+  } });
+  const good = { a: { xml: xml('Alpha', 5) }, b: { xml: xml('Beta', 9) } };
+  const news = (answers, last) => fetchHeadlines(['a', 'b'], SRC, net(answers), { last });
+  const titles = (vm) => vm.items.map((i) => i.title);
+
+  it('keeps a failed outlet beside a current one, without calling the card old', async () => {
+    const last = await news(good);
+    const vm = await news({ ...good, b: down() }, last);
+    expect(titles(vm)).toEqual(['Alpha', 'Beta']);
+    expect(vm.stale).toBeUndefined();
+  });
+  it('dates carried stories by the fetch that got them, through repeated failures, and drops them after a day', async () => {
+    let vm = await news(good);
+    vi.setSystemTime(NOW + 3600e3);
+    vm = await news({ ...good, b: down() }, vm);
+    expect(vm.got).toEqual({ a: S + 3600, b: S });
+    // Nothing live at all still throws: the card keeps its whole payload instead.
+    await expect(news({ a: { xml: '' }, b: down() }, vm)).rejects.toThrow();
+    vi.setSystemTime(NOW + 24 * 3600e3 + 1000);
+    vm = await news({ ...good, b: down() }, vm);
+    expect(titles(vm)).toEqual(['Alpha']);
+  });
+  it('is as old as its stories when only carried ones are left', async () => {
+    const last = await news(good);
+    vi.setSystemTime(NOW + 600e3);
+    const vm = await fetchHeadlines(['a', 'b'], SRC, net({ ...good, b: down() }), { last, filter: (i) => i.title === 'Beta' });
+    expect(titles(vm)).toEqual(['Beta']);
+    expect(vm).toMatchObject({ stale: true, updatedAt: S });
+    const accts = [{ id: 'a' }, { id: 'b' }];
+    const posts = await fetchAll(accts, async (a) => { if (a.id === 'b') throw down(); return []; }, {}, { last });
+    expect(posts).toMatchObject({ stale: true, updatedAt: S, items: [{ title: 'Beta' }] });
+  });
+  it('counts the day from when the worker got the stories, and never from an invented time', async () => {
+    const at = async (over) => (await news({ ...good, b: { ...good.b, ...over } })).got.b;
+    expect(await at({ stale: false, updatedAt: S - 600 })).toBe(S - 600); // a cached fresh answer
+    expect(await at({ stale: true, updatedAt: S - 36000 })).toBe(S - 36000);
+    expect(await at({ stale: false })).toBe(S);
+    expect(await at({ stale: true })).toBeNull();
+    const last = await news({ ...good, b: { ...good.b, stale: true } });
+    expect(titles(await news({ ...good, b: down() }, last))).toEqual(['Alpha']); // undated: not carried
+  });
+  it('keeps the current copy of a story over an old one with the same time', async () => {
+    const fromWorker = await news({ a: { xml: xml('Shared', 5), stale: true, updatedAt: S - 60 }, b: { xml: xml('Shared', 5) } });
+    expect(fromWorker.items).toMatchObject([{ src: 'b' }]);
+    expect(fromWorker.stale).toBeUndefined();
+    const same = xml('Shared', 5);
+    const last = await news({ a: { xml: same }, b: { xml: xml('Beta', 9) } });
+    const vm = await news({ a: down(), b: { xml: same.replace('x.test/1', 'x.test/fixed') } }, last);
+    expect(vm.items).toMatchObject([{ title: 'Shared', link: 'https://x.test/fixed', src: 'b' }]);
+    expect(vm.stale).toBeUndefined();
+  });
+  it('reaches every card of the family through its own fetchData', async () => {
+    const CASES = [
+      [newsMod, { news: { sources: ['npr', 'bbc'] } }, 'bbc'],
+      [marketsnewsMod, { marketsnews: { sources: ['mw', 'cnbc'] } }, 'cnbc'],
+      [sportsnewsMod, { sportsnews: { sources: ['espn', 'bbc-sport'] } }, 'bbc-sport'],
+      [substackMod, { substack: { pubs: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }] } }, 'two'],
+      [bskyMod, { bsky: { handles: [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }] } }, 'two'],
+    ];
+    for (const [mod, cfg, dead] of CASES) {
+      const netFor = (failing) => ({ fetchJSON: async (url) => {
+        const id = /(?:pub=|actor=|\/news\/)([\w-]+)/.exec(url)[1];
+        if (failing && id === dead) throw down();
+        const title = `Story from ${id}`;
+        return {
+          xml: xml(title, 5), updatedAt: S,
+          posts: [{ title, t: S }],
+          feed: [{ post: { record: { text: title, createdAt: new Date(NOW).toISOString() } } }],
+        };
+      } });
+      const last = await mod.fetchData(cfg, netFor(false));
+      const vm = await mod.fetchData(cfg, netFor(true), { last });
+      expect(titles(vm), mod.meta.id).toContain(`Story from ${dead}`);
+      expect(vm.items, mod.meta.id).toHaveLength(2);
+    }
+  });
+  it('carries nothing from a payload saved before rows named their source', async () => {
+    const last = { items: [{ title: 'Beta', t: NOW, source: 'B' }] };
+    expect(titles(await news({ ...good, b: down() }, last))).toEqual(['Alpha']);
+  });
+  it('keeps a failed account, but not one that no longer exists', async () => {
+    const accts = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }];
+    const rows = (bad) => async (a) => {
+      if (a.id === 'b' && bad) throw bad;
+      return [{ title: `Post by ${a.id}`, t: NOW, source: a.label }];
+    };
+    const last = await fetchAll(accts, rows(null), {});
+    expect(titles(await fetchAll(accts, rows(down(502)), {}, { last }))).toEqual(['Post by a', 'Post by b']);
+    expect(titles(await fetchAll(accts, rows(down(404)), {}, { last }))).toEqual(['Post by a']);
+    expect(titles(await fetchAll(accts, rows(down(400)), {}, { last }))).toEqual(['Post by a']);
+  });
+  it('keeps a failed team in its place and marks the card as old as its row', async () => {
+    const cfg = { sports: { teams: [{ lg: 'mlb', id: '10' }, { lg: 'nba', id: '10' }] } };
+    const row = (lg) => ({ row: { lg, abbr: lg, name: lg, state: 'none', line: '' }, stale: false, updatedAt: S - 300 }); // five minutes in the worker's cache
+    const get = (fail, last, status = 502, over = {}) => sportsFetch(cfg, { fetchJSON: async (url) => {
+      const lg = /lg=(\w+)/.exec(url)[1];
+      if (lg === fail) throw down(status);
+      return { ...row(lg), ...over };
+    } }, { last });
+    const last = await get(null);
+    expect(last.stale).toBeUndefined();
+    vi.setSystemTime(NOW + 600e3);
+    const vm = await get('mlb', last);
+    expect(vm.rows.map((r) => r.lg)).toEqual(['mlb', 'nba']);
+    expect(vm).toMatchObject({ stale: true, updatedAt: S - 300 });
+    // Team ids repeat across leagues: each failed team gets its own row back.
+    expect((await get('nba', last)).rows.map((r) => r.lg)).toEqual(['mlb', 'nba']);
+    const leagues = async (...a) => (await get('mlb', ...a)).rows.map((r) => r.lg);
+    expect(await leagues(last, 404)).toEqual(['nba']); // no such team
+    expect(await leagues({ rows: last.rows.map(({ id, at, ...r }) => r) })).toEqual(['nba']); // the previous version's payload
+    // A row that came back old and undated is not carried under an invented time.
+    expect(await leagues(await get(null, null, 502, { stale: true, updatedAt: undefined }))).toEqual(['nba']);
+    vi.setSystemTime(NOW + 24 * 3600e3 - 200e3); // a day after the worker's fetch, not the board's
+    expect((await get('mlb', vm)).rows.map((r) => r.lg)).toEqual(['nba']);
   });
 });
 

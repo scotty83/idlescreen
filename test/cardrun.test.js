@@ -608,6 +608,19 @@ describe('cardrun', () => {
       expect(tickCard(runner)).toBe(false);
     });
 
+    it('retimes a card that asks for it instead of drawing it again, and contains a throw', () => {
+      const retime = vi.fn();
+      const { runner, body } = setup({ widget: { ...ticking, meta: { ...ticking.meta, tick: false }, retime } });
+      expect(tickCard(runner)).toBe(false); // nothing drawn yet
+      fetchSettled(runner, GOOD, 'render');
+      draws.length = 0;
+      expect(tickCard(runner)).toBe(true);
+      expect(retime).toHaveBeenCalledWith(body, expect.any(Number));
+      expect(draws).toEqual([]);
+      retime.mockImplementation(() => { throw new Error('broke'); });
+      expect(tickCard(runner)).toBe(false);
+    });
+
     it('skips a card in a status state', () => {
       const { card, runner } = setup({ widget: ticking });
       restoreCard(runner);

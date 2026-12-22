@@ -35,7 +35,7 @@ const HEADLINES = [
   ['Museum mile street festival returns in September with expanded hours', 'Gothamist'],
 ];
 const feed = (n, offsetMs = 0) => ({
-  nowMs: DEMO_NOW_MS,
+  demoNowMs: DEMO_NOW_MS,
   items: HEADLINES.slice(0, n).map(([title, source], i) => ({
     title, source, t: DEMO_NOW_MS - offsetMs - i * 1_800_000,
   })),
@@ -50,7 +50,7 @@ const POSTS = [
   ['What a year of writing every single morning actually changed', 'A count of the words, the drafts abandoned, and the two that mattered'],
 ];
 const posts = (n) => ({
-  nowMs: DEMO_NOW_MS,
+  demoNowMs: DEMO_NOW_MS,
   items: POSTS.slice(0, n).map(([title, desc], i) => ({
     title, desc, source: `Publication ${i + 1}`, t: DEMO_NOW_MS - i * 3_600_000,
     link: `https://example.com/p/${i}`,

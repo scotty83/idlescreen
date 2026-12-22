@@ -3,6 +3,7 @@
 // (newscore.js); none of these outlets send CORS headers, so all of them go
 // through the Worker's whitelist proxy.
 import { renderHeadlines, fetchHeadlines } from './newscore.js';
+export { retimeHeadlines as retime } from './newscore.js'; // the ages move between fetches
 import { viaSettings } from '../util.js';
 import { settingName } from '../card.js';
 
@@ -146,13 +147,13 @@ export function matchesTeams(item, phrases) {
   return phrases.some((p) => phraseRe(p).test(hay));
 }
 
-export function render(el, vm, _cfg) {
+export function render(el, vm, _cfg, { nowMs } = {}) {
   // Two different empties, and they want different fixes: a card the filter
   // emptied points at the filter, not at the source picker.
   const emptyHint = vm?.filtered
     ? `Nothing about your teams right now. Tap here to turn off Only my teams, or ${viaSettings('Sports News')}`
     : `No sports news yet. Tap here to pick sources or ${viaSettings('Sports News')}`;
-  renderHeadlines(el, vm, { widgetId: 'sportsnews', title: meta.title, emptyHint });
+  renderHeadlines(el, vm, { widgetId: 'sportsnews', title: meta.title, nowMs, emptyHint });
 }
 
 // data/teams.json is a static ~19KB roster and the only place a followed
@@ -174,7 +175,7 @@ async function followedTeams(cfg, net) {
   return { phrases: picked.flatMap((sel) => teamPhrases(byKey.get(`${sel.lg}:${sel.id}`))), leagues };
 }
 
-export async function fetchData(cfg, net) {
+export async function fetchData(cfg, net, { last = null } = {}) {
   const outlets = outletIds(cfg);
   // The roster read only happens for a board that both follows teams AND has
   // the switch on, so an unfiltered card costs exactly what Markets News costs.
@@ -195,7 +196,7 @@ export async function fetchData(cfg, net) {
       })
     : resolveFeedIds(outlets, cfg?.sportsnews?.sports ?? []);
   const vm = await fetchHeadlines(ids, SOURCE_BY_ID, net,
-    phrases.length ? { filter: (i) => matchesTeams(i, phrases) } : {});
+    { last, ...(phrases.length && { filter: (i) => matchesTeams(i, phrases) }) });
   // `filtered` is what the card renders its empty state from: the switch alone
   // is not enough, since with no teams picked it has nothing to filter by.
   return { ...vm, teams: phrases, filtered: phrases.length > 0, takeoverLeagues: phrases.length ? leagues : [] };

@@ -8,6 +8,7 @@ import { setMoreBadge } from '../card.js';
 import { WORKER_URL } from '../env.js';
 import { fitList } from '../capacity.js';
 import { setExpandSource } from '../expand.js';
+import { mayCarry, obtainedAt } from '../carry.js';
 
 // ESPN's image combiner serves right-sized logos for 4K panels.
 export const logoUrl = (href, px = 80) =>
@@ -98,23 +99,33 @@ export function render(el, vm, _cfg) {
   setExpandSource(el, () => ({ title: meta.title, bodyHtml: teamBoard(vm.rows) }));
 }
 
-export async function fetchData(cfg, net) {
+// `last` is the card's last payload. A team whose fetch fails keeps the row it
+// had there rather than dropping off the card (carry.js), and counts as a stale
+// answer dated by `at`, when that row was obtained.
+export async function fetchData(cfg, net, { last = null } = {}) {
   const teams = cfg.sports?.teams ?? [];
   const settled = await Promise.allSettled(
     teams.map(({ lg, id }) =>
       net.fetchJSON(`${WORKER_URL}/sports/team?lg=${encodeURIComponent(lg)}&id=${encodeURIComponent(id)}`),
     ),
   );
-  const answers = settled
-    .filter((s) => s.status === 'fulfilled' && s.value?.row)
-    .map((s) => s.value);
-  const list = answers.map((a) => a.row);
+  const nowSec = Math.floor(Date.now() / 1000);
   // Total upstream failure (every team fetch rejected): throw so the scheduler
   // backs off and the last good cache keeps rendering, instead of overwriting
   // it with an empty payload and a false "pick your teams" state.
-  if (teams.length && !list.length && settled.some((s) => s.status === 'rejected')) {
+  if (teams.length && !settled.some((s) => s.value?.row) && settled.some((s) => s.status === 'rejected')) {
     throw new Error('sports: all team fetches failed');
   }
+  const answers = settled.flatMap((s, i) => {
+    const { lg, id } = teams[i];
+    if (s.status === 'fulfilled') {
+      const { row, stale, updatedAt } = s.value ?? {};
+      return row ? [{ row: { ...row, id, at: obtainedAt({ stale, updatedAt }, nowSec) }, stale, updatedAt }] : [];
+    }
+    const row = last?.rows?.find((r) => r.lg === lg && r.id === id);
+    return row && mayCarry(s.reason, row.at, nowSec) ? [{ row, stale: true, updatedAt: row.at }] : [];
+  });
+  const list = answers.map((a) => a.row);
   // Live games float to the top; otherwise keep the user's order.
   list.sort((a, b) => Number(b.state === 'in') - Number(a.state === 'in'));
   const vm = { rows: list };

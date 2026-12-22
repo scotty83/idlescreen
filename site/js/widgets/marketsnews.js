@@ -1,6 +1,7 @@
 // Markets/finance headlines from selectable outlets. Reuses the shared news
 // engine (newscore.js); non-CORS feeds go through the Worker proxy.
 import { renderHeadlines, fetchHeadlines } from './newscore.js';
+export { retimeHeadlines as retime } from './newscore.js'; // the ages move between fetches
 import { viaSettings } from '../util.js';
 import { settingName } from '../card.js';
 
@@ -29,9 +30,9 @@ export const MARKET_SOURCES = [
 export const DEFAULT_MARKET_SOURCES = ['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business', 'yahoo-finance'];
 const SOURCE_BY_ID = Object.fromEntries(MARKET_SOURCES.map((s) => [s[0], s]));
 
-export function render(el, vm, _cfg) {
-  renderHeadlines(el, vm, { widgetId: 'marketsnews', title: meta.title, emptyHint: `No markets news yet. Tap here to pick sources or ${viaSettings('Markets News')}` });
+export function render(el, vm, _cfg, { nowMs } = {}) {
+  renderHeadlines(el, vm, { widgetId: 'marketsnews', title: meta.title, nowMs, emptyHint: `No markets news yet. Tap here to pick sources or ${viaSettings('Markets News')}` });
 }
-export async function fetchData(cfg, net) {
-  return fetchHeadlines(sourceIds(cfg), SOURCE_BY_ID, net);
+export async function fetchData(cfg, net, { last = null } = {}) {
+  return fetchHeadlines(sourceIds(cfg), SOURCE_BY_ID, net, { last });
 }

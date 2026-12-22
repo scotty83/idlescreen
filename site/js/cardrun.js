@@ -339,8 +339,21 @@ export function repaintCard(runner) {
 // no health, no schedule, and a renderer that throws is contained like any
 // other draw. A card in a status state has no payload to redraw and is left
 // alone. Answers whether it drew.
+//
+// A widget may export `retime(el, nowMs)` instead: only its ages move, so they
+// are rewritten in place and the card is not drawn again (newscore.js).
 export function tickCard(runner) {
-  if (!runner.mod.meta.tick || !runner.good || cardStatus(runner.card)) return false;
+  const { retime, meta } = runner.mod;
+  if (!(meta.tick || retime) || !runner.good || cardStatus(runner.card)) return false;
+  if (retime) {
+    try {
+      retime(runner.card.querySelector('.card__body'), Date.now());
+      return true;
+    } catch (err) {
+      console.error(`[signage] ${meta.id} retime failed:`, err);
+      return false;
+    }
+  }
   return runner.draw(runner.good.data, { stale: holdsOldData(runner) });
 }
 

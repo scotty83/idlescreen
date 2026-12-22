@@ -135,5 +135,12 @@ export async function fetchMtaAlerts(system) {
   // index.js), which the board and the monitor both already read as old data.
   if (!isMtaFeed(json)) throw new Error('mta alerts: not a GTFS-RT feed');
   const nowSec = Math.floor(Date.now() / 1000);
-  return { alerts: mapMtaAlerts(json, nowSec) };
+  // editedAt is the feed's own clock, and it is for the health monitor only
+  // (the subway check). It moves when somebody at the MTA edits, adds or removes
+  // an alert, NOT each time the feed is read: on 2026-12-22 LIRR's stood at 126
+  // minutes and Metro-North's at 154 with both feeds healthy. So it can never be
+  // this digest's `updatedAt`, which boards drop banners by at half an hour;
+  // that would hide true alerts on any quiet afternoon.
+  const editedAt = Number(json.header.timestamp);
+  return { alerts: mapMtaAlerts(json, nowSec), ...(Number.isFinite(editedAt) && editedAt > 0 && { editedAt }) };
 }

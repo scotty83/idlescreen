@@ -7,6 +7,7 @@ import { fitList } from '../capacity.js';
 import { setExpandSource, OVERLAY_BODY_H } from '../expand.js';
 import { dealColumns, gridStyle } from '../columns.js';
 import { openStoryViewer } from '../textviewer.js';
+import { withCarried, gotTimes } from '../carry.js';
 
 // Common named HTML entities seen in news feeds (numeric refs handled inline).
 const NAMED_ENTITIES = {
@@ -149,6 +150,19 @@ export function ageLabel(t, nowMs) {
   return `${Math.round(min / 1440)}d`;
 }
 
+// Every age on a headline card brought up to `nowMs`, in place. The news cards'
+// `retime` (cardrun.js tickCard): "4m" was written when the card was drawn, and
+// with its fetches failing the card is not drawn again for hours. Only the text
+// changes. A redraw each minute would do too, but it swaps the rows out from
+// under a finger already pressed on one, and that tap would open the list
+// instead of the story.
+export function retimeHeadlines(el, nowMs) {
+  for (const age of el.querySelectorAll('.headline__age[data-t]')) {
+    const text = ageLabel(Number(age.dataset.t), nowMs);
+    if (age.textContent !== text) age.textContent = text;
+  }
+}
+
 // ---------- the expanded reading list (wave 3) ----------
 //
 // Every headline the card holds, at reading size, on the full-screen overlay.
@@ -219,14 +233,17 @@ export function listCapacity(n, widgetId) {
 // the one place the board says the word out loud.
 const READ_NOUN = { substack: 'piece', bsky: 'post' };
 
-export function renderHeadlines(el, vm, { widgetId, emptyHint, title = '' }) {
+export function renderHeadlines(el, vm, { widgetId, emptyHint, title = '', nowMs: drawMs = Date.now() }) {
   if (!vm.items?.length) {
     el.innerHTML = `<div class="empty" data-setup="${widgetId}">${emptyHint}</div>`;
     setMoreBadge(el, 0);
     setExpandSource(el, null); // an emptied card is inert again, badge and tap together
     return;
   }
-  const nowMs = vm.nowMs ?? Date.now();
+  // The demo fixtures carry the instant they are frozen at, as the departure
+  // boards' do (countdown.js), and tell every age from it.
+  const frozen = Number.isFinite(vm.demoNowMs);
+  const nowMs = frozen ? vm.demoNowMs : drawMs;
   // Source + age stack above the full-width headline so neither ever
   // squeezes the other (at 3 cols the old side-by-side row truncated both).
   // A story with a link or summary is tappable (opens the full-screen story
@@ -235,12 +252,12 @@ export function renderHeadlines(el, vm, { widgetId, emptyHint, title = '' }) {
   // with a story behind it becomes an expand-row: the engine keeps the overlay
   // open for those and closes it for every other tap, so a row that has nothing
   // to open still reads as "tap anywhere else to close" rather than as a dud.
-  const itemHtml = (i, clamp, { list = false, tail = false } = {}) => {
+  const itemHtml = (i, clamp, { list = false, tail = false, at = nowMs } = {}) => {
     const more = i.link || i.desc;
     return `<div class="headline${clamp ? ' headline--clamp' : ''}${more ? ' headline--more' : ''}${tail ? ' headline--tail' : ''}"${list && more ? ' data-expand-row' : ''}${i.link ? ` data-link="${escapeHtml(i.link)}"` : ''}${i.desc ? ` data-desc="${escapeHtml(i.desc)}"` : ''}>
         <div class="headline__meta">
           <span class="headline__src">${escapeHtml(i.source)}</span>
-          <span class="headline__age">${escapeHtml(ageLabel(i.t, nowMs))}</span>
+          <span class="headline__age" data-t="${Number(i.t) || 0}">${escapeHtml(ageLabel(i.t, at))}</span>
         </div>
         <span class="headline__title">${escapeHtml(i.title)}</span>
       </div>`;
@@ -287,8 +304,8 @@ export function renderHeadlines(el, vm, { widgetId, emptyHint, title = '' }) {
   // The last row of each column carries no rule: a separator under the final
   // row divides it from nothing, and it is also what makes the height model
   // above exact (the tail row costs 96px, not 96 + padding + hairline).
-  const listHtml = vm.items.slice(0, shown)
-    .map((i, idx) => itemHtml(i, false, { list: true, tail: (idx + 1) % perCol === 0 || idx === shown - 1 }))
+  const listHtml = (at) => vm.items.slice(0, shown)
+    .map((i, idx) => itemHtml(i, false, { list: true, at, tail: (idx + 1) % perCol === 0 || idx === shown - 1 }))
     .join('');
   const noun = READ_NOUN[widgetId] ?? 'headline';
   setExpandSource(
@@ -299,7 +316,7 @@ export function renderHeadlines(el, vm, { widgetId, emptyHint, title = '' }) {
       // Column-first, so the freshest story is top-left and the list reads down
       // one column before crossing to the next (the rail split board's grammar).
       // --list-rows balances the columns; the markup is snapshot-at-open.
-      bodyHtml: `<div class="news-board news-board--c${cols}"${gridStyle('--list-rows', perCol)}>${listHtml}</div>`,
+      bodyHtml: `<div class="news-board news-board--c${cols}"${gridStyle('--list-rows', perCol)}>${listHtml(frozen ? nowMs : Date.now())}</div>`,
       // The overlay lives outside #grid, so the text viewer's delegated listener
       // never sees these rows — this is the only handler in play, and the story
       // view stacks above the list rather than replacing it.
@@ -340,7 +357,9 @@ export function feedAge(items, answers) {
   return { stale: true, ...(times.length ? { updatedAt: Math.max(...times) } : {}) };
 }
 
-export async function fetchHeadlines(ids, sourceById, net, { filter } = {}) {
+// `last` is the card's last payload: an outlet whose fetch fails keeps the
+// stories it had there, under their own ages (carry.js).
+export async function fetchHeadlines(ids, sourceById, net, { filter, last = null } = {}) {
   const settled = await Promise.allSettled(
     ids.map(async (id) => {
       const src = sourceById[id];
@@ -355,16 +374,16 @@ export async function fetchHeadlines(ids, sourceById, net, { filter } = {}) {
       return { rows: parseRss(payload.xml ?? '', label), stale: payload.stale, updatedAt: payload.updatedAt };
     }),
   );
-  const answers = settled.filter((s) => s.status === 'fulfilled').map((s) => s.value);
-  const perSource = answers.map((a) => a.rows);
   // Every source failed (not merely empty): throw so the stale cache survives.
-  if (ids.length && !perSource.some((p) => p.length) && settled.some((s) => s.status === 'rejected')) {
+  if (ids.length && !settled.some((s) => s.value?.rows.length) && settled.some((s) => s.status === 'rejected')) {
     throw new Error('news: all sources failed');
   }
   const nowMs = Date.now();
+  const answers = withCarried(ids, settled, last, Math.floor(nowMs / 1000));
+  const perSource = answers.map((a) => a.rows);
   // Filter AFTER that check: a filter matching nothing is an empty card, not a
   // dead source, and must not be mistaken for a total upstream failure.
   const kept = filter ? perSource.map((items) => items.filter(filter)) : perSource;
   const items = mergeNews(kept, nowMs);
-  return { items, nowMs, ...feedAge(items, answers) };
+  return { items, got: gotTimes(answers, Math.floor(nowMs / 1000)), ...feedAge(items, answers) };
 }

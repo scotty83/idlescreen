@@ -735,6 +735,8 @@ describe('/alerts', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.alerts).toEqual([{ routes: ['4'], stops: [], kind: 'service', header: 'Delays at 14 St.', body: '' }]);
+    expect(body).toMatchObject({ editedAt: Number(FEED.header.timestamp), stale: false });
+    expect(body.updatedAt).toBeGreaterThan(body.editedAt); // the fetch's time, never the feed's
     const before = calls.length;
     await call('/alerts/subway'); // served from the Cache API inside the TTL
     expect(calls.length).toBe(before);

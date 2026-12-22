@@ -791,10 +791,13 @@ function warmNeighbors() {
 }
 
 // URL-independent identity for a photo across a manifest refresh: a renewed
-// signed URL is a NEW url for the SAME shot, so match on the stable fields
-// (date, title) and fall back to the url only when a source carries neither.
+// signed URL is a NEW url for the SAME shot, so match on the photo's own id
+// where its source gives one. Date and title come next (a list saved before the
+// ids, or a source without them): they are shared by every shot of a burst or a
+// bulk upload, so they can name the wrong photo. The url is the last resort.
 const shotKey = (p) => {
   if (!p) return '';
+  if (p.id) return `id:${p.id}`;
   const stable = `${p.date ?? ''}|${p.title ?? ''}`;
   return stable === '|' ? String(p.img ?? '') : stable;
 };

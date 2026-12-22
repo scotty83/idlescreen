@@ -4,6 +4,7 @@
 // so the logic is unit-testable in Node).
 
 import { renderHeadlines, fetchHeadlines } from './newscore.js';
+export { retimeHeadlines as retime } from './newscore.js'; // the ages move between fetches
 import { viaSettings } from '../util.js';
 import { settingName } from '../card.js';
 export { parseRss, mergeNews, ageLabel } from './newscore.js'; // preserve existing test imports
@@ -33,10 +34,10 @@ export const NEWS_SOURCES = [
 
 const SOURCE_BY_ID = Object.fromEntries(NEWS_SOURCES.map((s) => [s[0], s]));
 
-export function render(el, vm, _cfg) {
-  renderHeadlines(el, vm, { widgetId: 'news', title: meta.title, emptyHint: `No headlines yet. Tap here to pick sources or ${viaSettings('Headlines')}` });
+export function render(el, vm, _cfg, { nowMs } = {}) {
+  renderHeadlines(el, vm, { widgetId: 'news', title: meta.title, nowMs, emptyHint: `No headlines yet. Tap here to pick sources or ${viaSettings('Headlines')}` });
 }
 
-export async function fetchData(cfg, net) {
-  return fetchHeadlines(sourceIds(cfg), SOURCE_BY_ID, net);
+export async function fetchData(cfg, net, { last = null } = {}) {
+  return fetchHeadlines(sourceIds(cfg), SOURCE_BY_ID, net, { last });
 }

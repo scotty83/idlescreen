@@ -279,6 +279,16 @@ describe('health CHECKS validators', () => {
     expect(byName.subway({ alerts: {} })).toBe(false);
     expect(byName.subway({})).toBe(false);
   });
+
+  it('subway: a feed nobody has edited for a day is frozen, however fresh its fetch', () => {
+    const now = Date.parse('2026-12-22T18:00:00Z');
+    const at = (h) => byName.subway({ ...OK_BODIES['/alerts/subway'], editedAt: now / 1000 - h * 3600 }, { now });
+    expect(at(0)).toBe(true);
+    expect(at(23.9)).toBe(true);
+    expect(at(25)).toBe('alerts feed unchanged for 25 h');
+    // No readable clock is not a frozen one.
+    for (const editedAt of [null, undefined]) expect(byName.subway({ alerts: [], editedAt }, { now })).toBe(true);
+  });
   it('lirr and mnr: departures with a time and a destination, none being fine, and a wedged feed a failure', () => {
     const now = 1_800_000_000_000;
     for (const name of ['lirr', 'mnr']) {

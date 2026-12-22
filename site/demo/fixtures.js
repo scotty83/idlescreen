@@ -3,7 +3,8 @@
 
 // The instant every fixture is built around: the transit `t`/`time` stamps are
 // this plus their `min` (lirr min 8 -> +480s, njt min 12 -> +720s), and the news
-// / posts fixtures use it as their `nowMs`. Consumers that derive a countdown
+// / posts fixtures carry it as `demoNowMs`, which their ages are told from.
+// Consumers that derive a countdown
 // from absolute times (see stripData in ambient.js) must pass this as "now",
 // otherwise every demo departure reads as long past. The transit boards count
 // their minutes at render and drop departed rows (countdown.js), so each
@@ -240,6 +241,7 @@ export const DEMO_VMS = {
     ],
   },
   tennis: {
+    updatedAt: 1783000000,
     name: 'Nordea Open',
     rows: [
       { tour: 'ATP', state: 'in', t: 1783000000000, round: 'Semifinal', a: 'C. Alcaraz', b: 'A. Zverev', aFlag: 'https://a.espncdn.com/i/teamlogos/countries/500/esp.png', bFlag: 'https://a.espncdn.com/i/teamlogos/countries/500/ger.png', sets: '6-4 3-2', winner: null, detail: 'Set 2' },
@@ -251,7 +253,7 @@ export const DEMO_VMS = {
     ],
   },
   news: {
-    nowMs: 1783000000000,
+    demoNowMs: DEMO_NOW_MS,
     items: [
       { title: 'Council reaches deal on city budget ahead of deadline', t: 1782998200000, source: 'NYT New York' },
       { title: 'Federal Reserve signals patience on rate cuts', t: 1782996000000, source: 'NYT Business' },
@@ -260,14 +262,14 @@ export const DEMO_VMS = {
     ],
   },
   substack: {
-    nowMs: 1783000000000,
+    demoNowMs: DEMO_NOW_MS,
     items: [
       { title: 'The AI Superforecasters Are Here', desc: 'What happens when the models start beating the humans at their own game', t: 1782998200000, source: 'Astral Codex Ten', link: 'https://astralcodexten.substack.com/p/the-ai-superforecasters' },
       { title: 'The Hidden Cost of Meetings', desc: 'A field guide to reclaiming your calendar one recurring invite at a time', t: 1782910000000, source: 'Pragmatic Engineer', link: 'https://newsletter.pragmaticengineer.com/p/the-hidden-cost-of-meetings' },
     ],
   },
   bsky: {
-    nowMs: 1783000000000,
+    demoNowMs: DEMO_NOW_MS,
     items: [
       { title: 'Breaking: newest ferry pier opens with a ribbon cutting at sunrise', t: 1782998000000, source: 'NYT', link: 'https://bsky.app/profile/nytimes.com/post/3kdemoferry1' },
       { title: 'Shipped a new feature today. The trick was deleting more code than I wrote.', t: 1782990000000, source: 'Jane Dev', link: 'https://bsky.app/profile/janedev.bsky.social/post/3kdemoship2' },
@@ -412,7 +414,7 @@ export const DEMO_VMS = {
   gdrivephotos: { updatedAt: 1783000000, stale: false, photos: [
     { img: 'https://images.metmuseum.org/CRDImages/ep/web-large/DP145911.jpg', ar: 1.33, title: 'Harbor', date: '2026-02-25' },
   ] },
-  marketsnews: { items: [{ title: 'Fed holds rates', source: 'CNBC', t: 1783000000000 }], nowMs: 1783000100000 },
+  marketsnews: { items: [{ title: 'Fed holds rates', source: 'CNBC', t: 1783000000000 }], demoNowMs: DEMO_NOW_MS },
   // `teams` carries the resolved match phrases, so the demo board shows the
   // Only-my-teams filter doing something rather than emptying the card.
   sportsnews: {
@@ -421,7 +423,7 @@ export const DEMO_VMS = {
       { title: 'Chiefs sign a veteran left tackle', source: 'CBS Sports', t: 1782999400000 },
       { title: 'Knicks open camp with a healthy roster', source: 'NYT Sports', t: 1782998800000 },
     ],
-    nowMs: 1783000100000,
+    demoNowMs: DEMO_NOW_MS,
     teams: ['New York Mets', 'Mets'],
   },
   tfl: { updatedAt: 1783000000, lines: [

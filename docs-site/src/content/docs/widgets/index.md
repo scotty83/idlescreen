@@ -35,8 +35,15 @@ its last good data, then recovers when its source does. Data from before today
 also shows its day ("as of Tue 4:10 PM"), and data more than six days old
 shows its date instead. On a card two columns wide, the "as of" line sits
 under the card's name. A failed feed never
-leaves an empty card. A news card that merges several sources dims only when
-every story on it is from saved data.
+leaves an empty card.
+
+Some cards are built from several sources. If one of them can't be reached, the
+card keeps what it last had from that source, for up to a day:
+
+- **Headlines, Markets News, Sports News, Substack and Bluesky** keep that source's stories, each with its own
+  age, and dim only when every story on the card is from saved data.
+- **My Teams** keeps that team's last row and dims, with the time of the oldest
+  out-of-date row on the card.
 
 ## While a card loads
 

@@ -325,6 +325,21 @@ describe('createSlideshow', () => {
   // updateManifest swaps in renewed URLs, keeping the current photo by stable
   // identity (a renewed signed URL is a new url for the SAME shot) and loading
   // later photos from the fresh links.
+  it('updateManifest tells apart photos that share a date and title, by id', async () => {
+    const host = document.createElement('div');
+    const burst = ['a', 'b', 'c'].map((id) => ({ id, img: `https://x/${id}-old.jpg`, title: '', date: '2026-01-01', ar: 1.5 }));
+    const show = createSlideshow(burst, host, { intervalMs: 1000, random: () => 0 });
+    show.start();
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(i ? 1000 : 0);
+      const before = show.current();
+      const img = `https://x/${before.id}-new${i}.jpg`;
+      show.updateManifest(burst.map((p) => ({ ...p, img: `https://x/${p.id}-new${i}.jpg` })));
+      expect(show.current()).toMatchObject({ id: before.id, img });
+    }
+    show.stop();
+  });
+
   it('updateManifest renews URLs, preserving the current photo by identity', async () => {
     const host = document.createElement('div');
     const original = [

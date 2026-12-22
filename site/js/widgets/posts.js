@@ -9,6 +9,7 @@
 
 import { WORKER_URL } from '../env.js';
 import { mergeNews, feedAge } from './newscore.js';
+import { withCarried, gotTimes } from '../carry.js';
 
 export const BSKY_API = 'https://public.api.bsky.app/xrpc';
 
@@ -17,7 +18,7 @@ export function mapPosts(perAccount, nowMs) {
   // drop straight into mergeNews: newest-first, and only an exact repeat of a
   // title (normalized) collapses. The news cards' cross-outlet same-story merge
   // is off here; the docs promise followed authors are never filtered.
-  return { nowMs, items: mergeNews(perAccount, nowMs, undefined, { sameStoryMerge: false }) };
+  return { items: mergeNews(perAccount, nowMs, undefined, { sameStoryMerge: false }) };
 }
 
 export async function fetchBskyRows(acct, net) {
@@ -65,13 +66,19 @@ export async function fetchSubstackRows(acct, net) {
 // stale cache and shows "add accounts" though accounts are configured.
 // `fetchRows` answers an account's rows, or { rows, stale, updatedAt } when its
 // source can say how old they are (Substack's does; Bluesky is read directly).
-export async function fetchAll(accounts, fetchRows, net) {
-  const settled = await Promise.allSettled(accounts.map((a) => fetchRows(a, net)));
-  const ok = settled.filter((s) => s.status === 'fulfilled')
-    .map(({ value }) => (Array.isArray(value) ? { rows: value } : value));
-  if (accounts.length && !ok.length && settled.some((s) => s.status === 'rejected')) {
+// An account whose fetch fails keeps the posts it had in `last`, the card's last
+// payload (carry.js).
+export async function fetchAll(accounts, fetchRows, net, { last = null } = {}) {
+  const settled = await Promise.allSettled(accounts.map(async (a) => {
+    const value = await fetchRows(a, net);
+    return Array.isArray(value) ? { rows: value } : value;
+  }));
+  if (accounts.length && !settled.some((s) => s.status === 'fulfilled') && settled.some((s) => s.status === 'rejected')) {
     throw new Error('posts: all account fetches failed');
   }
-  const vm = mapPosts(ok.map((a) => a.rows), Date.now());
-  return { ...vm, ...feedAge(vm.items, ok) };
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const answers = withCarried(accounts.map((a) => a.id), settled, last, nowSec);
+  const vm = mapPosts(answers.map((a) => a.rows), nowMs);
+  return { ...vm, got: gotTimes(answers, nowSec), ...feedAge(vm.items, answers) };
 }

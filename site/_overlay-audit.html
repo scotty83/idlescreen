@@ -100,7 +100,7 @@
         bFlag: 'https://a.espncdn.com/i/teamlogos/countries/500/bra.png',
         t: 1783000000000 + i, ...over,
       });
-      return { name: 'US Open', rows: [
+      return { name: 'US Open', updatedAt: 1783000000, rows: [
         ...Array.from({ length: nAlert }, (_, i) => long(i, { state: 'in', winner: null, sets: '7-6 6-7 7-6 6-7 5-5', detail: '5th Set' })),
         ...Array.from({ length: nGood }, (_, i) => long(nAlert + i, { state: 'post', winner: 'a', sets: '7-6 6-7 7-6 6-7 7-6', detail: 'Final' })),
       ] };

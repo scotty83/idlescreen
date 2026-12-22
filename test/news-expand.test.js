@@ -100,6 +100,44 @@ describe('news family: registration', () => {
     expect(isExpandOpen()).toBe(false);
   });
 
+  it('moves the ages without redrawing the rows, and opens the list at the current ones', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_797_000_000_000);
+    for (const mod of FAMILY) {
+      const { card, body } = board(mod, 3);
+      const age = () => body.querySelector('.headline__age').textContent;
+      const row = body.querySelector('.headline');
+      expect(age()).toBe('0m');
+      vi.setSystemTime(Date.now() + 3 * 3600e3);
+      mod.retime(body, Date.now());
+      expect(age(), mod.meta.id).toBe('3h');
+      expect(body.querySelector('.headline')).toBe(row); // a pressed row stays under its finger
+      vi.setSystemTime(Date.now() + 3600e3);
+      card.click();
+      expect(overlay().querySelector('.headline__age').textContent).toBe('4h');
+      closeExpand();
+    }
+  });
+
+  it('tells a demo card\'s ages from its fixtures\' own instant, card and list alike', () => {
+    const { card, body } = board(news, 0, { vm: { demoNowMs: 1_783_000_000_000, items: [{ title: 'A', source: 'X', t: 1_783_000_000_000 - 3600e3, desc: 'd' }] } });
+    expect(body.querySelector('.headline__age').textContent).toBe('1h');
+    card.click();
+    expect(overlay().querySelector('.headline__age').textContent).toBe('1h');
+  });
+
+  it('dims the overlay of a stale card that has no stamp to show', () => {
+    const { card } = board(news, 3);
+    card.classList.add('is-stale');
+    card.click();
+    expect(overlay().classList.contains('is-stale')).toBe(true);
+    expect(overlay().querySelector('.expand__stamp')).toBeNull();
+    closeExpand();
+    card.classList.remove('is-stale');
+    card.click();
+    expect(overlay().classList.contains('is-stale')).toBe(false);
+  });
+
   it('carries the card stale stamp into the overlay', () => {
     const { card } = board(news, 20);
     const stamp = card.querySelector('.card__stamp');
