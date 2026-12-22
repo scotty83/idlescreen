@@ -30,6 +30,27 @@ export const LEAGUE_PATHS = {
   epl: 'soccer/eng.1',
 };
 
+// How long a mid-game row may pass for the live score (seconds): two missed
+// 2-minute polls. Past it the row keeps its score, under the card's "as of",
+// without the red dot, the live weight or the place at the top.
+export const LIVE_MAX_S = 5 * 60;
+
+// `liveUntil` (epoch seconds) is set by fetchData, 0 on an old row nobody can
+// date. A row without one (a payload saved before it existed) counts as live.
+const isLive = (r, nowMs) => r.state === 'in' && !(r.liveUntil < nowMs / 1000);
+const LIVE_DOT = '<b class="team__livedot">●</b> ';
+const liveAttr = (r) => (Number.isFinite(r.liveUntil) ? ` data-live-until="${r.liveUntil}"` : '');
+
+// The minute tick, and the moment a refresh fails (cardrun.js tickCard): a live
+// row that has run out loses its live look in place, with no redraw.
+export function retime(el, nowMs) {
+  for (const row of el.querySelectorAll('.team--live[data-live-until]')) {
+    if (Number(row.dataset.liveUntil) >= nowMs / 1000) continue;
+    row.classList.remove('team--live');
+    row.querySelector('.team__livedot')?.remove();
+  }
+}
+
 // One line of the two the board shows under a name, under the CARD's own
 // rules: a result the team has already played is "Last", and only a team whose
 // current game is over, unscheduled or postponed gets a "Next".
@@ -45,24 +66,24 @@ const nextLine = (r) =>
 // overruns it.
 export const BOARD_TEAMS = 6;
 
-function teamBoard(rows) {
+function teamBoard(rows, nowMs) {
   return `<div class="team-board">${rows
     .slice(0, BOARD_TEAMS)
     .map((r) => {
       const under = [lastLine(r), nextLine(r)].filter(Boolean);
-      return `<div class="team team--board ${r.state === 'in' ? 'team--live' : ''}">
+      return `<div class="team team--board ${isLive(r, nowMs) ? 'team--live' : ''}">
         ${r.logo ? `<span class="team__crest"><img class="team__logo" src="${escapeHtml(logoUrl(r.logo, 120))}" alt=""></span>` : `<span class="team__abbr">${escapeHtml(r.abbr)}</span>`}
         <div class="team__info">
           <span class="team__name">${escapeHtml(r.name)}${r.record ? ` <small>${escapeHtml(r.record)}</small>` : ''}</span>
           ${under.map((t) => `<span class="team__last">${escapeHtml(t)}</span>`).join('')}
         </div>
-        <span class="team__line">${r.state === 'in' ? '<b class="team__livedot">●</b> ' : ''}${escapeHtml(r.line)}</span>
+        <span class="team__line">${isLive(r, nowMs) ? LIVE_DOT : ''}${escapeHtml(r.line)}</span>
       </div>`;
     })
     .join('')}</div>`;
 }
 
-export function render(el, vm, _cfg) {
+export function render(el, vm, _cfg, { nowMs = Date.now() } = {}) {
   if (!vm.rows?.length) {
     el.innerHTML = setupPrompt('sports', 'pick your teams', 'My Teams');
     setMoreBadge(el, 0);
@@ -79,11 +100,11 @@ export function render(el, vm, _cfg) {
       el.innerHTML =
         shown
           .map(
-            (r) => `<div class="team ${r.state === 'in' ? 'team--live' : ''}">
+            (r) => `<div class="team ${isLive(r, nowMs) ? 'team--live' : ''}"${liveAttr(r)}>
           ${r.logo ? `<span class="team__crest"><img class="team__logo" src="${escapeHtml(logoUrl(r.logo))}" alt=""></span>` : `<span class="team__abbr">${escapeHtml(r.abbr)}</span>`}
           <div class="team__info">
             <span class="team__name">${escapeHtml(r.name)}${r.record ? ` <small>${escapeHtml(r.record)}</small>` : ''}</span>
-            <span class="team__line">${r.state === 'in' ? '<b class="team__livedot">●</b> ' : ''}${escapeHtml(r.line)}</span>
+            <span class="team__line">${isLive(r, nowMs) ? LIVE_DOT : ''}${escapeHtml(r.line)}</span>
             ${[lastLine(r), nextLine(r)].filter(Boolean).map((t) => `<span class="team__last">${escapeHtml(t)}</span>`).join('')}
           </div>
         </div>`,
@@ -96,7 +117,7 @@ export function render(el, vm, _cfg) {
   // grand column. Only the badge tracks what the card is not showing. The
   // closure captures THIS render's rows, so the view is the snapshot the card
   // was showing when it was tapped.
-  setExpandSource(el, () => ({ title: meta.title, bodyHtml: teamBoard(vm.rows) }));
+  setExpandSource(el, () => ({ title: meta.title, bodyHtml: teamBoard(vm.rows, Date.now()) }));
 }
 
 // `last` is the card's last payload. A team whose fetch fails keeps the row it
@@ -120,14 +141,18 @@ export async function fetchData(cfg, net, { last = null } = {}) {
     const { lg, id } = teams[i];
     if (s.status === 'fulfilled') {
       const { row, stale, updatedAt } = s.value ?? {};
-      return row ? [{ row: { ...row, id, at: obtainedAt({ stale, updatedAt }, nowSec) }, stale, updatedAt }] : [];
+      // A current answer is live from now, whatever the two clocks say of each
+      // other; an old one from when it was obtained.
+      const at = obtainedAt({ stale, updatedAt }, nowSec);
+      const liveUntil = stale ? (at === null ? 0 : at + LIVE_MAX_S) : nowSec + LIVE_MAX_S;
+      return row ? [{ row: { ...row, id, at, liveUntil }, stale, updatedAt }] : [];
     }
     const row = last?.rows?.find((r) => r.lg === lg && r.id === id);
     return row && mayCarry(s.reason, row.at, nowSec) ? [{ row, stale: true, updatedAt: row.at }] : [];
   });
   const list = answers.map((a) => a.row);
   // Live games float to the top; otherwise keep the user's order.
-  list.sort((a, b) => Number(b.state === 'in') - Number(a.state === 'in'));
+  list.sort((a, b) => Number(isLive(b, nowSec * 1000)) - Number(isLive(a, nowSec * 1000)));
   const vm = { rows: list };
   // During an ESPN outage the worker answers with the team's last good row, up
   // to a day old and flagged stale. Each team is its own answer, so one stale

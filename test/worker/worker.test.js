@@ -893,6 +893,10 @@ describe('a malformed 200 is a failure', () => {
       {}, [], null, { error: 'x' }, { team: null }, { team: {} }, { team: { id: '10', nextEvent: [] } }, // no games is fine (the good one has none), no name is not
       { team: { abbreviation: '', shortDisplayName: '' } }, { team: { abbreviation: 'NYY' } },
     ]],
+    // An outlet's bot check: a page, or an empty body, under a 200.
+    ['/news/npr', 'news:npr', '<?xml version="1.0"?><rss version="2.0"><channel><item><title>Hi</title></item></channel></rss>', (d) => [d.xml], [
+      '', '<!DOCTYPE html><html><body>Checking your browser</body></html>', '{"error":"x"}',
+    ]],
   ];
   const reset = async (key) => { await clearCache(key); await resetTeams('10'); };
 
@@ -1789,6 +1793,14 @@ describe('/news', () => {
     expect((await res.json()).xml).toContain('<title>Hi</title>');
     expect((await call('/news/evil-feed')).status).toBe(404);
   });
+
+  it.each(['<rss><channel></channel></rss>', '<feed xmlns="http://www.w3.org/2005/Atom"></feed>', '<rdf:RDF xmlns:rdf="x"></rdf:RDF>'])(
+    'takes a feed with no stories as an answer: %s', async (body) => {
+      await clearCache('news:npr');
+      stubFetch([{ match: /feeds\.npr\.org/, body }]);
+      expect((await call('/news/npr')).status).toBe(200);
+      await clearCache('news:npr');
+    });
 
   it('resolves the finance feed ids and rejects unknown ids', () => {
     for (const id of ['cnbc', 'marketwatch', 'yahoo-finance', 'seekingalpha']) {

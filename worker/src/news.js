@@ -76,5 +76,10 @@ export async function fetchNewsFeed(id) {
   const url = newsFeedUrl(id);
   const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 board-pro-signage' }, signal: AbortSignal.timeout(10000) });
   if (!res.ok) throw new Error(`feed ${res.status}`);
-  return { xml: await res.text() };
+  const xml = await res.text();
+  // An outlet's bot check answers 200 with an HTML page, or with nothing at all.
+  // Passed on as a feed it parsed to no stories, and overwrote the last good
+  // copy. A feed that simply has no items is still an answer.
+  if (!/<(rss|feed|rdf:RDF)[\s>]/i.test(xml)) throw new Error('feed: not a feed');
+  return { xml };
 }
