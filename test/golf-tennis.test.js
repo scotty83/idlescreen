@@ -4,8 +4,7 @@
 // groupings[].competitions with athlete-less doubles rows).
 
 import { describe, it, expect } from 'vitest';
-import { mapGolf } from '../site/js/widgets/golf.js';
-import { mapTennisEvent, mapTennis } from '../site/js/widgets/tennis.js';
+import { mapGolf, mapTennisEvent, mapTennis } from '../site/js/espn-scores.js';
 
 const golfPayload = {
   events: [{

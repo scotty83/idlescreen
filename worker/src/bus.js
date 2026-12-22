@@ -8,6 +8,10 @@ const BASE = 'https://bustime.mta.info/api/siri/stop-monitoring.json';
 // The route's cache life (index.js): ≈ 1.5x the card's 60s poll.
 export const BUS_TTL_S = 90;
 
+// Longest a leg can take, for the requests waiting on it (inflight.js).
+const TIMEOUT_MS = 10000;
+export const BUS_WAIT_MS = TIMEOUT_MS + 500;
+
 export function mapSiriStop(json, stopId) {
   const delivery = json?.Siri?.ServiceDelivery?.StopMonitoringDelivery?.[0];
   const visits = delivery?.MonitoredStopVisit ?? [];
@@ -71,7 +75,8 @@ export function siriUrl(key, leg) {
 // MTA_999999." and "No such route: ...", in OtherError.ErrorText and again in
 // Description. Those are answers about the leg asked for, and asking again gets
 // the same one, so they stay an empty stop: thrown, one leg whose stop the MTA
-// has retired would take the board's other, good leg down with it for good.
+// has retired would have no last good copy and fail the board's other, good leg
+// with it for good.
 // (That server also says "No such stop" when its own stop lookup fails, which
 // cannot be told apart here.) So does SIRI's NoInfoForTopicError, the standard's
 // own "valid question, nothing to report". Anything else (access refused,
@@ -85,36 +90,41 @@ function serviceError(cond) {
   return /no such (stop|route)\b/i.test(text) ? null : text;
 }
 
-export async function fetchBusStops(env, legs) {
-  const stops = await Promise.all(
-    legs.map(async (leg) => {
-      const res = await fetch(siriUrl(env.MTA_BUS_KEY, leg), { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) throw new Error(`bustime ${res.status}`);
-      const json = await res.json();
-      // A body with no StopMonitoringDelivery is not an answer about this stop
-      // (an error page, a reshaped API), and mapped as one it read "no buses".
-      // Thrown, so the route serves its last good digest marked stale.
-      const deliveries = json?.Siri?.ServiceDelivery?.StopMonitoringDelivery;
-      const delivery = Array.isArray(deliveries) ? deliveries[0] : null;
-      const visits = delivery?.MonitoredStopVisit;
-      if (!delivery || typeof delivery !== 'object' || (visits !== undefined && !Array.isArray(visits))) {
-        throw new Error('bustime: no StopMonitoringDelivery');
-      }
-      const fault = serviceError(delivery.ErrorCondition);
-      if (fault) {
-        // The text reaches the 502's public detail, so the key never rides along,
-        // should an access error quote it back.
-        throw new Error(`bustime error: ${fault.replaceAll(env.MTA_BUS_KEY, '[key]').slice(0, 160)}`);
-      }
-      // Stamp the leg's identity (stopId + lineRef) onto each entry so the page
-      // can match results back to its OWN configured legs by key instead of by
-      // array position. The route's cache key is order-insensitive (the legs are
-      // sorted), so two boards with the same stops in a different order share
-      // one entry — positional matching then labels the wrong stop's arrivals.
-      // stopId alone is not enough: two legs may be different routes at the SAME
-      // stop, so the pair is the real key.
-      return { ...mapSiriStop(json, leg.stopId), lineRef: leg.lineRef };
-    }),
-  );
-  return { stops };
+// One leg, as its own answer: the route caches each by itself, so every board
+// that rides a leg shares it whatever its other leg is, and a leg that fails
+// leaves the other's times current.
+export const legKey = (leg) => `bus:${leg.stopId}:${leg.lineRef}`;
+
+export async function fetchBusLeg(env, leg) {
+  const res = await fetch(siriUrl(env.MTA_BUS_KEY, leg), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`bustime ${res.status}`);
+  const json = await res.json();
+  // A body with no StopMonitoringDelivery is not an answer about this stop
+  // (an error page, a reshaped API), and mapped as one it read "no buses".
+  // Thrown, so the route serves its last good digest marked stale.
+  const deliveries = json?.Siri?.ServiceDelivery?.StopMonitoringDelivery;
+  const delivery = Array.isArray(deliveries) ? deliveries[0] : null;
+  const visits = delivery?.MonitoredStopVisit;
+  if (!delivery || typeof delivery !== 'object' || (visits !== undefined && !Array.isArray(visits))) {
+    throw new Error('bustime: no StopMonitoringDelivery');
+  }
+  const fault = serviceError(delivery.ErrorCondition);
+  if (fault) {
+    // The text reaches the 502's public detail, so the key never rides along,
+    // should an access error quote it back.
+    throw new Error(`bustime error: ${fault.replaceAll(env.MTA_BUS_KEY, '[key]').slice(0, 160)}`);
+  }
+  // Stamp the leg's identity (stopId + lineRef) onto the entry so the page can
+  // match results back to its OWN configured legs by key, never by position.
+  // stopId alone is not enough: two legs may be different routes at the SAME
+  // stop, so the pair is the real key.
+  return { stops: [{ ...mapSiriStop(json, leg.stopId), lineRef: leg.lineRef }] };
 }
+
+// Two legs' answers as the one the card reads. It carries one time and one
+// flag, so it is as old as its older half, and old if either half is.
+export const joinLegs = (parts) => ({
+  updatedAt: Math.min(...parts.map((p) => p.updatedAt)),
+  stale: parts.some((p) => p.stale),
+  stops: parts.flatMap((p) => p.stops),
+});

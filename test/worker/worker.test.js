@@ -1,3 +1,4 @@
+import { forgetInFlight } from '../../worker/src/inflight.js';
 import { fetchGolf, fetchTennis } from '../../worker/src/scores.js';
 import { runHealthChecks } from '../../worker/src/health.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -34,12 +35,19 @@ const NJT_ENV = { NJT_USER: 'user', NJT_PASS: 'pass' };
 // cached() in worker/src/index.js: `${origin}/__cache/{fresh,stale,fail}/{key}`,
 // with the test origin https://api.test.
 const cacheKey = (kind, key) => new Request(`https://api.test/__cache/${kind}/${encodeURIComponent(key)}`);
-const clearCache = (key) =>
-  Promise.all(['fresh', 'stale', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
+// An answer just fetched is also held in the isolate for two seconds
+// (inflight.js), which would answer for the entry a case has just cleared.
+const clearCache = (key) => {
+  forgetInFlight();
+  return Promise.all(['fresh', 'stale', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
+};
 
 // The state a route is in once its fresh entry and any failure backoff have run
 // out: the next request asks the upstream, with the last good digest behind it.
-const lapse = (key) => Promise.all(['fresh', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
+const lapse = (key) => {
+  forgetInFlight();
+  return Promise.all(['fresh', 'fail'].map((kind) => caches.default.delete(cacheKey(kind, key))));
+};
 
 // /markets keeps a fleet-wide per-symbol quote map underneath its per-watchlist
 // entries (see sharedmap.js). Cleared after every case, so a quote one case
@@ -829,6 +837,65 @@ describe('/bus/stops', () => {
   });
 });
 
+describe('/bus/stops shares each leg', () => {
+  const LEGS = ['550685:MTABC_QM24', '550686:MTABC_QM24', '308640:MTABC_QM5'];
+  const key = (leg) => `bus:${leg}`;
+  const clear = () => Promise.all(LEGS.map((leg) => clearCache(key(leg))));
+  beforeEach(clear);
+  afterEach(clear);
+  const get = (...legs) => call(`/bus/stops?legs=${legs.join(',')}`, {}, { MTA_BUS_KEY: 'k' });
+  const good = (leg, over = {}) => ({ match: new RegExp(`MonitoringRef=${leg.split(':')[0]}&`), body: SIRI_EMPTY, times: 9, ...over });
+  const down = (leg) => good(leg, { status: 500, body: {} });
+  // Rewrite a held leg as one fetched `ageS` ago.
+  const age = async (leg, ageS) => {
+    const now = Date.now();
+    const body = JSON.stringify({ updatedAt: Math.floor(now / 1000) - ageS, stale: false, stops: [{ id: leg.split(':')[0], lineRef: leg.split(':')[1], name: '', arrivals: [] }] });
+    const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=300' };
+    await caches.default.put(cacheKey('fresh', key(leg)), new Response(body, { headers: { ...headers, 'X-Fresh-Until': String(now + (90 - ageS) * 1000) } }));
+    await caches.default.put(cacheKey('stale', key(leg)), new Response(body, { headers }));
+  };
+
+  it('asks the MTA once per leg, whichever boards pair it with what', async () => {
+    const calls = stubFetch(LEGS.map((leg) => good(leg)));
+    const ids = async (...legs) => (await (await get(...legs)).json()).stops.map((s) => `${s.id}:${s.lineRef}`);
+    expect(await Promise.all([ids(LEGS[0], LEGS[1]), ids(LEGS[1], LEGS[2])])).toEqual([[LEGS[0], LEGS[1]], [LEGS[1], LEGS[2]]]);
+    expect(await ids(LEGS[2])).toEqual([LEGS[2]]);
+    expect(await ids(LEGS[0], LEGS[0])).toEqual([LEGS[0]]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('is as old as its older leg, and held only as long as that one', async () => {
+    await age(LEGS[0], 60);
+    stubFetch([good(LEGS[1])]);
+    const res = await get(LEGS[0], LEGS[1]);
+    const left = Number(/^public, max-age=(\d+)$/.exec(res.headers.get('cache-control'))[1]);
+    expect(left).toBeGreaterThan(25);
+    expect(left).toBeLessThanOrEqual(30);
+    const body = await res.json();
+    expect(body.stale).toBe(false);
+    expect(Math.abs(Date.now() / 1000 - 60 - body.updatedAt)).toBeLessThan(3);
+  });
+
+  it('keeps a failed leg from its own last good copy, and the other one current', async () => {
+    await age(LEGS[0], 600);
+    await lapse(key(LEGS[0]));
+    const calls = stubFetch([down(LEGS[0]), good(LEGS[1])]);
+    const res = await get(LEGS[0], LEGS[1]);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const body = await res.json();
+    expect(body).toMatchObject({ stale: true, stops: [{ id: '550685' }, { id: '550686' }] });
+    expect(Math.abs(Date.now() / 1000 - 600 - body.updatedAt)).toBeLessThan(3);
+    await get(LEGS[0], LEGS[1]);
+    expect(calls).toHaveLength(2); // the good leg was kept, the bad one is backed off
+  });
+
+  it('fails when a leg has nothing at all, and does not call it a stop with no buses', async () => {
+    stubFetch([down(LEGS[0]), good(LEGS[1])]);
+    expect((await get(LEGS[0], LEGS[1])).status).toBe(502);
+  });
+});
+
 describe('a SIRI ErrorCondition at /bus/stops', () => {
   const key = 'bus:550685:MTABC_QM24';
   const get = () => call('/bus/stops?legs=550685:MTABC_QM24', {}, { MTA_BUS_KEY: 'sekret-key' });
@@ -887,7 +954,7 @@ describe('a malformed 200 is a failure', () => {
       {}, [], null, { error: 'x' }, { error: { message: 'x' } }, { 171: [] }, { 171: [{ trainNum: '171', stations: [] }] },
       { 97: [{ ...nypTrain(recent), provider: 'Via' }] }, // another railroad's half alone
     ]],
-    ['/citibike/status?ids=4703', 'citibike:4703', GBFS_GOOD, (d) => d.stations, [{}, [], null, { data: {} }, { data: { stations: [] } }, { data: { stations: {} } }, { data: { stations: [{}] } }, { data: { stations: [{ num_bikes_available: 3, is_renting: 1 }] } }]],
+    ['/citibike/status?ids=4703', 'citibike', GBFS_GOOD, (d) => d.stations, [{}, [], null, { data: {} }, { data: { stations: [] } }, { data: { stations: {} } }, { data: { stations: [{}] } }, { data: { stations: [{ num_bikes_available: 3, is_renting: 1 }] } }]],
     ['/path/realtime', 'path', PATH_GOOD, (d) => Object.keys(d.stations), [{}, [], null, { results: [] }, { results: [{}] }]],
     ['/sports/team?lg=mlb&id=10', 'sports:mlb:10', { team: { abbreviation: 'NYY', shortDisplayName: 'Yankees' } }, (d) => [d.row.abbr], [
       {}, [], null, { error: 'x' }, { team: null }, { team: {} }, { team: { id: '10', nextEvent: [] } }, // no games is fine (the good one has none), no name is not
@@ -4206,9 +4273,11 @@ describe('apod adapter', () => {
   });
 });
 
-import { mapCitibike, fetchCitibike } from '../../worker/src/citibike.js';
+import { slimCity, pickStations } from '../../worker/src/citibike.js';
 import cbStatus from './fixtures/citibike-status.json';
 const CB_IDS = ['66dc7c31-0aca-11e7-82f6-3863bb44ef7c', '66dc51e9-0aca-11e7-82f6-3863bb44ef7c', '1869743938848725856'];
+
+const mapCitibike = (feed, ids) => ({ stations: pickStations(slimCity(feed), ids) });
 
 describe('citibike adapter', () => {
   it('maps counts and ok, preserving requested order', () => {
@@ -4230,13 +4299,38 @@ describe('citibike adapter', () => {
   });
   it('/citibike/status 400s with no ids and serves the digest otherwise', async () => {
     expect((await call('/citibike/status')).status).toBe(400);
-    await clearCache('citibike:' + [...CB_IDS].sort().join(','));
+    await clearCache('citibike');
     stubFetch([{ match: /station_status/, body: cbStatus }]);
     const res = await call(`/citibike/status?ids=${CB_IDS.join(',')}`);
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('public, max-age=90'); // ~1.5x the 60s poll
     expect((await res.json()).stations).toHaveLength(3);
-    await clearCache('citibike:' + [...CB_IDS].sort().join(','));
+    await clearCache('citibike');
+  });
+  // The feed is close to a megabyte, and each set of stations used to download it.
+  it('downloads the city once for every set of stations, at once or later', async () => {
+    await clearCache('citibike');
+    const calls = stubFetch([{ match: /station_status/, body: cbStatus, times: 9 }]);
+    const ids = async (list) => (await (await call(`/citibike/status?ids=${list.join(',')}`)).json()).stations.map((s) => s.id);
+    expect(await Promise.all(CB_IDS.map((id) => ids([id])))).toEqual(CB_IDS.map((id) => [id]));
+    expect(await ids([CB_IDS[2], CB_IDS[0]])).toEqual([CB_IDS[2], CB_IDS[0]]); // in the order asked
+    expect(await ids(['constructor', CB_IDS[1]])).toEqual([CB_IDS[1]]); // not an inherited name
+    expect(calls).toHaveLength(1);
+    await clearCache('citibike');
+  });
+  it('answers an outage from the last good city, even for stations nobody had asked for', async () => {
+    await clearCache('citibike');
+    stubFetch([{ match: /station_status/, body: cbStatus }]);
+    await call(`/citibike/status?ids=${CB_IDS[0]}`);
+    await lapse('citibike');
+    const calls = stubFetch([{ match: /station_status/, status: 500, body: {}, times: 9 }]);
+    for (const id of CB_IDS) {
+      const res = await call(`/citibike/status?ids=${id}`);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.json()).toMatchObject({ stale: true, stations: [{ id }] });
+    }
+    expect(calls).toHaveLength(1); // one failure backs every board off
+    await clearCache('citibike');
   });
 });
 
@@ -4351,7 +4445,7 @@ describe('every feed route carries the digest envelope', () => {
     ['/amtrak/departures', 'amtrak', any(AMTRAK_LEAST), {}],
     ['/chart', 'chart', any(STATISTA), {}],
     ['/apod', 'apod', any(APOD_FEED), {}],
-    ['/citibike/status?ids=4703', 'citibike:4703', any(GBFS_LEAST), {}],
+    ['/citibike/status?ids=4703', 'citibike', any(GBFS_LEAST), {}],
     ['/tfl/status', 'tfl', any([]), {}],
     ['/gdrive/album?folder=testfolder123', 'gdrive:testfolder123', any({ files: [] }), { GDRIVE_KEY: 'k' }],
     ['/icloud/album?token=B0dGe1KmGE7CVj', 'icloud:B0dGe1KmGE7CVj', any({}), {}],
@@ -4633,7 +4727,7 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     ['sub:astralcodexten', { posts: [{ title: 'Highlights From The Comments On Prediction Markets', subtitle: '', url: '', t: 1 }] }],
     ['f1', { season: '2026', next: null, drivers: [{ pos: 1, name: 'Antonelli' }], teams: [] }],
     ['tfl', { lines: [{ id: 'central', name: 'Central', status: 'Good Service' }] }],
-    ['citibike:66dc120f-0aca-11e7-82f6-3863bb44ef7c', { stations: [{ id: '66dc120f-0aca-11e7-82f6-3863bb44ef7c', bikes: 3 }] }],
+    ['citibike', { city: { '66dc120f-0aca-11e7-82f6-3863bb44ef7c': [3, 0, 1, true] } }],
     ['golf', { name: null, state: 'none', round: null, players: [] }],
     ['tennis', { name: null, rows: [] }],
     ['news:npr', { xml: '<rss><channel><item><title>A story</title></item></channel></rss>' }],

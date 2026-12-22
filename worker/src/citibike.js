@@ -7,35 +7,41 @@
 // polls every 60s, so ~1.5x the poll is what lets a lone board hit the entry.
 export const CITIBIKE_TTL_S = 90;
 
-export function mapCitibike(json, ids) {
-  const byId = new Map();
-  for (const s of json?.data?.stations ?? []) byId.set(s.station_id, s);
-  const stations = ids
-    .map((id) => byId.get(id))
-    .filter(Boolean)
-    .map((s) => ({
-      id: s.station_id,
-      bikes: Number(s.num_bikes_available ?? 0),
-      ebikes: Number(s.num_ebikes_available ?? 0),
-      docks: Number(s.num_docks_available ?? 0),
-      ok: s.is_renting === 1 && s.is_installed === 1,
-    }));
-  return { stations };
+// Longest the feed can take, for the requests waiting on it (inflight.js).
+const TIMEOUT_MS = 10000;
+export const CITIBIKE_WAIT_MS = TIMEOUT_MS + 500;
+
+// Every station in the system as { id: [bikes, ebikes, docks, ok] }: the feed is
+// close to a megabyte and always the whole city, whichever stations a board
+// wants. It used to be downloaded once per SET of stations, so each board with
+// its own choice cost its own megabyte every 90 seconds. Now the route keeps
+// this one copy (about 115 KB) and reads each board's stations out of it.
+export function slimCity(json) {
+  const all = json?.data?.stations;
+  const named = (Array.isArray(all) ? all : []).filter((s) => typeof s?.station_id === 'string' && s.station_id);
+  // A body without stations is an error page or a reshaped feed, and mapped as
+  // an answer it was an empty card marked fresh. Thrown, so the route serves its
+  // last good copy marked stale. So is a list in which no entry says which
+  // station it is, which can answer for none of them. An id missing from a good
+  // list is still just left out (pickStations).
+  if (!named.length) throw new Error('citibike: no stations in the feed');
+  return Object.fromEntries(named.map((s) => [s.station_id, [
+    Number(s.num_bikes_available ?? 0),
+    Number(s.num_ebikes_available ?? 0),
+    Number(s.num_docks_available ?? 0),
+    s.is_renting === 1 && s.is_installed === 1,
+  ]]));
 }
 
-export async function fetchCitibike(ids) {
-  const res = await fetch('https://gbfs.lyft.com/gbfs/1.1/bkn/en/station_status.json', { signal: AbortSignal.timeout(10000) });
+export const pickStations = (city, ids) => ids
+  .filter((id) => Object.hasOwn(city, id))
+  .map((id) => {
+    const [bikes, ebikes, docks, ok] = city[id];
+    return { id, bikes, ebikes, docks, ok };
+  });
+
+export async function fetchCitibike() {
+  const res = await fetch('https://gbfs.lyft.com/gbfs/1.1/bkn/en/station_status.json', { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error(`citibike ${res.status}`);
-  const json = await res.json();
-  // The feed lists every station in the system, always. A body without them is
-  // an error page or a reshaped feed, and mapped as an answer it was an empty
-  // card marked fresh. Thrown, so the route serves its last good digest marked
-  // stale. So is a list in which no entry says which station it is, which can
-  // answer for none of them. An id missing from a good list is still just left
-  // out (mapCitibike).
-  const all = json?.data?.stations;
-  if (!Array.isArray(all) || !all.some((s) => typeof s?.station_id === 'string' && s.station_id)) {
-    throw new Error('citibike: no stations in the feed');
-  }
-  return mapCitibike(json, ids);
+  return { city: slimCity(await res.json()) };
 }

@@ -263,9 +263,16 @@ const tennisVm = (n, over = {}) => ({
 describe('Tennis: the one-line ledger rows', () => {
   // Local noon on June 30: the day of the data, months from the day of the tap.
   const at = new Date(2026, 5, 30, 12).getTime() / 1000;
-  it('dates the browser-direct answer, and names no day for undated matches', async () => {
-    const net = { fetchJSON: async (url) => { if (url.endsWith('/tennis')) throw new Error('down'); return { events: [] }; } };
-    expect(Math.abs((await tennis.fetchData({}, net)).updatedAt - Date.now() / 1000)).toBeLessThan(5);
+  // A failed worker used to send every board to ESPN for the raw scoreboards.
+  it.each([['golf', golf], ['tennis', tennis]])('%s asks the worker alone, and a failure is a failure', async (id, mod) => {
+    const asked = [];
+    const net = { fetchJSON: async (url) => { asked.push(url); throw new Error('down'); } };
+    await expect(mod.fetchData({}, net)).rejects.toThrow('down');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(new RegExp(`/${id}$`));
+  });
+
+  it('names no day for undated matches', () => {
     const { card } = board('tennis', renderTennis, tennisVm(2), { size: [3, 4] });
     card.click();
     expect(overlay().querySelector('.expand__note').textContent).toBe('Wimbledon');

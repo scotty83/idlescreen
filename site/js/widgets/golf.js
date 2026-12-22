@@ -1,5 +1,5 @@
-// PGA Tour leaderboard from ESPN's public scoreboard (CORS-open, keyless,
-// browser-direct — same source family as My Teams/Tennis). Config-less:
+// PGA Tour leaderboard from ESPN's public scoreboard, digested by the worker
+// (worker/src/scores.js; same source family as My Teams/Tennis). Config-less:
 // the feed's current event IS the card. Majors (Masters/PGA/US Open/The
 // Open) ride the pga scoreboard, so they appear automatically.
 
@@ -9,9 +9,6 @@ import { fitList } from '../capacity.js';
 import { WORKER_URL } from '../env.js';
 import { setExpandSource } from '../expand.js';
 import { dealColumns, gridStyle } from '../columns.js';
-import { mapGolf } from '../espn-scores.js';
-
-export { mapGolf }; // single shared mapper (site fallback + worker digest + tests)
 
 export const meta = {
   id: 'golf', title: 'Golf', refreshMs: 5 * 60 * 1000,
@@ -19,8 +16,6 @@ export const meta = {
   noun: 'the leaderboard',
   settingLabel: () => '',
 };
-
-const FEED_URL = 'https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard';
 
 // The full-screen leaderboard: the same four fields as the card row, dealt
 // into two centered columns so a deep leaderboard reads down-then-across. Two
@@ -94,13 +89,8 @@ export function render(el, vm, _cfg) {
   }));
 }
 
-export async function fetchData(_cfg, net) {
-  // Worker digest first: ~2 KB (plus the 24h stale fallback) vs the 2.3 MB
-  // raw scoreboard. Browser-direct remains as the fallback while the route
-  // rolls out (worker deploys only on main pushes) and if the worker is down.
-  try {
-    return await net.fetchJSON(`${WORKER_URL}/golf`);
-  } catch {
-    return mapGolf(await net.fetchJSON(FEED_URL));
-  }
-}
+// The worker's digest and nothing else. A failed request used to fall back to
+// ESPN's own scoreboard, 1 to 2 MB on every board at every retry, on the day the
+// worker or ESPN was already in trouble. Now it rejects like any other card's:
+// the last leaderboard stays, dimmed, and the schedule backs off.
+export const fetchData = (_cfg, net) => net.fetchJSON(`${WORKER_URL}/golf`);

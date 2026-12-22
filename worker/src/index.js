@@ -6,7 +6,7 @@ import { mapYahooChart, quoteFreshS, quoteTrading, QUOTE_ACTIVE_S } from './mark
 import { sharedMapGet, freshForEarliest, earliestFreshUntil, FRESH_UNTIL_MS } from './sharedmap.js';
 import { getNjtSchedule, fetchNjtAlerts, nyDate } from './njt.js';
 import { fetchMtaAlerts } from './alerts.js';
-import { fetchBusStops, parseLegs, BUS_TTL_S } from './bus.js';
+import { fetchBusLeg, joinLegs, legKey, parseLegs, BUS_TTL_S, BUS_WAIT_MS } from './bus.js';
 import { fetchNewsFeed, newsFeedUrl, NEWS_TTL_S } from './news.js';
 import { fetchTeamSummary, teamFreshS, LEAGUE_PATHS as SPORTS_LEAGUES } from './sports.js';
 import { fetchPathRealtime, WEDGED_S } from './path.js';
@@ -16,7 +16,7 @@ import { fetchIcloudAlbum, icloudFreshS, icloudBackupOk } from './icloud.js';
 import { fetchGdriveAlbum } from './gdrive.js';
 import { fetchServiceRows, serviceDigest, mendServiceStatuses, SERVICES, SVC_DEADLINE_MS } from './svcstatus.js';
 import { fetchApod, APOD_TTL_S } from './apod.js';
-import { fetchCitibike, CITIBIKE_TTL_S } from './citibike.js';
+import { fetchCitibike, pickStations, CITIBIKE_TTL_S, CITIBIKE_WAIT_MS } from './citibike.js';
 import { fetchTfl, TFL_TTL_S } from './tfl.js';
 import { parseBeacon, beaconDataPoint, deviceModel, originHost, MAX_BODY as BEACON_MAX_BYTES } from './fleet.js';
 import { fetchChart, resolveTopic, CHART_TTL_S } from './chart.js';
@@ -1004,16 +1004,19 @@ const handlers = {
     }
 
     if (path === '/citibike/status' && request.method === 'GET') {
-      // Bound each id (GBFS station ids are short word-chars/UUIDs) so an
-      // attacker can't mint giant arbitrary cache keys; dedupe, cap at 6.
+      // GBFS station ids are short word-chars/UUIDs; dedupe, cap at 6.
       const ids = [...new Set(
         (url.searchParams.get('ids') ?? '').split(',').map((s) => s.trim()).filter((s) => /^[\w-]{1,48}$/.test(s)),
       )].slice(0, 6);
       if (!ids.length) return json({ error: 'bad_ids' }, 400);
       // GBFS publishes on a 60s ttl; cache 90s (~1.5x the card's 60s poll) so a
       // single board actually hits the entry instead of expiring it every time.
-      // Sorted ids so permutations share a key.
-      return cached(url.origin, `citibike:${[...ids].sort().join(',')}`, CITIBIKE_TTL_S, () => fetchCitibike(ids));
+      // One entry for the whole city, whatever stations are asked for, so its
+      // last good copy and its failure backoff are everyone's as well.
+      const res = await cached(url.origin, 'citibike', CITIBIKE_TTL_S, () => shareInFlight('citibike', fetchCitibike, { ctx, waitMs: CITIBIKE_WAIT_MS }));
+      if (!res.ok) return res;
+      const { city, ...envelope } = await res.json();
+      return json({ ...envelope, stations: pickStations(city, ids) }, 200, { 'Cache-Control': res.headers.get('Cache-Control') });
     }
 
     if (path === '/tfl/status' && request.method === 'GET') {
@@ -1090,12 +1093,22 @@ const handlers = {
       if (!env.MTA_BUS_KEY) return json({ error: 'bus_not_configured' }, 503);
       const legs = parseLegs(url.searchParams.get('legs') ?? '');
       if (!legs.length) return json({ stops: [] });
-      // Key on the normalized parsed legs (sorted) so aliased/reordered raw
-      // query strings share one entry instead of minting duplicates.
-      const busKey = `bus:${legs.map((l) => `${l.stopId}:${l.lineRef}`).sort().join(',')}`;
+      // Each leg has an entry of its own (bus.js), under its parsed parts, so
+      // aliased query strings share it.
       // 90s ≈ 1.5x the card's 60s poll. Bus rows are absolute arrival times the
       // card counts down locally, so a slightly older digest still reads right.
-      return cached(url.origin, busKey, BUS_TTL_S, () => fetchBusStops(env, legs));
+      const byKey = new Map(legs.map((leg) => [legKey(leg), leg]));
+      const answers = await Promise.all([...byKey].map(([key, leg]) =>
+        cached(url.origin, key, BUS_TTL_S, () => shareInFlight(key, () => fetchBusLeg(env, leg), { ctx, waitMs: BUS_WAIT_MS }))));
+      if (answers.length === 1) return answers[0];
+      // A leg with nothing to give, not even last-good, fails the whole answer:
+      // left out, it would read as a stop with no buses.
+      const failed = answers.find((r) => !r.ok);
+      if (failed) return failed;
+      const joined = joinLegs(await Promise.all(answers.map((r) => r.json())));
+      // Held only until the first of them expires, and not at all when one is old.
+      const lives = answers.map((r) => Number(/max-age=(\d+)/.exec(r.headers.get('Cache-Control'))?.[1]));
+      return json(joined, 200, lives.every(Number.isFinite) ? { 'Cache-Control': `public, max-age=${Math.min(...lives)}` } : NO_STORE);
     }
 
     // On-demand health probe (same checks the cron runs). Returns 200 when all
