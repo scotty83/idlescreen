@@ -1721,6 +1721,10 @@ describe('a code keypad redeems once, for the draft that asked', () => {
     await openSettings(normalizeConfig({}), { focus });
     await settle();
   };
+  // A dropped redemption goes on decoding after its test has what it came for, and
+  // the code it then remembers would answer for the next test's. This one starts
+  // after it and takes the same steps, so once it is done, so is that.
+  const drain = () => setupcode.redeemCode('K7QM2X');
   // A full setup the worker hands back, optionally held until `release()`.
   const service = async ({ held = false } = {}) => {
     const body = { cfg: await config.encodeConfig(normalizeConfig({ name: 'Front desk' })) };
@@ -1774,6 +1778,7 @@ describe('a code keypad redeems once, for the draft that asked', () => {
     await settle();
     expect(hasUnsavedChanges()).toBe(false); // the new draft never took the old code
     expect(status().textContent).toBe('');
+    await drain();
   });
 
   it('drops a result that comes back after another section took the pane', async () => {
@@ -1786,6 +1791,7 @@ describe('a code keypad redeems once, for the draft that asked', () => {
     await settle();
     await settle();
     expect(hasUnsavedChanges()).toBe(false);
+    await drain();
   });
 
   it('forgets the code once the draft that took it is saved, and keeps it on Cancel', async () => {
