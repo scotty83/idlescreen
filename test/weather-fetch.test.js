@@ -485,7 +485,8 @@ describe('a card whose worker has no such route', () => {
     expect(card.classList.contains('is-stale')).toBe(false);
     fetchFailed(runner);
     expect(card.classList.contains('is-stale')).toBe(true);
-    expect(card.textContent).toContain('7:47'); // 8:00 less thirteen minutes
+    // Thirteen minutes before the hour, in whatever zone the test runs.
+    expect(card.textContent).toMatch(/\d:47/);
   });
 });
 
