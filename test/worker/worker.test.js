@@ -864,6 +864,16 @@ describe('/bus/stops shares each leg', () => {
     expect(calls).toHaveLength(3);
   });
 
+  it('keeps two routes at one stop apart', async () => {
+    const both = ['550685:MTABC_QM24', '550685:MTABC_QM5'];
+    await clearCache(key(both[1]));
+    const visit = (route) => ({ Siri: { ServiceDelivery: { StopMonitoringDelivery: [{ MonitoredStopVisit: [{ MonitoredVehicleJourney: { PublishedLineName: route, MonitoredCall: {} } }] }] } } });
+    stubFetch(['QM24', 'QM5'].map((route) => ({ match: new RegExp(`LineRef=MTABC_${route}&`), body: visit(route) })));
+    const { stops } = await (await get(...both)).json();
+    expect(stops.map((s) => [s.lineRef, s.arrivals[0].route])).toEqual([['MTABC_QM24', 'QM24'], ['MTABC_QM5', 'QM5']]);
+    await clearCache(key(both[1]));
+  });
+
   it('is as old as its older leg, and held only as long as that one', async () => {
     await age(LEGS[0], 60);
     stubFetch([good(LEGS[1])]);
@@ -874,6 +884,15 @@ describe('/bus/stops shares each leg', () => {
     const body = await res.json();
     expect(body.stale).toBe(false);
     expect(Math.abs(Date.now() / 1000 - 60 - body.updatedAt)).toBeLessThan(3);
+  });
+
+  it('counts the time one leg spent waiting on the other', async () => {
+    await age(LEGS[0], 60);
+    stubFetch([good(LEGS[1])]);
+    const answer = fetch;
+    vi.stubGlobal('fetch', async (...a) => { await new Promise((r) => { setTimeout(r, 2500); }); return answer(...a); });
+    const res = await get(LEGS[0], LEGS[1]);
+    expect(Number(/max-age=(\d+)/.exec(res.headers.get('cache-control'))[1])).toBeLessThanOrEqual(28);
   });
 
   it('keeps a failed leg from its own last good copy, and the other one current', async () => {
@@ -963,6 +982,7 @@ describe('a malformed 200 is a failure', () => {
     // An outlet's bot check: a page, or an empty body, under a 200.
     ['/news/npr', 'news:npr', '<?xml version="1.0"?><rss version="2.0"><channel><item><title>Hi</title></item></channel></rss>', (d) => [d.xml], [
       '', '<!DOCTYPE html><html><body>Checking your browser</body></html>', '{"error":"x"}',
+      '<!-- x --><html><!-- <rss version="2.0"> --><script>"<feed>"</script></html>', // a page that mentions a feed
     ]],
   ];
   const reset = async (key) => { await clearCache(key); await resetTeams('10'); };
@@ -1861,7 +1881,8 @@ describe('/news', () => {
     expect((await call('/news/evil-feed')).status).toBe(404);
   });
 
-  it.each(['<rss><channel></channel></rss>', '<feed xmlns="http://www.w3.org/2005/Atom"></feed>', '<rdf:RDF xmlns:rdf="x"></rdf:RDF>'])(
+  it.each(['<rss><channel></channel></rss>', '<feed/>', '<feed xmlns="http://www.w3.org/2005/Atom"></feed>', '<rdf:RDF xmlns:rdf="x"></rdf:RDF>',
+    '\uFEFF<?xml version="1.0"?>\n<?xml-stylesheet href="x.xsl"?>\n<!-- built > today -->\n<!DOCTYPE rss>\n<rss><channel></channel></rss>'])(
     'takes a feed with no stories as an answer: %s', async (body) => {
       await clearCache('news:npr');
       stubFetch([{ match: /feeds\.npr\.org/, body }]);
@@ -1870,7 +1891,7 @@ describe('/news', () => {
     });
 
   it('resolves the finance feed ids and rejects unknown ids', () => {
-    for (const id of ['cnbc', 'marketwatch', 'seekingalpha']) {
+    for (const id of ['cnbc', 'marketwatch', 'bloomberg', 'seekingalpha']) {
       expect(newsFeedUrl(id)).toMatch(/^https:\/\//);
     }
     expect(newsFeedUrl('not-a-feed')).toBeNull();

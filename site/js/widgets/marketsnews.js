@@ -22,11 +22,12 @@ export const MARKET_SOURCES = [
   ['mw', 'MarketWatch', 'proxy', 'marketwatch', 'Professional'],
   ['wsj-markets', 'WSJ Markets', 'proxy', 'wsj-markets', 'Professional'],
   ['ft-markets', 'FT Markets', 'proxy', 'ft-markets', 'Professional'],
+  ['bloomberg', 'Bloomberg', 'proxy', 'bloomberg', 'Professional'],
   ['sa', 'Seeking Alpha', 'proxy', 'seekingalpha', 'Professional'],
   ['cnbc', 'CNBC', 'proxy', 'cnbc', 'General'],
   ['nyt-business', 'NYT Business', 'direct', 'https://rss.nytimes.com/services/xml/rss/nyt/Business.xml', 'General'],
 ];
-export const DEFAULT_MARKET_SOURCES = ['mw', 'wsj-markets', 'ft-markets', 'cnbc', 'nyt-business'];
+export const DEFAULT_MARKET_SOURCES = ['mw', 'wsj-markets', 'ft-markets', 'bloomberg', 'cnbc', 'nyt-business'];
 const SOURCE_BY_ID = Object.fromEntries(MARKET_SOURCES.map((s) => [s[0], s]));
 
 export function render(el, vm, _cfg, { nowMs } = {}) {

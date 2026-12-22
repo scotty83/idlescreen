@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { board as mountBoard } from './helpers/board.js';
 
 // A saved mid-game score kept its red dot, and the top of the card, for as long
 // as the row was carried: up to a day.
@@ -45,6 +46,22 @@ describe('My Teams: an old score is not a live one', () => {
     expect(live(draw(vm))).toEqual(['nba']);
   });
 
+  it('gives a worker last-good row what is left of its five minutes', async () => {
+    const vm = await fetch({ mlb, nba: nba({ stale: true, updatedAt: S - 200 }) });
+    expect(order(vm)).toEqual(['nba', 'mlb']);
+    const el = draw(vm);
+    expect(live(el)).toEqual(['nba']);
+    sports.retime(el, (S + 101) * 1000);
+    expect(live(el)).toEqual([]);
+  });
+
+  it('leaves the payload unchanged between polls when no game is on', async () => {
+    const idle = { mlb, nba: { row: row('nba', 'post'), stale: false, updatedAt: S } };
+    const first = JSON.stringify(await fetch(idle));
+    vi.setSystemTime((S + 120) * 1000);
+    expect(JSON.stringify(await fetch(idle))).toBe(first);
+  });
+
   it('trusts a current answer whatever the board clock says', async () => {
     expect(live(draw(await fetch({ mlb, nba: nba({ updatedAt: S - 7200 }) })))).toEqual(['nba']);
   });
@@ -60,6 +77,20 @@ describe('My Teams: an old score is not a live one', () => {
     expect(live(draw(third))).toEqual([]);
   });
 
+  it('dates a row saved by the version before liveUntil by when it was obtained', async () => {
+    const saved = (at) => ({ rows: [{ ...row('nba', 'in'), id: '2', ...(at !== undefined && { at }) }] });
+    expect(live(draw(saved(S - 3600)))).toEqual([]);
+    expect(live(draw(saved(null)))).toEqual([]);
+    const el = draw(saved(S - 60));
+    expect(live(el)).toEqual(['nba']);
+    sports.retime(el, (S + 300) * 1000);
+    expect(live(el)).toEqual([]);
+    const vm = await fetch({ mlb, nba: new Error('down') }, saved(S - 3600)); // carried on
+    expect(order(vm)).toEqual(['mlb', 'nba']);
+    expect(live(draw(vm))).toEqual([]);
+    expect(live(draw(saved()))).toEqual(['nba']); // a demo payload has no times
+  });
+
   it('retimes a card whose every refresh fails, in place', async () => {
     const el = draw(await fetch({ mlb, nba: nba() }));
     const node = el.querySelector('.team--live');
@@ -70,5 +101,15 @@ describe('My Teams: an old score is not a live one', () => {
     expect(el.contains(node)).toBe(true);
     expect(node.querySelector('.team__livedot')).toBeNull();
     expect(node.textContent).toContain('4-3');
+  });
+
+  it('opens the full view by the time of the tap, not of the draw', async () => {
+    const vm = await fetch({ mlb, nba: nba() });
+    const { card } = mountBoard(sports, { rect: { w: 4, h: 4 }, vm, cfg, render: sports.render });
+    vi.setSystemTime((S + 301) * 1000);
+    card.click();
+    const board = document.querySelector('.team-board');
+    expect(board.textContent).toContain('4-3');
+    expect(board.querySelectorAll('.team--live, .team__livedot')).toHaveLength(0);
   });
 });

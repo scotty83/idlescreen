@@ -1098,17 +1098,26 @@ const handlers = {
       // 90s ≈ 1.5x the card's 60s poll. Bus rows are absolute arrival times the
       // card counts down locally, so a slightly older digest still reads right.
       const byKey = new Map(legs.map((leg) => [legKey(leg), leg]));
-      const answers = await Promise.all([...byKey].map(([key, leg]) =>
-        cached(url.origin, key, BUS_TTL_S, () => shareInFlight(key, () => fetchBusLeg(env, leg), { ctx, waitMs: BUS_WAIT_MS }))));
+      // When each answer runs out is noted as it arrives: the first may wait on
+      // the second for seconds. NaN on one that is not to be held (no-store).
+      const until = [];
+      const answers = await Promise.all([...byKey].map(async ([key, leg], i) => {
+        const res = await cached(url.origin, key, BUS_TTL_S, () => shareInFlight(key, () => fetchBusLeg(env, leg), { ctx, waitMs: BUS_WAIT_MS }));
+        until[i] = Date.now() + Number(/max-age=(\d+)/.exec(res.headers.get('Cache-Control'))?.[1]) * 1000;
+        return res;
+      }));
       if (answers.length === 1) return answers[0];
       // A leg with nothing to give, not even last-good, fails the whole answer:
       // left out, it would read as a stop with no buses.
       const failed = answers.find((r) => !r.ok);
-      if (failed) return failed;
+      if (failed) {
+        await Promise.all(answers.filter((r) => r !== failed).map((r) => r.body?.cancel()));
+        return failed;
+      }
       const joined = joinLegs(await Promise.all(answers.map((r) => r.json())));
       // Held only until the first of them expires, and not at all when one is old.
-      const lives = answers.map((r) => Number(/max-age=(\d+)/.exec(r.headers.get('Cache-Control'))?.[1]));
-      return json(joined, 200, lives.every(Number.isFinite) ? { 'Cache-Control': `public, max-age=${Math.min(...lives)}` } : NO_STORE);
+      const left = Math.max(0, Math.round((Math.min(...until) - Date.now()) / 1000)); // NaN if either is
+      return json(joined, 200, Number.isFinite(left) ? { 'Cache-Control': `public, max-age=${left}` } : NO_STORE);
     }
 
     // On-demand health probe (same checks the cron runs). Returns 200 when all

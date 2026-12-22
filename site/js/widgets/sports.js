@@ -35,14 +35,18 @@ export const LEAGUE_PATHS = {
 // without the red dot, the live weight or the place at the top.
 export const LIVE_MAX_S = 5 * 60;
 
-// `liveUntil` (epoch seconds) is set by fetchData, 0 on an old row nobody can
-// date. A row without one (a payload saved before it existed) counts as live.
-const isLive = (r, nowMs) => r.state === 'in' && !(r.liveUntil < nowMs / 1000);
+// When a row stops passing for live (epoch seconds): `liveUntil` from fetchData,
+// 0 on an old row nobody can date. A row saved by the version before that field
+// goes by `at`. A row with neither (a demo payload) never runs out.
+const liveEnd = (r) => r.liveUntil ?? (Number.isFinite(r.at) ? r.at + LIVE_MAX_S : r.at === null ? 0 : Infinity);
+const isLive = (r, nowMs) => r.state === 'in' && liveEnd(r) >= nowMs / 1000;
 const LIVE_DOT = '<b class="team__livedot">●</b> ';
-const liveAttr = (r) => (Number.isFinite(r.liveUntil) ? ` data-live-until="${r.liveUntil}"` : '');
+const liveAttr = (r) => (Number.isFinite(liveEnd(r)) ? ` data-live-until="${liveEnd(r)}"` : '');
 
 // The minute tick, and the moment a refresh fails (cardrun.js tickCard): a live
-// row that has run out loses its live look in place, with no redraw.
+// row that has run out loses its live look in place, with no redraw. Its place at
+// the top goes at the next fetch that gets anything, which sorts again; when none
+// does, every row is as old as the rest.
 export function retime(el, nowMs) {
   for (const row of el.querySelectorAll('.team--live[data-live-until]')) {
     if (Number(row.dataset.liveUntil) >= nowMs / 1000) continue;
@@ -142,10 +146,12 @@ export async function fetchData(cfg, net, { last = null } = {}) {
     if (s.status === 'fulfilled') {
       const { row, stale, updatedAt } = s.value ?? {};
       // A current answer is live from now, whatever the two clocks say of each
-      // other; an old one from when it was obtained.
+      // other; an old one from when it was obtained. Only on a game being played:
+      // a time that moved on every row would have the card's payload written to
+      // storage at every poll, all day (store.js saveCache skips an unchanged one).
       const at = obtainedAt({ stale, updatedAt }, nowSec);
       const liveUntil = stale ? (at === null ? 0 : at + LIVE_MAX_S) : nowSec + LIVE_MAX_S;
-      return row ? [{ row: { ...row, id, at, liveUntil }, stale, updatedAt }] : [];
+      return row ? [{ row: { ...row, id, at, ...(row.state === 'in' && { liveUntil }) }, stale, updatedAt }] : [];
     }
     const row = last?.rows?.find((r) => r.lg === lg && r.id === id);
     return row && mayCarry(s.reason, row.at, nowSec) ? [{ row, stale: true, updatedAt: row.at }] : [];

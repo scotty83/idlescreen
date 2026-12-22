@@ -5,10 +5,12 @@ const FEEDS = {
   gothamist: 'https://gothamist.com/feed',
   npr: 'https://feeds.npr.org/1001/rss.xml',
   bbc: 'https://feeds.bbci.co.uk/news/world/rss.xml',
-  cnbc: 'https://www.cnbc.com/id/20910258/device/rss/rss.html',
+  // Top News. The feed used before (20910258) carries about one story a day.
+  cnbc: 'https://www.cnbc.com/id/100003114/device/rss/rss.html',
   marketwatch: 'https://feeds.content.dowjones.io/public/rss/mw_topstories',
   'wsj-markets': 'https://feeds.content.dowjones.io/public/rss/RSSMarketsMain',
   'ft-markets': 'https://www.ft.com/markets?format=rss',
+  bloomberg: 'https://www.bloomberg.com/feeds/markets/news.rss', // feeds.bloomberg.com redirects here
   seekingalpha: 'https://seekingalpha.com/feed.xml',
   espn: 'https://www.espn.com/espn/rss/news',
   'cbs-sports': 'https://www.cbssports.com/rss/headlines/',
@@ -71,6 +73,10 @@ export function newsFeedUrl(id) {
   return Object.hasOwn(FEEDS, id) ? FEEDS[id] : null;
 }
 
+// The document's own first element, past any XML declaration, comments and
+// doctype: a page that merely mentions a feed is still a page.
+const FEED_ROOT = /^\uFEFF?\s*(?:<\?[^>]*>\s*|<!--[^]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<(?:rss|feed|rdf:RDF)[\s/>]/i;
+
 export async function fetchNewsFeed(id) {
   const url = newsFeedUrl(id);
   const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 board-pro-signage' }, signal: AbortSignal.timeout(10000) });
@@ -79,6 +85,6 @@ export async function fetchNewsFeed(id) {
   // An outlet's bot check answers 200 with an HTML page, or with nothing at all.
   // Passed on as a feed it parsed to no stories, and overwrote the last good
   // copy. A feed that simply has no items is still an answer.
-  if (!/<(rss|feed|rdf:RDF)[\s>]/i.test(xml)) throw new Error('feed: not a feed');
+  if (!FEED_ROOT.test(xml)) throw new Error('feed: not a feed');
   return { xml };
 }
