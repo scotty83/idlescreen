@@ -1,5 +1,14 @@
 [
   {
+    "date": "December 22",
+    "items": [
+      {
+        "lead": "Cards keep what they had",
+        "text": "If one news source or team can't be reached, its card keeps the last stories or score instead of dropping them. Story ages now stay current between refreshes."
+      }
+    ]
+  },
+  {
     "date": "December 21",
     "items": [
       {
