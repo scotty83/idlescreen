@@ -34,6 +34,7 @@
   "type": "module",
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "esbuild": "0.28.1",
     "gtfs-realtime-bindings": "^2.2.0",
     "happy-dom": "^21.0.4",
     "jsxapi": "^6.0.0",

@@ -14,6 +14,13 @@ There are **no accounts and no logins**. You build your dashboard once, from
 your phone or desktop, and the board remembers it through reboots and software
 updates. Everything on it is optional and everything is rearrangeable by touch.
 
+## Try it in your browser
+
+On [idlescreen.io](https://idlescreen.io/), choose **Try the dashboard** to
+switch between Daily, New York and Discover. Tap a card to open its details.
+Choose **Screensaver** to preview the clock faces, artwork and landscapes.
+The examples use sample data and leave your board settings unchanged.
+
 ## Where to go
 
 - **[Getting it on the board](/docs/board/point-your-board/)** — pointing a

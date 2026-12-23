@@ -1,28 +1,9 @@
-// Assemble the idlescreen.io front door from site/ into dist/frontdoor.
-//
-// The front door is the public widget guide served on its own origin so it
-// can cache normally while the app keeps `no-cache` (see site/_headers). It
-// used to be a hand-curled mirror of the live /info page, which meant it went
-// stale whenever /info shipped without anyone re-running the mirror; this
-// script makes it a build product of the same commit instead. CI deploys the
-// output to the `quadrille-site` Pages project on every push to main
-// (.github/workflows/test.yml), and `npm run deploy:frontdoor` is the manual
-// fallback. That project name predates two renames now and is deliberately
-// frozen: idlescreen.io and unsleep.io are both custom domains attached to it,
-// so renaming the project would break those attachments to rename a string
-// nobody sees.
-//
-// There are no brand rewrites here, and that absence is the design. The guide
-// carries its own title, copy and app links, and this script serves the same
-// bytes the app serves at /info. A rewrite layer would let the two origins
-// drift, which is the exact failure the hand-curled mirror used to produce.
-// Brand copy changes belong in site/info.html.
-//
-// The file list is EXPLICIT on purpose: the guide is self-contained (one
-// stylesheet, one script, the changelog it fetches, and its images), and an
-// explicit list fails loudly in CI when a new dependency is added to
-// info.html without being shipped here — a silent partial copy would serve a
-// broken page with a green build.
+// Assemble the public homepage, guide, and terms on the public Pages origin.
+// The homepage lives outside site/ so the board app keeps its own index.html.
+// The /info guide and /terms remain identical across the public and app hosts.
+// npm run docs:stage adds the Astro docs after this script.
+// The explicit copy list protects the guide. The homepage's module graph is
+// resolved by esbuild, and both pages pass the local link check below.
 import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,8 +18,7 @@ const out = outputDir(repo, process.argv[2], 'dist/frontdoor', 'front door');
 
 const FILES = [
   // [source under site/, destination under dist/frontdoor/]
-  ['info.html', 'index.html'], // the guide IS the front door's root...
-  ['info.html', 'info.html'], // ...and /info keeps working for old links
+  ['info.html', 'info.html'],
   // The guide's footer links this relatively, so it must exist on BOTH
   // origins — idlescreen.io/terms and idlescreen.app/terms are the same bytes. The
   // reference guard below is what enforces that it keeps being shipped.
@@ -91,12 +71,18 @@ for (const [src, dest] of DIRS) {
   cpSync(resolve(repo, 'site', src), resolve(out, dest), { recursive: true });
 }
 
-// Guard: the guide must not lean on app-relative URLs the front door cannot
-// serve. Everything it references must be in the explicit list above, or an
-// absolute URL into the app origin (the /setup pointer is absolute by design).
-const html = readFileSync(resolve(out, 'index.html'), 'utf8');
-const refs = [...html.matchAll(/(?:href|src)="([^"#][^"]*)"/g)].map((m) => m[1]);
-const missing = refs.filter((r) => !/^https?:/.test(r) && !FILES.some(([, d]) => d === r) && !r.startsWith('assets/info/'));
+const { buildHome } = await import('../frontdoor/build.js');
+const generated = await buildHome(repo, out);
+const pages = ['index.html', ...FILES.map(([, d]) => d).filter((d) => d.endsWith('.html'))];
+const shipped = new Set([...FILES.map(([, d]) => d), 'index.html', ...generated]);
+const missing = pages.flatMap((page) => {
+  const html = readFileSync(resolve(out, page), 'utf8');
+  return [...html.matchAll(/(?:href|src)="([^"#]+)[^"]*"/g)]
+    .map((m) => m[1])
+    .filter((r) => !/^https?:/.test(r) && !shipped.has(r)
+      && !(r.startsWith('assets/info/') && existsSync(resolve(out, r))))
+    .map((r) => r + ' (from ' + page + ')');
+});
 if (missing.length) {
   console.error('front door references files it does not ship:', missing);
   process.exit(1);
@@ -130,13 +116,11 @@ if (unshipped.length) {
 // home Google indexed the oldest copy, so each shipped page carries a
 // canonical link into idlescreen.io that has to land on a page this build
 // ships (Pages serves /terms from terms.html and / from index.html). The
-// sitemap is the de-duplicated set of those links, which is why it cannot
-// drift from the pages: index.html and info.html are one page to a crawler and
-// one line here. No <lastmod>: this script copies files, and neither the build
+// sitemap is the de-duplicated set of those links.
+// No <lastmod>: this script copies files, and neither the build
 // time nor CI's one-commit shallow clone can say when a page last changed.
 const ORIGIN = 'https://idlescreen.io';
-const CANONICAL = /<link rel="canonical" href="([^"]*)">/;
-const pages = FILES.map(([, d]) => d).filter((d) => d.endsWith('.html'));
+const CANONICAL = /<link rel="canonical" href="([^"]*)"\s*\/?>/;
 const homes = [];
 const unhomed = [];
 for (const page of pages) {
@@ -160,9 +144,8 @@ writeFileSync(
 
 // The framing headers the app sends from site/_headers, and nothing else from
 // that file: its `Cache-Control: no-cache` is exactly what the front door
-// exists to avoid. The pages' meta CSP says frame-ancestors 'none', but
-// browsers ignore that directive in a <meta>, so without this file any site
-// could frame the guide. The rule is `/*`, so it also covers the docs that
+// exists to avoid. Browsers only enforce frame-ancestors
+// from the HTTP headers, so without this file any site could frame the guide. The rule is `/*`, so it also covers the docs that
 // docs:stage copies into docs/ afterwards (that step replaces only docs/, and
 // Pages reads _headers from the root alone). test/frontdoor.test.js holds the
 // two files to the same lines.
@@ -173,4 +156,4 @@ writeFileSync(
     + '/*\n'
     + FRAMING.map((h) => `  ${h}\n`).join(''),
 );
-console.log(`front door assembled: ${FILES.length} files + assets/info + sitemap + _headers (${homes.length} pages) -> ${out}`);
+console.log(`front door assembled: ${FILES.length} files + homepage + assets/info + sitemap + _headers (${homes.length} pages) -> ${out}`);

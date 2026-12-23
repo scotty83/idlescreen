@@ -1,0 +1,141 @@
+/** @vitest-environment happy-dom */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { DEMO_NOW_MS, DEMO_VMS } from '../site/demo/fixtures.js';
+
+const $ = (selector) => document.querySelector(selector);
+const tap = (selector) => $(selector).click();
+let resizePage;
+
+beforeAll(async () => {
+  // The site build supplies these constants. Give this test its own copy of
+  // the fixtures, just like the bundle, and avoid running the animation loop.
+  vi.useFakeTimers();
+  vi.stubGlobal('DEMO_NOW_MS', DEMO_NOW_MS);
+  vi.stubGlobal('ORBIT_FIXTURES', structuredClone(DEMO_VMS));
+  vi.stubGlobal('ORBIT_ART', { title: 'A Mild Breeze on a Fine Day' });
+  const html = readFileSync('frontdoor/index.html', 'utf8');
+  document.body.innerHTML = html.split('<body>')[1].split('</body>')[0];
+  Object.defineProperties($('#experience'), {
+    clientWidth: { value: 728 },
+    clientHeight: { value: 690, writable: true },
+  });
+  Object.defineProperty($('#runway'), 'offsetHeight', { get: () => 4.25 * $('#experience').clientHeight });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback) {
+        this.callback = callback;
+      }
+      observe(element) {
+        if (element.id === 'experience') resizePage = this.callback;
+      }
+    },
+  );
+  $('#tide').getContext = () => ({
+    setTransform() {},
+    clearRect() {},
+    beginPath() {},
+    moveTo() {},
+    arc() {},
+    fill() {},
+  });
+  await import('../frontdoor/home.js');
+  tap('#motion');
+});
+
+afterAll(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('public interactive preview', () => {
+  it('keeps paging keys on the scroller and preserves the scene across rotation', () => {
+    const page = $('#experience');
+    expect(document.activeElement).toBe(page);
+    $('#gather').focus();
+    tap('#gather');
+    expect(document.activeElement).toBe(page);
+    page.scrollTop = 1.28 * page.clientHeight;
+    page.onscroll();
+    page.clientHeight = 390;
+    resizePage();
+    expect(page.scrollTop / page.clientHeight).toBeCloseTo(1.28);
+    page.scrollTop = $('#runway').offsetHeight + 75;
+    page.onscroll();
+    page.clientHeight = 690;
+    resizePage();
+    expect(page.scrollTop - $('#runway').offsetHeight).toBeCloseTo(75);
+    page.scrollTop = 1.28 * page.clientHeight;
+    page.onscroll();
+  });
+
+  it('keeps the preview actions inside the app dialog when opened by keyboard', async () => {
+    const card = $('#panels .card--markets');
+    card.focus();
+    card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.advanceTimersByTimeAsync(1);
+    const dialog = $('#expand-view');
+    expect(dialog.contains($('#magnify'))).toBe(true);
+    expect(dialog.contains($('#closePreview'))).toBe(true);
+    for (const ticker of ['ANT', 'NVDA', 'AAPL', 'META', 'SPCX', 'CSCO', 'AMZN', 'TSLA']) {
+      expect(dialog.textContent.split(ticker)).toHaveLength(2);
+    }
+    tap('#magnify');
+    expect(dialog.hidden).toBe(false);
+    tap('#closePreview');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dialog.hidden).toBe(true);
+    expect(document.activeElement).toBe(card);
+  });
+
+  it('switches layouts without an edit overlay when motion is paused', () => {
+    for (const [name, widget] of [
+      ['New York', 'subway'],
+      ['Discover', 'art'],
+      ['Daily', 'services'],
+    ]) {
+      [...document.querySelectorAll('#presets button')].find((b) => b.textContent === name).click();
+      expect($('#editPreview')).toBeNull();
+      expect($('#panels .card--' + widget)).toBeTruthy();
+      expect($('#panels').inert).toBe(false);
+    }
+  });
+
+  it('labels the sample events with their date and closes the image viewer on demand', async () => {
+    tap('#presets button:last-child');
+    tap('#panels .card--history');
+    await vi.advanceTimersByTimeAsync(1);
+    expect($('#expand-view .expand__note').textContent).toBe('July 2');
+    tap('#closePreview');
+    await vi.advanceTimersByTimeAsync(1);
+    for (const id of ['art', 'apod']) {
+      tap('#panels .card--' + id);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(document.querySelectorAll('#art-viewer .closeImage')).toHaveLength(1);
+      tap('#art-viewer .closeImage');
+      await vi.advanceTimersByTimeAsync(1);
+      expect($('#art-viewer').hidden).toBe(true);
+      expect($('#experience').inert).toBe(false);
+    }
+    tap('#presets button:first-child');
+  });
+
+  it('offers five screensavers and aligns every blue arc with its hour hand', () => {
+    expect(document.querySelectorAll('#saverChoices button')).toHaveLength(5);
+    const dials = document.querySelectorAll('#cities .cf-dial');
+    expect(dials).toHaveLength(5);
+    for (const dial of dials) {
+      const arc = dial.querySelector('.dayArc');
+      const angle = Number(
+        dial
+          .querySelector('polygon')
+          .getAttribute('transform')
+          .match(/rotate\((\S+)/)[1],
+      );
+      const end =
+        (parseFloat(arc.getAttribute('stroke-dasharray')) / Number(arc.getAttribute('pathLength'))) * 360;
+      expect(end).toBeCloseTo(angle);
+    }
+  });
+});

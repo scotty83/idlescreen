@@ -7,18 +7,12 @@
 <html lang="en" style="background:#000">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>idlescreen · A dashboard for your idle screen</title>
 <meta name="description" content="Every widget card the idlescreen signage dashboard can show: commute, weather, markets, news, images, and the daily reads.">
-<!-- The one address search engines should list. These bytes answer at the root
-     of both front-door domains, at /info on both, and at /info on every app
-     host; with no home declared, Google indexed the oldest copy, on a retired
-     domain, and a search for the product found only that. So every copy names
-     the front door's root. Absolute, unlike every other link on the page,
-     because it has to name one origin from all of them. build-frontdoor.js
-     refuses to ship a page without one and builds the sitemap from these. -->
-<link rel="canonical" href="https://idlescreen.io/">
+<!-- /info remains the full guide on both the app and public domains. -->
+<link rel="canonical" href="https://idlescreen.io/info">
 <!-- The same icon trio the app shell wires: the scalable quad master, then
      PNG rasters for the slots that want pixels (iOS ignores an SVG
      apple-touch-icon and would fall back to a page screenshot). -->
@@ -45,7 +39,7 @@
     <!-- The mark is inlined rather than linked so the rail never waits on an
          asset fetch (and never shows a broken icon on a partial deploy: Pages
          propagates PER-ASSET). Same 16-viewBox master the favicon uses. -->
-    <a class="nav__brand" href="#top"><svg class="nav__mark" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><rect x="0.5" y="3.5" width="15" height="9" rx="2" fill="#0d1218" stroke="rgba(255,255,255,.16)"/><rect x="2.5" y="5.5" width="6" height="5" rx="1" fill="#64b4fa"/><rect x="10" y="5.5" width="3.5" height="5" rx="1" fill="rgba(100,180,250,.30)"/></svg><span class="imark"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></a>
+    <a class="nav__brand" href="https://idlescreen.io/"><svg class="nav__mark" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><rect x="0.5" y="3.5" width="15" height="9" rx="2" fill="#0d1218" stroke="rgba(255,255,255,.16)"/><rect x="2.5" y="5.5" width="6" height="5" rx="1" fill="#64b4fa"/><rect x="10" y="5.5" width="3.5" height="5" rx="1" fill="rgba(100,180,250,.30)"/></svg><span class="imark"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></a>
     <a class="nav__link" href="#board">Getting it on a board</a>
     <a class="nav__link" href="#yours">Making it yours</a>
     <a class="nav__link" href="#widgets">The widgets</a>
@@ -141,7 +135,7 @@
     </article>
   </div>
 
-  <p class="section__aside">You are reading <b>idlescreen.io</b>, which is this guide. <b>idlescreen.app</b> is the dashboard a board loads. Two addresses, one product.</p>
+  <p class="section__aside">Try the interactive preview at <a href="https://idlescreen.io/">idlescreen.io</a>. Use <b>idlescreen.app</b> as the signage address on your board.</p>
 </section>
 
 <section id="yours" class="wrap section" data-nav-section="yours">

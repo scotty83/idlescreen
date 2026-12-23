@@ -12,11 +12,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { guideBookmark } from '../frontdoor/bookmarks.js';
 import { headerRules, FRAMING } from './helpers/headers.js';
 
 const repo = process.cwd();
 const read = (p) => readFileSync(resolve(repo, p), 'utf8');
-const CANONICAL = /<link rel="canonical" href="([^"]*)">/g;
+const CANONICAL = /<link rel="canonical" href="([^"]*)"\s*\/?>/g;
 const NOINDEX = '<meta name="robots" content="noindex">';
 const canonicals = (html) => [...html.matchAll(CANONICAL)].map((m) => m[1]);
 
@@ -31,15 +32,13 @@ const builtPages = () => readdirSync(out).filter((f) => f.endsWith('.html')).sor
 
 describe('the front door names idlescreen.io as its one home', () => {
   it('gives every page it ships exactly one canonical, at its idlescreen.io URL', () => {
-    // index.html and info.html are the same guide (the root, and /info for old
-    // links), so both name the root; a crawler that finds /info, or finds the
-    // guide on unsleep.io, is sent to one URL instead of choosing among copies.
+    // The interactive homepage and the full widget guide have distinct URLs.
     // /terms is the clean URL because Pages 308s /terms.html to it, and a
     // canonical that points at a redirect is a mixed signal.
     const map = Object.fromEntries(builtPages().map((p) => [p, canonicals(built(p))]));
     expect(map).toEqual({
       'index.html': ['https://idlescreen.io/'],
-      'info.html': ['https://idlescreen.io/'],
+      'info.html': ['https://idlescreen.io/info'],
       'terms.html': ['https://idlescreen.io/terms'],
     });
   });
@@ -47,7 +46,7 @@ describe('the front door names idlescreen.io as its one home', () => {
   it('carries the same canonical in the copy the app hosts serve', () => {
     // idlescreen.app/info and /terms are the source files themselves, and they
     // are exactly the duplicates the canonical exists to fold in.
-    expect(canonicals(read('site/info.html'))).toEqual(['https://idlescreen.io/']);
+    expect(canonicals(read('site/info.html'))).toEqual(['https://idlescreen.io/info']);
     expect(canonicals(read('site/terms.html'))).toEqual(['https://idlescreen.io/terms']);
     expect(built('info.html')).toBe(read('site/info.html'));
   });
@@ -65,7 +64,7 @@ describe('the front door\'s sitemap', () => {
     // fails the build, and one added with a canonical lands here by itself.
     const declared = [...new Set(builtPages().flatMap((p) => canonicals(built(p))))];
     expect(locs().sort()).toEqual(declared.sort());
-    expect(locs()).toEqual(['https://idlescreen.io/', 'https://idlescreen.io/terms']);
+    expect(locs()).toEqual(['https://idlescreen.io/', 'https://idlescreen.io/info', 'https://idlescreen.io/terms']);
   });
 
   it('points every entry at a page this build actually ships', () => {
@@ -87,9 +86,7 @@ describe('the front door\'s sitemap', () => {
 
 describe('the front door\'s _headers', () => {
   it('stops other sites framing any page, with the same lines the app sends', () => {
-    // The guide's meta CSP says frame-ancestors 'none', which browsers ignore
-    // in a meta tag; before the build wrote this file, idlescreen.io sent no
-    // framing header at all.
+    // Browsers only enforce frame-ancestors from a response header.
     const rules = headerRules(built('_headers'));
     expect(Object.keys(rules)).toEqual(['/*']);
     expect(rules['/*']).toEqual(FRAMING);
@@ -109,6 +106,47 @@ describe('the front door\'s _headers', () => {
     const stage = JSON.parse(read('package.json')).scripts['docs:stage'];
     expect(stage).toContain('rm -rf dist/frontdoor/docs && cp -R docs-site/dist dist/frontdoor/docs');
     expect(stage.match(/rm -rf \S+/g)).toEqual(['rm -rf dist/frontdoor/docs']);
+  });
+});
+
+describe('public homepage', () => {
+  it('ships the interactive demo, with the guide and setup still reachable', () => {
+    const home = built('index.html');
+    expect(home).toContain('id="presets"');
+    expect(home).toContain('id="saverChoices"');
+    expect(home).toContain('href="info.html#whatsnew"');
+    expect(home).toContain('href="terms.html"');
+    expect(home).toContain('href="https://idlescreen.app/setup"');
+    expect(built('info.html')).toContain('id="whatsnew"');
+    expect(built('info.html')).toContain('id="widgets"');
+  });
+
+  it('forwards every old guide anchor, preserving the query, and leaves other hashes alone', () => {
+    const guide = built('info.html').replace(/<!--[\s\S]*?-->/g, '');
+    const ids = [...guide.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(expect.arrayContaining(['top', 'log', 'whatsnew', 'widgets', 'screensavers']));
+    for (const id of ids) {
+      const url = new URL('https://idlescreen.io/?ref=board#' + id);
+      expect(guideBookmark(url)).toBe('info.html?ref=board#' + id);
+    }
+    expect(guideBookmark(new URL('https://idlescreen.io/'))).toBeNull();
+    expect(guideBookmark(new URL('https://idlescreen.io/#intro'))).toBeNull();
+  });
+
+  it('serves the bundled renderers, styles and preview images from this origin', () => {
+    const home = built('index.html');
+    expect(home).toContain("script-src 'self'");
+    expect(home).not.toMatch(/<script(?![^>]*src=)/);
+    const js = home.match(/src="(assets\/home\/home-[^"]+\.js)"/)?.[1];
+    const css = home.match(/href="(assets\/home\/home-[^"]+\.css)"/)?.[1];
+    expect(js).toBeTruthy();
+    expect(css).toBeTruthy();
+    const bundle = built(js);
+    expect(built(css)).toContain('#saverChoices');
+    expect(bundle).not.toMatch(/ORBIT_FIXTURES|ORBIT_ART|statcdn\.com|\.scratch\//);
+    const photos = readdirSync(join(out, 'assets/home')).filter((name) => name.endsWith('.webp'));
+    expect(photos).toHaveLength(6);
+    for (const file of photos) expect(bundle).toContain('assets/home/' + file);
   });
 });
 
@@ -190,6 +228,9 @@ describe('the build only wipes its own output directory', () => {
     box = realpathSync(mkdtempSync(join(tmpdir(), 'frontdoor-guard-')));
     sandbox = join(box, 'repo-x');
     cpSync(resolve(repo, 'site'), join(sandbox, 'site'), { recursive: true });
+    cpSync(resolve(repo, 'frontdoor'), join(sandbox, 'frontdoor'), { recursive: true });
+    mkdirSync(join(sandbox, 'node_modules'));
+    symlinkSync(resolve(repo, 'node_modules/esbuild'), join(sandbox, 'node_modules/esbuild'), 'dir');
     mkdirSync(join(sandbox, 'tools'));
     for (const f of ['build-frontdoor.js', 'output-dir.js']) cpSync(resolve(repo, 'tools', f), join(sandbox, 'tools', f));
     for (const dir of ['worker', '.git']) {

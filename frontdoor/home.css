@@ -1,0 +1,1124 @@
+/* Undo the board's fixed 1920x1080 viewport, retaining its widget styling. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  color-scheme: dark;
+  position: static;
+  width: auto;
+  height: auto;
+  touch-action: auto;
+  overflow: visible;
+}
+#experience:not(.ready) #runway {
+  height: 100cqh;
+}
+/* The app measures list capacity on first render, even before the intro
+   becomes interactive. Keep panels in layout while the page initializes. */
+#experience:not(.ready) #panels {
+  visibility: hidden;
+}
+#experience:not(.ready) :is(#console, #night, #foot, #boardTitle, #homeDemo, #saverJump) {
+  display: none !important;
+}
+#experience:not(.ready) #bar .identity {
+  pointer-events: none;
+}
+#experience.paused * {
+  transition: none !important;
+  animation: none !important;
+}
+#experience {
+  height: 100vh;
+  height: 100dvh;
+  overflow: auto;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  container-type: size;
+  color: var(--ink);
+  font: 16px var(--font-board);
+  background: #000;
+  -webkit-font-smoothing: antialiased;
+  isolation: isolate;
+}
+#experience::-webkit-scrollbar {
+  display: none;
+}
+#experience button,
+#experience a {
+  cursor: pointer;
+  letter-spacing: normal;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  text-decoration: none;
+}
+#experience button:hover,
+#experience a:hover {
+  color: var(--accent);
+}
+#runway {
+  height: 425cqh;
+}
+#scene {
+  height: 100cqh;
+  position: sticky;
+  top: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+#tide,
+#panels {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#tide {
+  z-index: -1;
+}
+#bar,
+#foot,
+#console,
+#more footer,
+#more section > div {
+  display: flex;
+  align-items: center;
+}
+#bar,
+#foot {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  z-index: 5;
+}
+#bar {
+  height: clamp(60px, 10cqh, 96px);
+  gap: clamp(16px, 2.5cqw, 48px);
+  color: #ccc;
+  font-size: clamp(14px, 1.17cqw, 18px);
+  font-weight: 500;
+}
+#bar .identity {
+  display: flex;
+  align-items: center;
+  color: white;
+  font-size: clamp(23px, 2.15cqw, 34px);
+  letter-spacing: -0.04em;
+  font-weight: 600;
+  margin-right: auto;
+}
+#bar .identity span {
+  font-weight: 300;
+  color: #999;
+}
+.identity svg {
+  margin-right: 9px;
+  width: 1em;
+}
+#bar .setup,
+#experience .next,
+#experience .action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.56em;
+  font-weight: 550;
+}
+#bar .setup {
+  border: 1px solid #ffffff42;
+  border-radius: 50px;
+  padding: 0.65em 1.05em;
+  color: white;
+}
+#bar .setup:hover {
+  border-color: var(--accent);
+}
+.setup svg,
+.action svg,
+.next svg {
+  width: 1.12em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#intro,
+#night {
+  position: absolute;
+  top: 47%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 55%;
+  text-align: center;
+  z-index: 2;
+}
+#intro h1,
+#night h2,
+#more h2 {
+  font-size: min(6.35cqw, 11.5cqh, 118px);
+  line-height: 1;
+  letter-spacing: -0.057em;
+  font-weight: 570;
+  text-wrap: balance;
+  color: #f6f6f6;
+}
+#intro h1 span,
+#more h2 span {
+  color: var(--accent);
+}
+#intro p,
+#night p,
+#more p {
+  font-size: clamp(16px, min(1.64cqw, 2.65cqh), 25px);
+  line-height: 1.43;
+  letter-spacing: -0.012em;
+  color: #c0c1c4;
+  max-width: min(35ch, 40cqw);
+  margin: 2.9cqh auto 3.8cqh;
+  text-wrap: balance;
+}
+#experience .action {
+  background: var(--accent);
+  color: #051320;
+  padding: 0.91em 1.48em;
+  border-radius: 99px;
+  font-size: clamp(15px, 1.2cqw, 20px);
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+#experience .action:hover {
+  background: #9cd2ff;
+  transform: translateY(-2px);
+}
+#foot {
+  bottom: 0;
+  height: 8cqh;
+  gap: 12px;
+  font-size: 13px;
+  color: #a6a6a6;
+  pointer-events: none;
+}
+#foot #motion {
+  pointer-events: auto;
+  border: 1px solid #ffffff38;
+  height: 32px;
+  width: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #eee;
+}
+#motion svg {
+  width: 15px;
+  fill: currentColor;
+}
+#scrollNote {
+  margin-left: auto;
+}
+#progress {
+  width: 7cqw;
+  background: #333;
+  height: 2px;
+}
+#progress:after {
+  content: '';
+  display: block;
+  width: var(--pct);
+  height: 100%;
+  background: var(--accent);
+}
+#panels {
+  perspective: 145cqw;
+}
+#panels .card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  pointer-events: auto;
+  cursor: pointer;
+  text-align: left;
+  line-height: normal;
+  will-change: transform;
+  transition: border-color 0.2s;
+  backface-visibility: hidden;
+}
+#panels .card[role='button']:hover {
+  border-color: var(--accent);
+}
+#panels .card:not([role='button']) {
+  cursor: default;
+}
+#panels .card__title {
+  line-height: normal;
+  font-family: inherit;
+}
+#boardTitle {
+  position: absolute;
+  width: 1840px;
+  transform-origin: top left;
+  padding: 0;
+  pointer-events: none;
+}
+#console {
+  position: absolute;
+  bottom: 8.2%;
+  width: 94%;
+  left: 3%;
+  justify-content: center;
+  gap: 2.4cqw;
+  font-size: clamp(14px, 1.15cqw, 18px);
+  z-index: 4;
+}
+#console p {
+  color: #bbb;
+}
+#experience .next {
+  color: var(--accent);
+}
+.switcher {
+  display: flex;
+  border-radius: 40px;
+  padding: 4px;
+  background: #171717;
+  width: max-content;
+  max-width: 100%;
+  gap: 2px;
+}
+#experience .switcher button {
+  border-radius: 30px;
+  padding: 10px 1.15em;
+  font-weight: 500;
+}
+#experience .switcher [aria-pressed='true'] {
+  background: #f1f1f1;
+  color: #111;
+}
+#night {
+  width: 100%;
+  height: 100%;
+  top: 50%;
+}
+#night h2 {
+  font-size: min(6.5cqw, 9cqh);
+}
+#night p {
+  max-width: 36ch;
+  margin: 2.4cqh auto;
+}
+#cities {
+  display: flex;
+  margin: 5cqh auto 0;
+  justify-content: center;
+  gap: 2cqw;
+}
+#cities .cf-dial {
+  width: min(17cqw, 25cqh);
+  gap: 1cqh;
+}
+#cities .cf-dial__svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+#cities .cf-dial__name {
+  font-size: clamp(15px, min(1.8cqw, 3.2cqh), 36px);
+  color: white;
+}
+#cities .cf-dial__time {
+  font-size: clamp(14px, min(1.38cqw, 2.5cqh), 28px);
+  margin: 0;
+  color: var(--accent);
+}
+#cities .cf-dial--night .cf-dial__time {
+  color: #afafaf;
+}
+#cities polygon,
+#cities circle {
+  transition: fill 0.45s;
+}
+#more {
+  max-width: 1300px;
+  width: 90%;
+  margin: auto;
+  padding-top: 6cqw;
+}
+#more section {
+  padding: 7cqw 0;
+  border-top: 1px solid #333;
+}
+#more h2 {
+  font-size: clamp(42px, 5.5cqw, 88px);
+}
+#more p {
+  max-width: 51ch;
+  margin: 24px 0;
+  text-wrap: pretty;
+}
+#more footer,
+#more section > div {
+  gap: 25px;
+  flex-wrap: wrap;
+}
+#more a {
+  color: var(--accent);
+}
+#more footer {
+  padding: 30px 0 45px;
+  border-top: 1px solid #333;
+}
+#more footer a:first-child {
+  margin-right: auto;
+  color: white;
+  font-size: 21px;
+}
+/* Measure in board pixels before wrapping, with no transform distorting
+   getBoundingClientRect() for the app's onOpen fitting hooks. */
+#expand-view:not(:has(#viewer)),
+#viewport .expand {
+  width: 1920px;
+  height: 1040px;
+  color: var(--ink);
+  font: 16px var(--font-board);
+  border-radius: 24px;
+  cursor: pointer;
+}
+body:has(#expand-view:not([hidden])) #experience {
+  overflow: hidden;
+}
+@container (max-width:960px) {
+  #intro p {
+    max-width: 39cqw;
+  }
+  #console {
+    gap: 2cqw;
+  }
+  #experience .switcher button {
+    padding: 10px 13px;
+  }
+}
+@container (max-width:660px) {
+  #bar {
+    gap: 10px;
+    font-size: 13px;
+  }
+  #bar .identity {
+    font-size: 21px;
+  }
+  #bar .identity svg {
+    margin-right: 4px;
+  }
+  #docs,
+  #scrollNote,
+  #console .next {
+    display: none !important;
+  }
+  #bar .setup {
+    display: none;
+  }
+  #intro {
+    width: 100%;
+    top: 48%;
+  }
+  #intro h1 {
+    font-size: min(12.4cqw, 8cqh);
+  }
+  #intro p {
+    max-width: 85cqw;
+    margin: 2.4cqh auto 3cqh;
+  }
+  #foot {
+    font-size: 12px;
+  }
+  #progress {
+    margin-left: auto;
+    width: 15cqw;
+  }
+  #console {
+    flex-direction: column;
+    gap: 8px;
+    bottom: 8.5%;
+  }
+  #console p {
+    font-size: 12px;
+  }
+  #night h2 {
+    font-size: 11cqw;
+  }
+  #night p {
+    max-width: 90cqw;
+  }
+  #cities {
+    gap: 2cqh 4cqw;
+    flex-wrap: wrap;
+    margin: 4cqh auto 0;
+    max-width: 95%;
+  }
+  #cities .cf-dial {
+    width: min(26cqw, 13cqh);
+    gap: 2px;
+  }
+  #cities .cf-dial__name,
+  #cities .cf-dial__time {
+    font-size: 13px;
+  }
+  #cities .cf-dial__name {
+    white-space: nowrap;
+  }
+  #more section {
+    padding: 58px 0;
+  }
+}
+@container (max-width:365px) {
+  #bar {
+    gap: 10px;
+    font-size: 12px;
+  }
+  #bar .identity {
+    font-size: 19px;
+  }
+  #bar .identity svg {
+    display: none;
+  }
+}
+#bar:before {
+  content: '';
+  position: absolute;
+  inset: 0 -5% -20%;
+  background: linear-gradient(#000 15%, #000e 73%, #0000);
+  z-index: -1;
+  pointer-events: none;
+}
+#foot #motion {
+  background: black;
+}
+#cities .cf-dial__svg {
+  background: #03030398;
+  border-radius: 100%;
+}
+#cities .cf-dial--night .cf-dial__svg {
+  background: #000d;
+}
+#night .dayArc {
+  stroke: #64b4fa;
+  opacity: 0.85;
+}
+#night .cf-dial--night .dayArc {
+  opacity: 0.32;
+}
+#night .dayArc,
+#night .cf-dial__svg {
+  transition:
+    opacity 0.5s,
+    background 0.5s;
+}
+#viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #000e;
+  display: grid;
+  place-items: center;
+  color: #eee;
+  font: 15px var(--font-board);
+}
+#viewport {
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  position: relative;
+}
+#expand-view:has(#viewer) {
+  background: transparent;
+  padding: 0;
+}
+#viewport .expand {
+  position: relative;
+  left: 0;
+  top: 0;
+  zoom: var(--zoom);
+}
+#viewer .closeRow,
+#art-viewer .closeImage {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  display: flex;
+  gap: 8px;
+}
+.closeRow button,
+#art-viewer .closeImage {
+  background: #222;
+  color: #fff;
+  border: 1px solid #444;
+  border-radius: 25px;
+  padding: 9px 14px;
+  font-size: 14px;
+  cursor: pointer;
+}
+#viewer.big .expand {
+  zoom: var(--big);
+}
+@media (max-width: 999px) {
+  #viewport {
+    max-height: 78%;
+    max-width: 98%;
+  }
+}
+
+/* The sample headlines have no article links. A tap opens the full list. */
+#panels .headline {
+  pointer-events: none;
+}
+#art-viewer {
+  font-family: var(--font-board);
+  color: var(--ink);
+}
+#art-viewer .strip {
+  font-size: clamp(13px, 2vw, 24px);
+  height: clamp(42px, 8dvh, 70px);
+  padding: 0 3%;
+}
+#art-viewer .strip__time {
+  font-size: clamp(16px, 2.4vw, 28px);
+}
+#art-viewer .slide-caption__title {
+  font-size: clamp(16px, 2vw, 24px);
+}
+#art-viewer .slide-caption__meta {
+  font-size: clamp(13px, 1.7vw, 21px);
+}
+#art-viewer .slide-caption__desc {
+  font-size: clamp(14px, 1.8vw, 22px);
+}
+@media (max-width: 760px), (max-height: 520px) {
+  /* The shared viewer sets board-sized insets inline as each image decodes. */
+  #art-viewer .slide-caption {
+    left: 4vw !important;
+    max-width: 92vw !important;
+    bottom: calc(clamp(42px, 8dvh, 70px) + 8px) !important;
+    padding: 10px 14px;
+    background: #000b;
+    border-radius: 12px;
+  }
+}
+@media (max-height: 420px) {
+  #art-viewer .slide-caption__desc {
+    -webkit-line-clamp: 2;
+    margin-top: 0;
+  }
+}
+@container (max-width:400px) {
+  #legend {
+    font-size: 11px;
+  }
+  #experience #presets button {
+    padding-inline: 10px;
+  }
+}
+
+/* Give the three preview services the same breathing room as the three
+   market rows. The app measures the rows and supplies its own +8 badge. */
+#panels .card--services .svc {
+  min-height: 56px;
+  justify-content: center;
+}
+#panels :is(.card--markets, .card--services) .card__more {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* The editor's cells use the dashboard gutters while the two views overlap. */
+#editPreview {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1840px;
+  transform-origin: 0 0;
+  pointer-events: none;
+  z-index: 3;
+}
+#editPreview * {
+  pointer-events: none;
+}
+.layoutHeading {
+  position: absolute;
+  bottom: calc(100% + 26px);
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 15px;
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.layoutHeading svg {
+  width: 40px;
+  color: var(--accent);
+}
+.layoutHeading span {
+  margin-left: auto;
+  font-size: 32px;
+  font-weight: 400;
+  color: var(--ink-dim);
+}
+#editPreview .editor__cells {
+  gap: 20px;
+}
+#editPreview .editor__cell {
+  border: 2px dashed #ffffff4a;
+  background: #ffffff04;
+}
+#editPreview .editor__blocks {
+  display: block;
+}
+#editPreview .edit-block,
+#editPreview .edit-placeholder {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+#editPreview .edit-placeholder {
+  border-width: 4px;
+}
+#editPreview .edit-block {
+  border-width: 2px;
+  background: #141414;
+}
+#editPreview .edit-block__title {
+  font-size: 36px;
+  letter-spacing: -0.02em;
+}
+#editPreview .edit-block__size {
+  position: static;
+  padding: 0;
+  font-size: 26px;
+  line-height: 1.4;
+  color: var(--ink-dim);
+}
+#editPreview .edit-remove {
+  background: var(--ink-dim);
+}
+@container (max-width:660px) {
+  .layoutHeading {
+    font-size: 74px;
+    gap: 28px;
+    bottom: calc(100% + 52px);
+  }
+  .layoutHeading span,
+  .layoutHeading svg {
+    font-size: 64px;
+    width: auto;
+  }
+  .layoutHeading svg {
+    width: 68px;
+  }
+  #editPreview .edit-block__title {
+    font-size: 50px;
+    max-width: 90%;
+    text-align: center;
+    text-wrap: balance;
+  }
+  #editPreview .edit-block__size {
+    font-size: 42px;
+  }
+  #editPreview .editor__cell {
+    border-width: 4px;
+  }
+}
+
+@container (min-width:661px) {
+  #hint {
+    display: inline-block;
+    min-width: 16em;
+    text-align: center;
+  }
+}
+
+/* Quiet time. Keep the decorative wave on the page, outside the board. */
+#quietIntro,
+#saverStage {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 41%;
+  transform: translateY(-50%);
+}
+#cities,
+#saverStage {
+  cursor: zoom-in;
+}
+#saverStage {
+  margin: auto;
+  width: calc(1920px * var(--saverZoom));
+  height: calc(1040px * var(--saverZoom));
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 1px #ffffff1c,
+    0 16px 64px #0009;
+}
+.saverSurface {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1040px;
+  overflow: hidden;
+  transform-origin: 0 0;
+  transform: scale(var(--saverZoom));
+  font: 16px var(--font-board);
+  background: #000;
+  color: var(--ink);
+  text-align: left;
+}
+.saverSurface.ss-preview {
+  position: absolute;
+  z-index: auto;
+}
+.saverSurface .backdrop {
+  animation: none;
+}
+.saverSurface > img {
+  width: 100%;
+  height: 100%;
+}
+#saverChoices {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(12px, 1.65cqw, 30px);
+  position: absolute;
+  top: 80%;
+  left: 0;
+  right: 0;
+  transform: translateY(-50%);
+}
+#saverChoices button {
+  width: min(16.4cqw, 18cqh, 186px);
+  padding: 0;
+  display: grid;
+  gap: 9px;
+  color: #bcbfc3;
+  text-align: center;
+  line-height: 1.25;
+  font-size: clamp(12px, min(1.25cqw, 1.65cqh), 16px);
+  text-shadow: 0 1px 4px black;
+  justify-items: center;
+}
+#saverChoices button[aria-pressed='true'] {
+  color: var(--accent);
+}
+#saverChoices button[aria-pressed='false']:hover {
+  color: white;
+}
+#saverChoices button:focus-visible,
+#saverExpand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+  border-radius: 8px;
+}
+.saverThumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  background: #0a0a0a center/cover;
+  width: 100%;
+  aspect-ratio: 2.25;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px #ffffff35;
+  container-type: inline-size;
+  transition: box-shadow 0.25s;
+}
+#saverChoices button[aria-pressed='false']:hover .saverThumb {
+  box-shadow: 0 0 0 1px #fff9;
+}
+#saverChoices [aria-pressed='true'] .saverThumb {
+  box-shadow:
+    0 0 0 3px black,
+    0 0 0 5px var(--accent);
+}
+.saverThumb svg {
+  width: 30%;
+  height: auto;
+}
+.saverThumb svg > circle:first-child {
+  stroke: #858585;
+  stroke-width: 4;
+}
+.saverThumb .cf {
+  background: #0002;
+}
+.saverThumb .cf-time {
+  font-size: 21cqw;
+  gap: 1cqw;
+}
+.saverThumb .cf-ampm {
+  font-size: 6cqw;
+}
+.saverThumb .cf-date {
+  font-size: 3.4cqw;
+  margin-top: 1cqw;
+}
+.saverThumb .cf-cities {
+  margin-top: 3cqw;
+  row-gap: 1cqw;
+}
+.saverThumb .cf-crow {
+  column-gap: 3cqw;
+}
+.saverThumb .cf-city__name {
+  font-size: 2.2cqw;
+}
+.saverThumb .cf-city__time {
+  font-size: 3cqw;
+  margin-top: 0;
+}
+.saverThumb .cf-city__sub,
+.saverThumb .cf--row .cf-date,
+.shortName {
+  display: none;
+}
+#experience #saverExpand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  position: absolute;
+  left: 50%;
+  top: 91%;
+  transform: translate(-50%, -50%);
+  color: var(--ink);
+  font-size: clamp(14px, 1.1cqw, 18px);
+  padding: 11px 14px;
+}
+#experience #saverExpand:hover {
+  color: var(--accent);
+}
+#saverExpand svg {
+  width: 1.25em;
+  height: 1.25em;
+}
+#saverDialog {
+  background: #000;
+  border: none;
+  padding: 0;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: zoom-out;
+  container-type: size;
+}
+#saverDialog::backdrop {
+  background: #000;
+}
+#saverBoard {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+#saverBoard .saverSurface {
+  top: 50%;
+  left: 50%;
+  transform: scale(var(--saverZoom)) translate(-50%, -50%);
+}
+#saverDialog button {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  padding: 9px 18px;
+  border: 1px solid #ffffff4d;
+  border-radius: 30px;
+  font: 14px var(--font-board);
+  background: #111a;
+  color: white;
+  cursor: pointer;
+}
+#saverDialog button:focus:not(:focus-visible) {
+  outline: none;
+}
+@container (max-width:725px) or (max-height:680px) {
+  #saverChoices .longName {
+    display: none;
+  }
+  #saverChoices .shortName {
+    display: block;
+  }
+}
+@container (max-width:660px) {
+  #saverChoices {
+    gap: 2.8cqw;
+    top: 79%;
+  }
+  #saverChoices button {
+    width: 16.4cqw;
+    font-size: clamp(10px, 2.87cqw, 13px);
+    gap: 8px;
+  }
+  .saverThumb {
+    aspect-ratio: 1.45;
+    max-height: 8cqh;
+    border-radius: 6px;
+  }
+  #saverChoices [aria-pressed='true'] .saverThumb {
+    box-shadow:
+      0 0 0 2px black,
+      0 0 0 4px var(--accent);
+  }
+  #saverChoices button {
+    grid-template-columns: 100%;
+    text-wrap: balance;
+  }
+  #experience #saverExpand {
+    top: 89%;
+  }
+  #night h2 {
+    font-size: min(11cqw, 7.5cqh);
+  }
+  #night p {
+    margin: 1.8cqh auto;
+    max-width: min(36ch, 90cqw);
+  }
+  #cities {
+    margin-top: 2.4cqh;
+    row-gap: 1.6cqh;
+  }
+}
+@container (max-height:660px) {
+  #cities {
+    margin-top: 2.5cqh;
+  }
+  #saverChoices {
+    top: 79.5%;
+  }
+  #saverChoices button {
+    gap: 6px;
+  }
+  #experience #saverExpand {
+    top: 90%;
+  }
+}
+
+#saverDetail {
+  display: none;
+}
+@container (max-aspect-ratio:4/5) {
+  #saverDetail {
+    display: block;
+    position: absolute;
+    top: 25%;
+    width: 100%;
+    transform: translateY(-50%);
+  }
+  #saverDetail h2 {
+    font-size: min(9cqw, 6cqh);
+  }
+  #saverDetail p {
+    max-width: min(37ch, 90cqw);
+    margin: 1.8cqh auto 0;
+  }
+  #saverStage {
+    top: 53%;
+  }
+}
+@container (max-width:350px) {
+  #saverChoices button {
+    font-size: 9.5px;
+  }
+  #progress {
+    width: 9cqw;
+  }
+}
+
+/* Short landscape windows and phones. */
+@container (max-height:559px) {
+  #bar {
+    height: 13cqh;
+    font-size: 13px;
+  }
+  #bar .identity {
+    font-size: 20px;
+  }
+  #bar .setup {
+    padding: 5px 10px;
+  }
+  #intro p,
+  #night p {
+    font-size: 14px;
+    margin: 2cqh auto;
+  }
+  #intro h1 {
+    font-size: min(9cqw, 10cqh);
+  }
+  #experience .action {
+    padding: 8px 16px;
+  }
+  #night h2 {
+    font-size: 7cqh;
+  }
+  #night p {
+    max-width: 90%;
+  }
+  #cities {
+    flex-wrap: nowrap;
+    gap: 2cqw;
+    margin-top: 2cqh;
+  }
+  #cities .cf-dial {
+    width: min(16cqw, 22cqh);
+    gap: 1px;
+  }
+  #cities .cf-dial__name,
+  #cities .cf-dial__time {
+    font-size: 11px;
+  }
+  #saverChoices button {
+    width: min(16cqw, 23cqh);
+    font-size: 10px;
+    gap: 5px;
+  }
+  .saverThumb {
+    max-height: 8cqh;
+  }
+  #experience #saverExpand {
+    top: 93%;
+    font-size: 12px;
+    padding: 5px;
+  }
+  #foot {
+    height: 12cqh;
+    font-size: 11px;
+  }
+  #console {
+    bottom: 11%;
+    font-size: 12px;
+    flex-direction: row;
+  }
+  #console p {
+    display: none;
+  }
+  #experience .switcher button {
+    padding: 6px 11px;
+  }
+}
+@container (max-height:559px) and (max-width:630px) {
+  #cities .cf-dial__name {
+    white-space: normal;
+  }
+  #foot #legend {
+    max-width: 25cqw;
+  }
+  #quietIntro {
+    top: 42%;
+  }
+}
