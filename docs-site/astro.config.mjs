@@ -15,7 +15,11 @@ export default defineConfig({
     starlight({
       title: 'idlescreen',
       tagline: 'A dashboard for your idle screen',
-      components: { SiteTitle: './src/components/SiteTitle.astro' },
+      components: {
+        Header: './src/components/Header.astro',
+        Sidebar: './src/components/Sidebar.astro',
+        PageTitle: './src/components/PageTitle.astro',
+      },
       favicon: '/idlescreen-favicon-32.png',
       description:
         'How to put idlescreen on your Cisco board and make it yours: setup, widgets, codes and backup.',

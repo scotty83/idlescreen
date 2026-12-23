@@ -20,14 +20,15 @@
 <link rel="icon" type="image/png" sizes="32x32" href="assets/idlescreen-favicon-32.png">
 <link rel="apple-touch-icon" href="assets/idlescreen-icon-180.png">
 <!-- Keep the directory assets distinct from the cacheable pre-Orbit guide. -->
-<link rel="stylesheet" href="css/info.css?v=orbit-1">
+<link rel="stylesheet" href="css/info.css?v=nav-1">
+<link rel="stylesheet" href="css/navigation.css?v=1">
 </head>
 <body id="top" class="guide">
 <nav class="nav" aria-label="Main">
   <div class="nav__inner">
     <a class="nav__brand" href="https://idlescreen.io/"><svg class="nav__mark" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><rect x="0.5" y="3.5" width="15" height="9" rx="2" fill="#0d1218" stroke="rgba(255,255,255,.16)"/><rect x="2.5" y="5.5" width="6" height="5" rx="1" fill="#64b4fa"/><rect x="10" y="5.5" width="3.5" height="5" rx="1" fill="rgba(100,180,250,.30)"/></svg><span class="imark"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></a>
     <a class="nav__link" href="#widgets">Widgets</a>
-    <a class="nav__link" href="#whatsnew">What&rsquo;s new</a>
+    <a class="nav__link" href="https://idlescreen.io/whats-new">What&rsquo;s new</a>
     <a class="nav__link" href="https://idlescreen.io/docs/">Docs</a>
     <a class="setup" href="https://idlescreen.app/setup">Set up a board <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg></a>
   </div>
@@ -265,18 +266,6 @@
     and <a id="screensavers" href="https://idlescreen.io/docs/using/screensavers/">pick a screensaver</a> for quiet time.</p>
 </section>
 
-<section id="whatsnew" class="wrap section">
-  <h2 class="h2 h2--tight">What&rsquo;s new</h2>
-  <p class="section__sub">Your board receives these updates automatically.</p>
-  <!-- Groups are rendered by info.js from data/changelog.json, so a release
-       note is one JSON edit rather than surgery on this page. The fallback line
-       lives here (not in the script) so the copy sits with the rest of the
-       page's copy: info.js reads data-fallback, and <noscript> covers the
-       no-script case without a flash of it on a normal load. -->
-  <div class="log" id="log" data-fallback="Update notes couldn&rsquo;t load just now. They&rsquo;ll be back on the next visit."></div>
-  <noscript><p class="log__empty">Update notes couldn&rsquo;t load just now. They&rsquo;ll be back on the next visit.</p></noscript>
-</section>
-
 </main>
 <footer class="wrap footer">
   <div class="footer__inner">
@@ -287,6 +276,6 @@
   </div>
 </footer>
 
-<script src="js/info.js?v=orbit-1" type="module"></script>
+<script src="js/info.js?v=nav-1" type="module"></script>
 </body>
 </html>

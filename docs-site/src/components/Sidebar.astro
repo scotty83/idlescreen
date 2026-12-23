@@ -1,0 +1,24 @@
+---
+import Sidebar from '@astrojs/starlight/components/Sidebar.astro';
+import { mobileLinks } from '../../../site/js/navigation.js';
+---
+<div class="md:sl-hidden docs-menu">
+  <Fragment set:html={mobileLinks('docs')} />
+  <strong>Browse docs</strong>
+</div>
+<Sidebar />
+<script>
+  // Starlight updates the custom element's state. Mirror it onto the native
+  // button for screen readers and give Safari a focus target for Escape.
+  const toggle = document.querySelector('starlight-menu-button');
+  const button = toggle?.querySelector('button');
+  if (toggle && button) {
+    const syncMenu = () => {
+      const open = toggle.getAttribute('aria-expanded') === 'true';
+      button.setAttribute('aria-expanded', String(open));
+      if (open) button.focus({ preventScroll: true });
+    };
+    new MutationObserver(syncMenu).observe(toggle, { attributeFilter: ['aria-expanded'] });
+    syncMenu();
+  }
+</script>

@@ -170,3 +170,63 @@
 #starlight__sidebar ul.top-level > li > a.large[aria-current='page'] {
   color: var(--sl-color-text-invert);
 }
+
+/* The article tools sit below the shared navigation. Keep Starlight's own
+   search, theme picker, mobile toggle and sidebar in the same focus order. */
+:root {
+  --docs-tools: 54px;
+  --sl-nav-height: calc(var(--rail) + var(--docs-tools));
+}
+.page > header.header { padding: 0; }
+.docs-tools {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: var(--docs-tools);
+  padding: 0 clamp(18px, 4vw, 64px);
+  max-width: 1440px;
+  margin: auto;
+  font-size: .9375rem;
+}
+.docs-tools > a { color: var(--sl-color-white); text-decoration: none; font-weight: 600; }
+.docs-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.docs-title::before { content: '/'; margin-right: 1rem; color: var(--sl-color-gray-3); }
+.docs-tools button[data-open-modal] { margin-left: auto; }
+.docs-options { align-items: center; gap: 1rem; }
+.all-widgets { display: inline-block; color: var(--sl-color-text-accent); text-decoration: none; }
+.all-widgets:hover, .docs-tools > a:hover { text-decoration: underline; }
+@media (width < 50em) {
+  :root { --docs-tools: 44px; }
+  :root[data-has-sidebar] .site-nav .site-row { padding-inline-end: 62px; }
+  .sidebar starlight-menu-button button {
+    top: 10px;
+    right: 8px;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    color: white;
+    background: transparent;
+    box-shadow: none;
+    padding: 10px;
+  }
+  .sidebar starlight-menu-button:not([aria-expanded="true"]) button svg { display: none; }
+  .sidebar starlight-menu-button:not([aria-expanded="true"]) button::before {
+    content: '';
+    margin: auto;
+    width: 21px;
+    height: 10px;
+    border-block: 2px solid;
+  }
+  .docs-menu .site-mobile { margin: -1rem calc(-1 * var(--sl-sidebar-pad-x)) 1rem; padding: 4px 18px 12px; }
+  .docs-tools { gap: 10px; }
+  .docs-tools > a { flex-shrink: 0; }
+  .docs-tools site-search button[data-open-modal] { flex: 0 0 44px; height: 44px; justify-content: center; }
+}
+@media (max-height: 500px) {
+  :root { --docs-tools: 44px; }
+}
+@media print {
+  :root { --sl-nav-height: 0px; }
+  .page > header.header { display: none; }
+}

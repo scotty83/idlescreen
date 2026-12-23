@@ -1,12 +1,13 @@
 // Assemble the public homepage, guide, and terms on the public Pages origin.
 // The homepage lives outside site/ so the board app keeps its own index.html.
-// The /info guide and /terms remain identical across the public and app hosts.
+// The public site pre-renders the navigation that /info enhances on app hosts.
 // npm run docs:stage adds the Astro docs after this script.
 // The explicit copy list protects the guide. The homepage's module graph is
 // resolved by esbuild, and both pages pass the local link check below.
 import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { navigation } from '../site/js/navigation.js';
 import { outputDir } from './output-dir.js';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,8 +30,10 @@ const FILES = [
   // sitemap.xml itself is not copied; it is written below from these pages.
   ['robots.txt', 'robots.txt'],
   ['css/info.css', 'css/info.css'],
+  ['css/navigation.css', 'css/navigation.css'],
+  ['js/navigation.js', 'js/navigation.js'],
   ['js/info.js', 'js/info.js'],
-  // info.js's only static import: the wordmark's power-tittle probe, shared
+  // info.js also imports the wordmark's power-tittle probe, shared
   // with the board shell. Nothing in index.html references it, so only the
   // module-import guard below can catch it going missing.
   ['js/tittle-probe.js', 'js/tittle-probe.js'],
@@ -75,13 +78,24 @@ for (const [src, dest] of DIRS) {
 
 const { buildHome } = await import('../frontdoor/build.js');
 const generated = await buildHome(repo, out);
-const pages = ['index.html', ...FILES.map(([, d]) => d).filter((d) => d.endsWith('.html'))];
-const shipped = new Set([...FILES.map(([, d]) => d), 'index.html', ...generated]);
+for (const page of ['widgets.html', 'info.html']) {
+  const file = resolve(out, page);
+  const guide = readFileSync(file, 'utf8');
+  const fallback = /<nav class="nav"[^>]*>[\s\S]*?<\/nav>/;
+  if (!fallback.test(guide)) throw new Error('Missing guide navigation');
+  writeFileSync(file, guide.replace(fallback, navigation('widgets')));
+}
+const updates = readFileSync(resolve(repo, 'frontdoor/whats-new.html'), 'utf8');
+writeFileSync(resolve(out, 'whats-new.html'), updates.replace('<!-- site navigation -->', navigation('updates')));
+const pages = ['index.html', 'whats-new.html', ...FILES.map(([, d]) => d).filter((d) => d.endsWith('.html'))];
+const shipped = new Set([...FILES.map(([, d]) => d), 'index.html', 'whats-new.html', ...generated]);
 const missing = pages.flatMap((page) => {
   const html = readFileSync(resolve(out, page), 'utf8');
   // Only the path names a file. Cache versions and fragments stay in the URL.
   return [...html.matchAll(/(?:href|src)="([^"?#]+)[^"]*"/g)]
     .map((m) => m[1])
+    .filter((r) => r !== '/docs/') // staged separately by Astro
+    .map((r) => r === '/' ? 'index.html' : r.replace(/^\//, ''))
     .filter((r) => !/^https?:/.test(r) && !shipped.has(r) && !shipped.has(r + '.html')
       && !(r.startsWith('assets/info/') && existsSync(resolve(out, r))))
     .map((r) => r + ' (from ' + page + ')');

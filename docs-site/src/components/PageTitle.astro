@@ -1,0 +1,33 @@
+---
+import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
+const widget = Astro.url.pathname.startsWith('/docs/widgets/');
+---
+{widget && <a href="/widgets" class="all-widgets">← All widgets</a>}
+<PageTitle />
+<script>
+  import { guideAliases } from '../../../site/js/navigation.js';
+
+  // Remember only which guide opened this Docs visit. The filter stays on
+  // its original host, even when the app's /info links to the public docs.
+  const key = 'docs-guide-source';
+  const back = document.querySelector<HTMLAnchorElement>('.all-widgets');
+  let guide = '';
+  try {
+    const from = document.referrer && new URL(document.referrer);
+    if (from && from.origin === location.origin && ['/widgets', '/info'].includes(from.pathname)) {
+      guide = from.pathname;
+    } else if (back && from && from.origin !== location.origin) {
+      guide = guideAliases.get(from.origin) || '';
+    }
+    if (from && from.origin === location.origin && from.pathname.startsWith('/docs/')) {
+      guide = sessionStorage.getItem(key) || '';
+    } else if (guide) {
+      sessionStorage.setItem(key, guide);
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  } catch { /* Direct returns still work without Docs storage. */ }
+  if (back && ['/widgets', '/info', ...guideAliases.values()].includes(guide)) {
+    back.href = guide + '#return';
+  }
+</script>

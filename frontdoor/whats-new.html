@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" style="background:#000">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What’s new · idlescreen</title>
+<meta name="description" content="Recent updates to the idlescreen dashboard, widgets and screensavers.">
+<link rel="canonical" href="https://idlescreen.io/whats-new">
+<link rel="icon" type="image/svg+xml" href="assets/idlescreen-quad.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/idlescreen-favicon-32.png">
+<link rel="apple-touch-icon" href="assets/idlescreen-icon-180.png">
+<link rel="stylesheet" href="css/info.css?v=nav-1">
+<link rel="stylesheet" href="css/navigation.css?v=1">
+</head>
+<body id="top" class="guide updates">
+<!-- site navigation -->
+<main>
+<section id="whatsnew" class="wrap section">
+  <h1>What’s <span>new.</span></h1>
+  <p class="section__sub">Your board receives these updates automatically.</p>
+  <!-- Groups are rendered by info.js from data/changelog.json, so a release
+       note is one JSON edit rather than surgery on this page. The fallback line
+       lives here (not in the script) so the copy sits with the rest of the
+       page's copy: info.js reads data-fallback, and <noscript> covers the
+       no-script case without a flash of it on a normal load. -->
+  <div class="log" id="log" data-fallback="Update notes couldn&rsquo;t load just now. They&rsquo;ll be back on the next visit."></div>
+  <noscript><p class="log__empty">Update notes couldn&rsquo;t load just now. They&rsquo;ll be back on the next visit.</p></noscript>
+</section>
+</main>
+<script src="js/info.js?v=nav-1" type="module"></script>
+</body>
+</html>

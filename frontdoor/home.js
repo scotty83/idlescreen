@@ -1,5 +1,7 @@
 import '../site/css/main.css';
 import './home.css';
+import '../site/css/navigation.css';
+import { wireNavigation } from '../site/js/navigation.js';
 import { playEdit } from './edit-transition.js';
 import { setupSavers } from './savers.js';
 import { buildCard, applyCardRect } from '../site/js/card.js';
@@ -316,6 +318,10 @@ new MutationObserver((changes) => {
     syncOverlay();
 }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
 document.addEventListener('keydown', (e) => {
+  // Leave Tab at the start of the header until the visitor starts scrolling.
+  if (e.target === document.body && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(e.key)) {
+    page.focus({ preventScroll: true });
+  }
   if (
     !savers.isOpen() &&
     expanded() &&
@@ -542,12 +548,27 @@ function jump(n) {
   page.focus({ preventScroll: true });
   page.scrollTo({ top: n * H, behavior: still ? 'instant' : 'smooth' });
 }
-$('gather').onclick = $('homeDemo').onclick = (event) => {
+$('gather').onclick = (event) => {
   event.preventDefault();
   jump(1.28);
 };
-$('toClock').onclick = $('saverJump').onclick = () => jump(2.79);
-document.querySelector('.identity').onclick = () => jump(0);
+$('toClock').onclick = () => jump(2.79);
+wireNavigation();
+function openPreview() {
+  if (location.hash === '#dashboard') jump(1.28);
+  if (location.hash === '#screensaver') jump(2.79);
+}
+window.addEventListener('hashchange', openPreview);
+document.querySelector('.site-nav')?.addEventListener('click', (event) => {
+  const link = event.target.closest('a');
+  if (!link || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || link.pathname !== '/') return;
+  event.preventDefault();
+  // Same-page jumps must work even when the visitor has scrolled away from
+  // the current hash. Clear it when returning to the start of the experience.
+  if (location.hash !== link.hash) window.history.replaceState(window.history.state, '', location.pathname + location.search + link.hash);
+  if (link.hash) openPreview();
+  else jump(0);
+});
 Array.from($('presets').children).forEach(
   (b, i) =>
     (b.onclick = () => {
@@ -606,7 +627,7 @@ tick();
 size();
 updateMotion();
 page.classList.add('ready');
-if (document.activeElement === document.body) page.focus({ preventScroll: true });
 new ResizeObserver(size).observe(page);
+openPreview();
 setInterval(tick, 15000);
 requestAnimationFrame(frame);

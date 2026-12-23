@@ -1,0 +1,184 @@
+/* Shared by the public pages, the app's guide and the Starlight header. */
+:root { --rail: clamp(68px, 6.6vw, 88px); }
+.site-nav, .site-mobile {
+  --nav-accent: #64b4fa;
+  --nav-line: #ffffff23;
+  --nav-muted: #bdc1c7;
+  --nav-edge: clamp(18px, 4vw, 64px);
+  font: 500 clamp(14px, 1.18vw, 17px)/1.4 'CiscoSansTT', 'Cisco SansTT', -apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  color: #f5f6f8;
+  background: black;
+  -webkit-font-smoothing: antialiased;
+}
+.site-nav {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  box-shadow: inset 0 -1px var(--nav-line);
+}
+.site-nav[data-page="home"] {
+  /* Overlay the scene without taking wheel or touch gestures out of the
+     scrolling experience, or adding height to its measured runway. */
+  margin-bottom: calc(-1 * var(--rail));
+  background: linear-gradient(black, #000d 77%, transparent);
+  box-shadow: none;
+}
+.site-nav .site-row {
+  margin: auto;
+  padding: 0 var(--nav-edge);
+  max-width: 1440px;
+  height: var(--rail);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 20px;
+}
+.site-nav a, .site-mobile a, .site-nav summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  text-decoration: none;
+  color: inherit;
+  white-space: nowrap;
+  list-style: none;
+  margin: 0;
+}
+.site-nav summary::-webkit-details-marker { display: none; }
+.site-nav :focus-visible, .site-mobile a:focus-visible {
+  outline: 2px solid var(--nav-accent);
+  outline-offset: 2px;
+}
+.site-nav .site-brand {
+  justify-self: start;
+  font-size: clamp(22px, 2.1vw, 30px);
+  font-weight: 600;
+  letter-spacing: -.04em;
+  line-height: 1;
+  color: white;
+}
+.site-brand span { color: #a2a2a2; font-weight: 300; }
+.site-brand svg { width: 1.06em; margin-right: .35em; }
+.site-nav svg:not(.site-brand svg), .site-mobile svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.site-links, .site-home { display: flex; align-items: center; height: 100%; }
+.site-links { gap: clamp(18px, 2.7vw, 42px); color: var(--nav-muted); }
+.site-links > a, .site-home > a { position: relative; height: 100%; }
+.site-links [aria-current]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--nav-accent);
+}
+[data-page="home"] .site-links [aria-current]::after { bottom: 9px; }
+.site-nav .site-links :is(a[aria-current], a:hover, summary:hover) { color: white; }
+.site-home { position: relative; }
+.site-home summary { width: 28px; margin-right: -8px; justify-content: center; }
+.site-home details[open] summary svg { transform: rotate(180deg); }
+.site-home .site-previews {
+  position: absolute;
+  top: calc(100% - 6px);
+  left: -18px;
+  min-width: 184px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid #343434;
+  background: #151515;
+  color: #efefef;
+}
+.site-home .site-previews a { gap: 12px; padding: 0 12px; border-radius: 8px; }
+.site-home .site-previews a:hover { background: #292929; }
+.site-previews svg { color: var(--nav-accent); }
+.site-nav a.site-setup {
+  justify-content: center;
+  justify-self: end;
+  font-size: clamp(14px, 1.14vw, 17px);
+  font-weight: 550;
+  gap: .6em;
+  padding: 0 1.05em;
+  border-radius: 100px;
+  border: 1px solid #ffffff50;
+  color: white;
+}
+.site-nav a.site-setup:is(:hover, :focus-visible) { background: #101e29; border-color: var(--nav-accent); }
+.site-nav .site-setup svg { max-width: 1em; }
+.site-menu, .site-mobile { display: none; }
+@media (max-width: 900px) {
+  .site-nav .site-row { display: flex; justify-content: space-between; gap: 10px; }
+}
+@media (width < 50em) {
+  .site-links { display: none; }
+  :root { --rail: 64px; }
+  .site-nav .site-row { gap: 8px; }
+  .site-nav .site-brand { margin-right: auto; font-size: clamp(19px, 5.6vw, 23px); }
+  .site-nav a.site-setup { font-size: 13px; gap: 7px; padding: 0 12px; min-height: 38px; }
+  .site-menu { display: block; margin-right: -10px; }
+  .site-menu summary { width: 44px; justify-content: center; flex-direction: column; gap: 6px; }
+  .site-menu summary span { background: white; width: 21px; height: 2px; border-radius: 2px; }
+  .site-menu[open] span:first-child { transform: translateY(4px) rotate(45deg); }
+  .site-menu[open] span + span { transform: translateY(-4px) rotate(-45deg); }
+  .site-mobile { display: block; }
+  .site-menu .site-mobile {
+    position: absolute;
+    inset: 100% 0 auto;
+    padding: 4px var(--nav-edge) 18px;
+    max-height: calc(100dvh - 64px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-bottom: 1px solid var(--nav-line);
+    box-shadow: 0 45px 55px #000b;
+  }
+  .site-nav:has(.site-menu[open]) { background: black; box-shadow: none; }
+  .site-mobile > a { min-height: 57px; font-size: 23px; letter-spacing: -.03em; font-weight: 550; }
+  .site-mobile > a:not(:first-child) { border-top: 1px solid var(--nav-line); }
+  .site-mobile > a[aria-current] { color: var(--nav-accent); }
+  .site-mobile > a[aria-current]::after {
+    content: '';
+    width: 20px;
+    height: 2px;
+    background: currentColor;
+    margin-left: auto;
+  }
+  .site-mobile .site-previews { display: flex; gap: 22px; margin: -5px 0 12px; }
+  .site-mobile .site-previews a { gap: 8px; font-size: 15px; color: #d1d5da; }
+}
+@media (max-width: 355px) {
+  .site-nav .site-row { padding-inline: 14px; gap: 4px; }
+  .site-nav a.site-setup { font-size: 12px; padding: 0 9px; }
+  .site-mobile .site-previews { gap: 16px; }
+}
+@media (max-height: 560px) {
+  .site-nav[data-page="home"] { --rail: max(44px, 12dvh); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .site-nav details[open] > div { animation: open-site-menu .21s ease-out; }
+  @keyframes open-site-menu { from { opacity: 0; transform: translateY(-8px); } }
+}
+@media print { .site-nav, .site-mobile { display: none; } }
+
+@media (max-height: 410px) {
+  :root:has(.guide) { scroll-padding-top: calc(var(--rail) + 12px); }
+}
+
+.updates #whatsnew {
+  margin: 0 auto;
+  padding-top: clamp(26px, 4.5vw, 70px);
+  padding-bottom: clamp(48px, 6vw, 88px);
+  border-top: 0;
+}
+.updates #whatsnew h1 {
+  font-size: clamp(38px, 6vw, 74px);
+  line-height: 1.1;
+  letter-spacing: -.04em;
+  margin-bottom: 1rem;
+}
+.updates #whatsnew h1 span { color: #64b4fa; }

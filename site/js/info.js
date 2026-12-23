@@ -1,8 +1,21 @@
 // The links and all widget descriptions work without the search enhancement.
 // /info on the app and /widgets on the public site use the same markup.
+import { guideAliases, navigation, wireNavigation } from './navigation.js';
 import { trackTittle } from './tittle-probe.js';
 
+// The app serves /info directly, without the public site's build step.
+const fallback = document.querySelector('.guide .nav');
+if (fallback) fallback.outerHTML = navigation('widgets', { origin: 'https://idlescreen.io' });
+wireNavigation();
+
 function directory(root) {
+  function forwardUpdates() {
+    if (location.hash !== '#whatsnew' && location.hash !== '#log') return;
+    const prefix = fallback ? 'https://idlescreen.io' : '';
+    location.replace(prefix + '/whats-new' + location.search + '#whatsnew');
+  }
+  forwardUpdates();
+  window.addEventListener('hashchange', forwardUpdates);
   const search = root.querySelector('input[type=search]');
   const reset = root.querySelector('.reset');
   const status = root.querySelector('.matches');
@@ -69,7 +82,7 @@ function directory(root) {
   }
 
   function revealResults() {
-    const nav = document.querySelector('.nav');
+    const nav = document.querySelector('.site-nav');
     const offset = getComputedStyle(nav).position === 'sticky' ? nav.offsetHeight : 0;
     const delta = root.getBoundingClientRect().top - offset - 10;
     if (delta < 0) window.scrollBy(0, delta);
@@ -124,6 +137,36 @@ function directory(root) {
     }
   });
 
+  // A Docs return should land on the same filtered list. Keep the
+  // query in this tab, never in shared links or requests to the docs host.
+  const returnKey = 'widget-guide-return';
+  // Include the main navigation and the setup links. Otherwise a cleared
+  // search can reappear on the next trip through the Docs homepage.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href]');
+    if (!link || !link.pathname.startsWith('/docs/')) return;
+    try {
+      sessionStorage.setItem(returnKey, JSON.stringify({
+        query: location.search, group: menu.value, search: search.value, scroll: window.scrollY,
+      }));
+    } catch { /* Browsing without storage still has a normal directory link. */ }
+  });
+  if (location.hash === '#return') {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(returnKey));
+      const from = new URL(document.referrer);
+      const docs = from.origin === location.origin
+        ? from.pathname.startsWith('/docs/')
+        : guideAliases.has(location.origin) && from.origin === 'https://idlescreen.io';
+      if (docs && saved && hashes.has(saved.group)) {
+        const query = typeof saved.query === 'string' && saved.query.startsWith('?') ? saved.query : '';
+        const term = typeof saved.search === 'string' ? saved.search : '';
+        history.replaceState({ search: term }, '', location.pathname + query + saved.group);
+        if (Number.isFinite(saved.scroll)) requestAnimationFrame(() => window.scrollTo(0, saved.scroll));
+      }
+    } catch { /* Missing referrer or storage means an unfiltered directory. */ }
+  }
+
   function restore() {
     const hash = location.hash;
     if (hash && hash !== '#top' && !hashes.has(hash)) return;
@@ -132,8 +175,8 @@ function directory(root) {
   }
   window.addEventListener('hashchange', restore);
   window.addEventListener('popstate', restore);
-  document.querySelector('.nav a[href="#widgets"]').addEventListener('click', (event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  document.querySelector('.site-nav').addEventListener('click', (event) => {
+    if (!event.target.closest('a[aria-current="page"]') || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     search.value = '';
     select('#widgets');
@@ -179,7 +222,7 @@ function renderLog(root, groups) {
       items.appendChild(p);
     }
     if (!items.children.length) continue; // a group with no usable items is skipped
-    const date = document.createElement('h3');
+    const date = document.createElement('h2');
     date.className = 'log__date';
     date.textContent = g.date;
     const group = document.createElement('div');

@@ -1,0 +1,20 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
+import { navigation } from '../../../site/js/navigation.js';
+import '../../../site/css/navigation.css';
+
+const { hasSidebar, entry } = Astro.locals.starlightRoute;
+---
+<Fragment set:html={navigation('docs', { sidebar: hasSidebar })} />
+<div class="docs-tools">
+  <a href="/docs/">Docs</a>
+  <span class="docs-title">{entry.data.title}</span>
+  <Search />
+  <div class="sl-hidden md:sl-flex docs-options"><SocialIcons /><ThemeSelect /></div>
+</div>
+<script>
+  import { wireNavigation } from '../../../site/js/navigation.js';
+  wireNavigation();
+</script>

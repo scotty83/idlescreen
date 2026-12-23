@@ -14,10 +14,9 @@ const guideIds = new Set([
   'extras',
   'reference',
   'screensavers',
-  'whatsnew',
-  'log',
 ]);
 
 export function guideBookmark({ hash, search }) {
+  if (hash === '#whatsnew' || hash === '#log') return 'whats-new' + search + '#whatsnew';
   return guideIds.has(hash.slice(1)) ? 'widgets' + search + hash : null;
 }

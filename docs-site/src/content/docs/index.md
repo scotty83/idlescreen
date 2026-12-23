@@ -21,6 +21,11 @@ switch between Daily, New York and Discover. Tap a card to open its details.
 Choose **Screensaver** to preview the clock faces, artwork and landscapes.
 The examples use sample data and leave your board settings unchanged.
 
+Use **Home** to return to the preview. On a phone, open the menu to jump
+directly to **Dashboard** or **Screensaver**. On a larger screen, use the
+arrow beside **Home**. [Widgets](https://idlescreen.io/widgets) opens the searchable guide and
+[What’s new](https://idlescreen.io/whats-new) lists recent updates.
+
 ## Where to go
 
 - **[Getting it on the board](/docs/board/point-your-board/)** — pointing a

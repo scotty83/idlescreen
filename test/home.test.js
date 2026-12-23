@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { DEMO_NOW_MS, DEMO_VMS } from '../site/demo/fixtures.js';
+import { navigation } from '../site/js/navigation.js';
 
 const $ = (selector) => document.querySelector(selector);
 const tap = (selector) => $(selector).click();
@@ -14,7 +15,7 @@ beforeAll(async () => {
   vi.stubGlobal('DEMO_NOW_MS', DEMO_NOW_MS);
   vi.stubGlobal('ORBIT_FIXTURES', structuredClone(DEMO_VMS));
   vi.stubGlobal('ORBIT_ART', { title: 'A Mild Breeze on a Fine Day' });
-  const html = readFileSync('frontdoor/index.html', 'utf8');
+  const html = readFileSync('frontdoor/index.html', 'utf8').replace('<!-- site navigation -->', navigation('home'));
   document.body.innerHTML = html.split('<body>')[1].split('</body>')[0];
   Object.defineProperties($('#experience'), {
     clientWidth: { value: 728, writable: true },
@@ -52,6 +53,8 @@ afterAll(() => {
 describe('public interactive preview', () => {
   it('keeps paging keys on the scroller and preserves the scene across rotation', () => {
     const page = $('#experience');
+    expect(document.activeElement).toBe(document.body);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
     expect(document.activeElement).toBe(page);
     $('#gather').focus();
     tap('#gather');
@@ -67,6 +70,32 @@ describe('public interactive preview', () => {
     resizePage();
     expect(page.scrollTop - $('#runway').offsetHeight).toBeCloseTo(75);
     page.scrollTop = 1.28 * page.clientHeight;
+    page.onscroll();
+  });
+
+  it('closes preview menus and jumps to the selected scene even on a repeat visit', async () => {
+    const menu = $('.site-home details');
+    menu.open = true;
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(menu.open).toBe(false);
+    expect(document.activeElement).toBe(menu.querySelector('summary'));
+
+    const page = $('#experience');
+    for (const hash of ['#dashboard', '#dashboard', '#screensaver']) {
+      page.scrollTop = 0;
+      menu.open = true;
+      page.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      expect(menu.open).toBe(true);
+      tap('.site-home a[href="/' + hash + '"]');
+      expect(menu.open).toBe(false);
+      expect(location.hash).toBe(hash);
+      expect(page.scrollTop / page.clientHeight).toBeCloseTo(hash === '#dashboard' ? 1.28 : 2.79);
+    }
+    tap('.site-brand');
+    expect(location.hash).toBe('');
+    expect(page.scrollTop).toBe(0);
+    tap('.site-menu a[href="/#dashboard"]');
+    await vi.advanceTimersByTimeAsync(1);
     page.onscroll();
   });
 

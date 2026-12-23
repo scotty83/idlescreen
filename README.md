@@ -39,7 +39,7 @@ with its ambient info band.*
 │ /setup   companion page → 6-char setup code                  │
 │ /photo-setup  album/folder walkthrough → photos-only code    │
 │ /video-setup  stream-link preview      → video-only code     │
-│ /info    the widget guide (what every card does) + changelog │
+│ /info    widget guide. Updates at idlescreen.io/whats-new    │
 └──────────────────────────────────────────────────────────────┘
 ┌─ Cloudflare Worker (worker/) ────────────────────────────────┐
 │ /code            setup-code exchange (KV, 1h TTL, single-use)│

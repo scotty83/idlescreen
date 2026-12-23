@@ -1,5 +1,6 @@
 // The public demo imports the app's renderers, never its boot script. Compile
 // only the fixture data used on these boards. No live feeds or account state.
+import { navigation } from '../site/js/navigation.js';
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -45,6 +46,7 @@ export async function buildHome(repo, out) {
     if (!file) throw new Error('Missing homepage bundle: ' + ext);
     html = html.replace('"home.' + ext + '"', '"' + file + '"');
   }
+  html = html.replace('<!-- site navigation -->', navigation('home'));
   const available = WIDGET_IDS.filter((id) => isLaunched(id, 'idlescreen.app') && !isRetired(id));
   writeFileSync(join(out, 'index.html'), html.replace('{{widgetCount}}', String(available.length)));
   return outputs;

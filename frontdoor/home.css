@@ -18,11 +18,8 @@ body {
 #experience:not(.ready) #panels {
   visibility: hidden;
 }
-#experience:not(.ready) :is(#console, #night, #foot, #boardTitle, #homeDemo, #saverJump) {
+#experience:not(.ready) :is(#console, #night, #foot, #boardTitle) {
   display: none !important;
-}
-#experience:not(.ready) #bar .identity {
-  pointer-events: none;
 }
 #experience.paused * {
   transition: none !important;
@@ -44,8 +41,7 @@ body {
 #experience::-webkit-scrollbar {
   display: none;
 }
-#experience button,
-#experience a {
+#experience :where(main) :is(button, a) {
   cursor: pointer;
   letter-spacing: normal;
   font: inherit;
@@ -54,8 +50,7 @@ body {
   border: 0;
   text-decoration: none;
 }
-#experience button:hover,
-#experience a:hover {
+#experience :where(main) :is(button, a):hover {
   color: var(--accent);
 }
 #runway {
@@ -79,7 +74,6 @@ body {
 #tide {
   z-index: -1;
 }
-#bar,
 #foot,
 #console,
 #more footer,
@@ -87,38 +81,12 @@ body {
   display: flex;
   align-items: center;
 }
-#bar,
 #foot {
   position: absolute;
   left: 4%;
   right: 4%;
   z-index: 5;
 }
-#bar {
-  height: clamp(60px, 10cqh, 96px);
-  gap: clamp(16px, 2.5cqw, 48px);
-  color: #ccc;
-  font-size: clamp(14px, 1.17cqw, 18px);
-  font-weight: 500;
-}
-#bar .identity {
-  display: flex;
-  align-items: center;
-  color: white;
-  font-size: clamp(23px, 2.15cqw, 34px);
-  letter-spacing: -0.04em;
-  font-weight: 600;
-  margin-right: auto;
-}
-#bar .identity span {
-  font-weight: 300;
-  color: #999;
-}
-.identity svg {
-  margin-right: 9px;
-  width: 1em;
-}
-#bar .setup,
 #experience .next,
 #experience .action {
   display: inline-flex;
@@ -127,16 +95,6 @@ body {
   gap: 0.56em;
   font-weight: 550;
 }
-#bar .setup {
-  border: 1px solid #ffffff42;
-  border-radius: 50px;
-  padding: 0.65em 1.05em;
-  color: white;
-}
-#bar .setup:hover {
-  border-color: var(--accent);
-}
-.setup svg,
 .action svg,
 .next svg {
   width: 1.12em;
@@ -388,6 +346,9 @@ body {
   border-radius: 24px;
   cursor: pointer;
 }
+#experience[inert] .site-nav {
+  display: none;
+}
 body:has(#expand-view:not([hidden])) #experience {
   overflow: hidden;
 }
@@ -403,23 +364,9 @@ body:has(#expand-view:not([hidden])) #experience {
   }
 }
 @container (max-width:660px) {
-  #bar {
-    gap: 10px;
-    font-size: 13px;
-  }
-  #bar .identity {
-    font-size: 21px;
-  }
-  #bar .identity svg {
-    margin-right: 4px;
-  }
-  #docs,
   #scrollNote,
   #console .next {
     display: none !important;
-  }
-  #bar .setup {
-    display: none;
   }
   #intro {
     width: 100%;
@@ -473,26 +420,6 @@ body:has(#expand-view:not([hidden])) #experience {
   #more section {
     padding: 58px 0;
   }
-}
-@container (max-width:365px) {
-  #bar {
-    gap: 10px;
-    font-size: 12px;
-  }
-  #bar .identity {
-    font-size: 19px;
-  }
-  #bar .identity svg {
-    display: none;
-  }
-}
-#bar:before {
-  content: '';
-  position: absolute;
-  inset: 0 -5% -20%;
-  background: linear-gradient(#000 15%, #000e 73%, #0000);
-  z-index: -1;
-  pointer-events: none;
 }
 #foot #motion {
   background: black;
@@ -1048,16 +975,6 @@ body:has(#expand-view:not([hidden])) #experience {
 
 /* Short landscape windows and phones. */
 @container (max-height:559px) {
-  #bar {
-    height: 13cqh;
-    font-size: 13px;
-  }
-  #bar .identity {
-    font-size: 20px;
-  }
-  #bar .setup {
-    padding: 5px 10px;
-  }
   #intro p,
   #night p {
     font-size: 14px;

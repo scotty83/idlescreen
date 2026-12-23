@@ -6,6 +6,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const html = await readFile(resolve(process.cwd(), 'site/info.html'), 'utf8');
+const updates = await readFile(resolve('frontdoor/whats-new.html'), 'utf8');
+document.body.className = 'guide';
 document.body.innerHTML = html.split('<body id="top" class="guide">')[1].split('<script')[0];
 vi.stubGlobal('fetch', vi.fn(async () => ({
   ok: true,
@@ -104,9 +106,29 @@ describe('Widget guide', () => {
     expect(search.value).toBe('news');
     expect(results()).toEqual(matches);
     expect(document.querySelector('.groups a[href="#widgets"] .count').textContent).toBe(String(matches.length));
-    document.querySelector('.nav a[href="#widgets"]').click();
+    document.querySelector('.site-links a[aria-current]').click();
     expect(search.value).toBe('');
     expect(document.querySelector('.popular').hidden).toBe(false);
+  });
+
+  it('keeps the search and group in the tab when leaving for widget docs', () => {
+    find('news');
+    document.querySelector('.groups a[href="#markets"]').click();
+    const article = document.querySelector('.entry[href$="/markets/markets-news/"]');
+    article.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    const original = article.href;
+    article.click();
+    expect(article.href).toBe(original);
+    expect(JSON.parse(sessionStorage.getItem('widget-guide-return'))).toMatchObject({
+      group: '#markets', search: 'news',
+    });
+    find('');
+    const docs = document.querySelector('.site-links a[href$="/docs/"]');
+    docs.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    docs.click();
+    expect(JSON.parse(sessionStorage.getItem('widget-guide-return'))).toMatchObject({
+      group: '#widgets', search: '',
+    });
   });
 
   it('offers a way out of an empty result and puts focus back in search', () => {
@@ -129,6 +151,12 @@ describe('Widget guide', () => {
   });
 
   it('loads the shared changelog and expands earlier updates', async () => {
+    expect(document.querySelector('#log')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    const log = document.createElement('div');
+    log.innerHTML = updates.split('<main>')[1].split('</main>')[0];
+    document.body.append(log);
+    await import('../site/js/info.js?updates');
     await vi.waitFor(() => expect(document.querySelector('.log__toggle')).toBeTruthy());
     expect(fetch).toHaveBeenCalledWith('data/changelog.json');
     const toggle = document.querySelector('.log__toggle');
@@ -139,6 +167,7 @@ describe('Widget guide', () => {
     expect(more.textContent).toContain('December 17');
     toggle.click();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    log.remove();
   });
 });
 
@@ -619,7 +648,7 @@ describe('/terms', () => {
     // The fleet off-switch is only true because encodeConfig keeps a non-default
     // beacon on the wire; if that strip line ever flips, this sentence is a lie.
     expect(terms).toMatch(/Get signage URL/);
-    expect(html).toContain('id="whatsnew"'); // the Changes clause links here
+    expect(updates).toContain('id="whatsnew"'); // Legacy Changes links forward here
   });
 
   it('names the beacon opt-out exactly as the board spells it', () => {

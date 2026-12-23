@@ -191,8 +191,8 @@ button {
   background: none;
   padding: 0;
 }
-.guide a:hover,
-.guide button:hover {
+.guide :where(main, footer) a:hover,
+.guide :where(main, footer) button:hover {
   color: var(--accent);
 }
 
@@ -538,7 +538,7 @@ a:focus-visible .arrow {
 .guide .section {
   margin-top: 74px;
 }
-.guide .section h2 {
+.guide .section > h2 {
   font-size: clamp(32px, 3.5vw, 48px);
   margin-bottom: 1rem;
 }
@@ -562,7 +562,7 @@ a:focus-visible .arrow {
   border-top: 1px solid var(--bg-card-2);
   padding: 20px 0 6px;
 }
-.log__group h3 {
+.updates .log__group h2 {
   font-weight: 550;
   font-size: 18px;
 }
@@ -785,7 +785,7 @@ a:focus-visible .arrow {
   .log__group {
     display: block;
   }
-  .log__group h3 {
+  .updates .log__group h2 {
     margin-bottom: 12px;
     color: var(--accent);
   }
