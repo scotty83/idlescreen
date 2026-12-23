@@ -1,0 +1,69 @@
+---
+title: Documentation
+description: Connect a Cisco Board Pro or Desk Pro to idlescreen, choose widgets and adjust your dashboard.
+tableOfContents: false
+next: false
+---
+
+import { Image } from 'astro:assets';
+import dashboard from '../../assets/dashboard-classic.png';
+import { Icon } from '@astrojs/starlight/components';
+
+<div class="docs-start">
+
+<section>
+<h2 id="where-to-go">Get started</h2>
+<div class="docs-tasks">
+  <a href="/docs/board/point-your-board/">
+    <strong>Connect your board</strong>
+    <span>Enable digital signage in Control Hub.</span>
+    <Icon name="right-arrow" />
+  </a>
+  <a href="/docs/set-up-your-board/">
+    <strong>Set up your dashboard</strong>
+    <span>Start on the board, your phone or a computer.</span>
+    <Icon name="right-arrow" />
+  </a>
+  <a href="/docs/using/edit-your-layout/">
+    <strong>Edit your layout</strong>
+    <span>Add, move and resize cards by touch.</span>
+    <Icon name="right-arrow" />
+  </a>
+  <a href="/docs/widgets/">
+    <strong>Explore widgets</strong>
+    <span>See how all 35 widgets work.</span>
+    <Icon name="right-arrow" />
+  </a>
+  <a href="/docs/codes/back-up-your-board/">
+    <strong>Back up your board</strong>
+    <span>Save a link to your setup before a reset.</span>
+    <Icon name="right-arrow" />
+  </a>
+</div>
+</section>
+
+<section>
+<h2 id="try-it-in-your-browser">Try it in your browser</h2>
+<a class="docs-demo" href="/#dashboard">
+  <Image src={dashboard} widths={[480, 960, 1440]} sizes="(min-width: 72rem) 440px, 90vw"
+    alt="Open the preview of a dashboard with weather, art, world clocks, subway status, markets and cloud services" />
+</a>
+
+Switch between **Daily**, **New York** and **Discover** in the [dashboard preview](/#dashboard).
+Tap a card for details or try the [screensavers](/#screensaver).
+The preview uses sample data and leaves your board settings unchanged.
+
+</section>
+</div>
+
+## Using your board
+
+Your board remembers your layout through restarts and software updates.
+You can [open Settings](/docs/using/settings/) to change what you see,
+or [choose a screensaver](/docs/using/screensavers/) for quiet time.
+The dashboard steps aside when a call starts.
+
+## For developers
+
+idlescreen is open source. The [GitHub repository](https://github.com/scotty83/idlescreen)
+has instructions for development and self-hosting.

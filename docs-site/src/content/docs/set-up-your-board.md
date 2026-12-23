@@ -1,48 +1,44 @@
 ---
 title: Set up your board
-description: Build your dashboard on the board itself, from your phone, or from a desktop browser.
+description: Start with a ready-made dashboard or choose widgets on your phone or computer.
 ---
 
-A board pointed at idlescreen shows a welcome screen until a configuration is
-applied. (If the board isn't showing idlescreen yet, start with
-[Getting it on the board](/docs/board/point-your-board/).)
+If you see the idlescreen welcome screen, choose **Quick start** to try a
+dashboard right away. To choose your own widgets first, use a phone or
+computer. Neither option requires an idlescreen account.
 
-There are three ways to build a configuration. All three reach the same
-result, and none requires an account.
+If the welcome screen hasn't appeared, ask your administrator to
+[connect the board to idlescreen](/docs/board/point-your-board/).
 
 ## On the board
 
-Tap **Quick start** on the welcome screen. The board loads a default dashboard
-immediately; adjust it by touch with the
-<span class="glyph glyph--pencil" aria-hidden="true"></span> pencil
-[editor](/docs/using/edit-your-layout/) and the
-<span class="glyph glyph--gear" aria-hidden="true"></span> gear
-[settings](/docs/using/settings/).
+Tap **Quick start**. The dashboard opens with nine widgets and New York
+weather. To change the location, tap the
+<span class="glyph glyph--gear" aria-hidden="true"></span> gear, choose
+**Weather**, search for your city and tap **Save**.
 
 ## From your phone
 
-1. Scan the **QR code** on the welcome screen. It opens the setup page.
-2. Choose your widgets, weather location, stations and lines.
-3. Tap **Get my setup code**. You receive a six-character code.
-4. On the board, tap **I have a setup code** and enter it.
+1. Scan the QR code on the welcome screen.
+2. Choose your widgets and fill in any required settings, such as a station.
+3. Tap **Get my setup code**. Keep the page open so you can get another code if needed.
+4. On the board, tap **I have a setup code** and enter the six characters.
+5. Review the settings and tap **Save**.
 
 ## From a desktop browser
 
-The same setup page is available at **idlescreen.app/setup** in any browser.
-Build the configuration there, tap **Get my setup code**, and enter the code
-on the board — on the welcome screen via **I have a setup code**, or on a
-configured board via <span class="glyph glyph--gear" aria-hidden="true"></span>
-gear → **Setup code**. This also suits setting up several boards to the same
-pattern.
+Open [idlescreen.app/setup](https://idlescreen.app/setup) and follow steps
+2 through 5 above. If the board already has a dashboard, enter the code
+under **Settings → Setup code**. Saving a full setup replaces the current
+dashboard, so [back it up](/docs/codes/back-up-your-board/) first if you
+want to keep it.
 
-:::note[Codes]
-A setup code is valid for one hour and can be used once. If a code expires,
-generate a new one — the configuration you built is retained. See
-[Setup codes explained](/docs/codes/setup-codes/).
-:::
+Each [setup code](/docs/codes/setup-codes/) works once and expires after
+one hour. Generate a separate code for each board.
 
 ## After setup
 
-Every setting remains editable on the touchscreen. The setup page is only
-needed again to rebuild from scratch or to
-[back up your board](/docs/codes/back-up-your-board/).
+Use the <span class="glyph glyph--pencil" aria-hidden="true"></span> pencil to
+[move and resize cards](/docs/using/edit-your-layout/). Use the
+<span class="glyph glyph--gear" aria-hidden="true"></span> gear to
+[change settings](/docs/using/settings/).

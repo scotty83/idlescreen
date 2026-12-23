@@ -1,42 +1,40 @@
 ---
 title: Back up your board
-description: Save your board's configuration before a reset, wipe or move.
+description: Save a link to your dashboard so you can restore it after a reset or move it to another board.
 ---
 
-Your dashboard's configuration lives on the board. A factory reset, a storage
-wipe, or a board swap loses it unless the configuration has been saved first.
+**Save the setup link before you reset the board.** It contains your layout
+and settings. A six-character setup code expires after an hour.
 
 ## Take the backup
 
-1. On the board:
-   <span class="glyph glyph--gear" aria-hidden="true"></span> gear →
-   **Setup code** → **Show QR of current config**.
-2. Scan the QR with your phone. It opens a page holding the entire
-   configuration — every widget, setting and arrangement.
-3. Keep that page: bookmark it, or send the link to yourself.
+1. On the board, tap the <span class="glyph glyph--gear" aria-hidden="true"></span> gear and choose **Setup code**.
+2. Tap **Show QR of current config** and scan the QR code with your phone.
+3. Bookmark the page that opens or save its full address, including the part
+   that starts with `#cfg=`.
 
-Do this **before** the reset, not after — there is nothing to recover from a
-wiped board.
+Keep the link private. Anyone with it can open your setup, including any
+photo or video links you've added. Save a new link after you make changes.
 
 ## Restore from the backup
 
-Open the saved page, tap **Get my setup code**, and enter the six characters
-on the board (welcome screen → **I have a setup code**). The dashboard is
-restored in full.
+1. Open the saved link and check that your widgets appear on the setup page.
+2. Tap **Get my setup code**.
+3. On the welcome screen, tap **I have a setup code**. If the board already
+   shows a dashboard, use **Settings → Setup code** instead.
+4. Enter the six characters, review your settings and tap **Save**.
 
 ## Alternative: carry the configuration in the board's address
 
-The same saved page has a second button, **Get signage URL**. It produces a
-signage address with the whole configuration embedded in it. If whoever
-administers the board
-[sets that as the signage address](/docs/board/point-your-board/), the board
-rebuilds its dashboard by itself after a wipe — the address is the backup,
-applied automatically.
+On the saved setup page, choose **Get signage URL (non-touch device)**.
+Ask your administrator to [set the generated URL as the signage address](/docs/board/non-touch-devices/).
+This works on touchscreens too.
 
-This is how [non-touch devices](/docs/board/non-touch-devices/) are
-configured, and it suits any board that should recover without attention.
+When the board loads idlescreen, it uses the newer of the setup in the URL
+and the one saved on the board. If the board loses its web storage but keeps
+the signage address, it restores the setup from that address. Changes you
+make on the board don't update the URL.
 
-:::note[Keeping the backup current]
-The backup captures the dashboard as of the moment it is taken. After
-significant changes, take a new one.
-:::
+Keep a separate copy of the link in case a reset also clears the signage
+address. The [Dashboard macro](/docs/board/the-macro/) replaces the signage
+address on startup, so leave it off when using this method.

@@ -1,27 +1,29 @@
 ---
 title: Display modes
-description: "When the board shows the dashboard versus the screensaver: always one, always the other, or on a schedule."
+description: Show the dashboard or screensaver throughout the day, or set a daily schedule.
 ---
 
-**Settings → Display** decides what the board shows while it is idle: the
-dashboard, the [screensaver](/docs/using/screensavers/), or each at its own
-time of day.
+Open **Settings → Display**, choose a mode and tap **Save**. This setting
+controls what idlescreen shows while the board is idle. The board's own
+standby settings control when the screen turns off.
 
 ## The three modes
 
 | Mode | What the board shows |
 | --- | --- |
-| **Always dashboard** | The dashboard whenever the board is idle |
-| **Always screensaver** | The screensaver whenever the board is idle |
-| **Scheduled** | The dashboard during your chosen daily windows, the screensaver outside them |
+| **Always dashboard** | Your dashboard whenever the board is idle |
+| **Always screensaver** | Your chosen [screensaver](/docs/using/screensavers/) whenever the board is idle |
+| **Scheduled** | The dashboard during the times you choose and the screensaver the rest of the day |
 
 ## Scheduled mode
 
-Scheduled mode takes up to four windows a day, in 15-minute steps — for
-example, the dashboard during office hours and a clock face in the evening.
-When a window opens, the board shows its saved information for up to about 20
-seconds before it refreshes, and a card whose information is old is dimmed and
-shows its time until then.
+1. Choose **Scheduled**.
+2. Use the arrows to adjust the start and end times in 15-minute steps.
+   Each window must end after it starts.
+3. Tap **Add window** for another time period. You can set up to four
+   windows per day.
+4. Tap **Save**.
 
-Outside every window, the board shows whatever
-[screensaver](/docs/using/screensavers/) is selected.
+For example, set a window from 9 AM to 5 PM to see the dashboard during
+work hours and a clock or slideshow outside those hours. When a window
+starts, you may see saved readings for about 20 seconds while cards refresh.

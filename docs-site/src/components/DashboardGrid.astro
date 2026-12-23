@@ -1,0 +1,39 @@
+---
+import { DEFAULT_LAYOUT, GRID } from '../../../site/js/layout.js';
+
+// Draw the default layout at build time, with the board's rectangular cells.
+const col = 32;
+const row = 22;
+const gap = 6;
+const width = GRID.cols * col;
+const height = GRID.rows * row;
+const marks: Record<string, string> = {
+  weather: 'M5 13a5 5 0 1 1 8-6 M8 0v2 M0 8h2 M2 2l1.5 1.5 M14 2l-1.5 1.5 M8 21a4 4 0 1 1 1-8 6 6 0 0 1 11 0 4 4 0 0 1-1 8Z',
+  news: 'M3 4h18v16H3Z M7 8h4v4H7Z M15 8h2 M15 12h2 M7 16h10',
+  worldclock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 6v6l4 2',
+  subway: 'M2 18h4a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3h10 M2 6h2l12 12h6',
+  sports: 'M6 3h12v6a6 6 0 0 1-12 0Z M6 5H2q0 7 5 7 M18 5h4q0 7-5 7 M12 15v6 M8 21h8',
+  markets: 'M2 18l7-8 4 4 9-9 M16 5h6v6',
+  art: 'M3 4h18v16H3Z M3 17l5-5 3 3 5-6 5 6 M10 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
+  lirr: 'M5 6q0-4 7-4t7 4v9q0 3-3 3H8q-3 0-3-3Z M5 11h14 M12 5v6 M8 14.5h.5 M15.5 14.5h.5 M9 18l-3 4 M15 18l3 4',
+  history: 'M3 4v5h5 M3 9a9 9 0 1 1 .5 8 M12 7v5l3 2',
+};
+---
+<svg class="dashboard-grid" viewBox={`-16 -11 ${width + 32} ${height + 22}`}
+  fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <defs>
+    <pattern id="snap-points" width={col} height={row} patternUnits="userSpaceOnUse" x="-3" y="-3">
+      <path d="M3 1v4 M1 3h4" />
+    </pattern>
+  </defs>
+  <rect class="snap-points" x="-16" y="-11" width={width + 32} height={height + 22} fill="url(#snap-points)" stroke="none" opacity=".24" />
+  {DEFAULT_LAYOUT.map(({ id, x, y, w, h }) => (
+    <g transform={`translate(${x * col} ${y * row})`}>
+      <rect x={gap / 2} y={gap / 2} width={w * col - gap} height={h * row - gap} rx="9"
+        fill="currentColor" fill-opacity={id === 'weather' ? .18 : .05}
+        stroke-opacity={id === 'weather' ? 1 : .38} stroke-width={id === 'weather' ? 2 : 1} />
+      <path d={marks[id]} stroke-width="1.7"
+        transform={`translate(${w * col / 2} ${h * row / 2}) scale(${id === 'weather' ? 1.4 : 1}) translate(-12 -12)`} />
+    </g>
+  ))}
+</svg>

@@ -1,54 +1,47 @@
 ---
 title: Point your board at idlescreen
-description: The simplest install — set the board's signage address to idlescreen.app. Collaboration Control Hub steps, or the equivalent commands.
+description: Configure interactive digital signage on a Cisco touchscreen using Control Hub or RoomOS commands.
 ---
 
-idlescreen is a web page the board shows when it is idle. Installation
-consists of telling the board which address to show; nothing is installed on
-the device itself. An [optional macro](/docs/board/the-macro/) adds a few
-conveniences.
+An administrator can set the board to open idlescreen whenever it goes idle.
+You don't need to install an app. For a display without touch controls,
+follow the [non-touch instructions](/docs/board/non-touch-devices/) instead.
 
 ## In Collaboration Control Hub
 
-1. Sign in at **admin.webex.com**, open **Devices**, and find your board.
-2. On the device's **Overview** tab, under **Configurations**, click
-   **Digital signage**.
-3. Toggle on **Enable Digital Signage** and **Enable Interactivity**, choose
-   **URL** as the signage service, paste `https://idlescreen.app`, and click
-   **Save**.
+1. Sign in to [Control Hub](https://admin.webex.com), open **Devices** and select the board.
+2. Under **Configurations**, open **Digital signage**.
+3. Turn on **Enable digital signage** and **Interactivity** so you can tap the dashboard.
+4. Choose **URL**, enter `https://idlescreen.app` and select **Save**.
 
-That completes the installation — the toggle also enables the web engine and
-sets a standby delay. The next time the board goes idle (half-wake, about two
-minutes of inactivity by default), the idlescreen welcome screen appears and
-[setup](/docs/set-up-your-board/) can begin.
+The next time the board goes idle, look for the welcome screen and
+[set up your dashboard](/docs/set-up-your-board/).
 
 :::tip[Audio]
-Signage audio is off by default, and the panel doesn't surface it. If you plan
-to use the Live Video widget with sound, set **Standby → Signage → Audio** to
-On under **All configurations**.
+If you're using [Live Video](/docs/widgets/images/live-video/) on a beta board,
+turn on **Standby → Signage → Audio** under **All configurations** to allow
+sound. The optional Dashboard macro enables signage audio by default.
 :::
 
 ## Equivalent commands
 
-The same configuration, via the device's local web interface or API:
+If you use the device command line, enter these RoomOS commands.
 
 ```
 xConfiguration WebEngine Mode: On
 xConfiguration Standby Signage Mode: On
-xConfiguration Standby Signage InteractiveMode: Interactive
+xConfiguration Standby Signage InteractionMode: Interactive
 xConfiguration Standby Signage Url: https://idlescreen.app
 ```
 
 ## Which address to use
 
-`https://idlescreen.app` serves the welcome screen and is the correct address
-for a new board. A board that has already been set up can instead carry its whole
-configuration inside its own address — see
-[Back up your board](/docs/codes/back-up-your-board/) for how to get that URL
-and why you might want it.
+Use `https://idlescreen.app` for a new board. To restore a specific layout
+automatically if the board loses its web storage, you can
+[include the setup in the signage URL](/docs/codes/back-up-your-board/).
 
 ## Recommendations
 
-Pilot on one board before rolling out to several. Cisco also recommends
-signage run twelve hours a day or less — the board's **Office Hours** setting
-controls that.
+Test on one board before rolling out to several. [Cisco recommends limiting
+digital signage to 12 hours a day](https://help.webex.com/en-us/article/nmd8log/Enable-digital-signage-on-Board,-Desk,-and-Room-Series-devices).
+Switching to an idlescreen screensaver still uses the display.

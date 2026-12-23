@@ -1,38 +1,33 @@
 ---
 title: Non-touch devices
-description: Room series devices driving a TV can run idlescreen too — the configuration travels inside the signage address.
+description: Set up a Room Series device connected to a TV by including the dashboard settings in its signage address.
 ---
 
-A Room series device driving a TV has no touchscreen, so it can't type a setup
-code. It can still run idlescreen: the whole configuration travels **inside
-the signage address itself**.
+On a device without a touchscreen, use a **signage URL** that includes your
+dashboard settings. You won't need to enter a setup code on the device.
 
 ## Limitation
 
-Without touch, **widgets cannot be expanded** — no card opens full screen.
-Live data and the screensaver work as normal.
+Live data and screensavers work as usual. You can't tap a card to open it
+full screen or edit the layout on the display.
 
 ## Getting the address
 
-You need a configured dashboard to copy. Either:
-
-- On a board that's already set up the way you want: <span class="glyph glyph--gear" aria-hidden="true"></span> gear → **Setup code**
-  → **Show QR of current config**, scan it with your phone, then tap
-  **Get signage URL (non-touch boards)** — or
-- Build a fresh configuration at **idlescreen.app/setup** and tap the same
-  button.
-
-Either way, your phone or browser now holds an address carrying the full
-configuration.
+1. Open [idlescreen.app/setup](https://idlescreen.app/setup) and choose your
+   widgets. To start from another board's layout, open **Settings → Setup code →
+   Show QR of current config** on that board and scan the QR code instead.
+2. Review your settings, then select **Get signage URL (non-touch device)**.
+3. Select **Copy** and keep the entire address, including the part that starts
+   with `#cfg=`. Treat it as a private link to your setup.
 
 ## Applying it
 
-In Collaboration Control Hub: find the device under **Devices**, open
-**Digital signage** on its Overview tab, toggle on **Enable Digital Signage**
-— leave **Enable Interactivity** off —
-choose **URL**, paste the generated address, and **Save**.
+1. In [Control Hub](https://admin.webex.com), open **Devices** and select the device.
+2. Under **Configurations**, open **Digital signage**.
+3. Turn on **Enable digital signage** and leave **Interactivity** off.
+4. Choose **URL**, paste the address you copied and select **Save**.
 
-Or via commands:
+If you use the device command line, replace the placeholder with the full address.
 
 ```
 xConfiguration WebEngine Mode: On
@@ -41,17 +36,13 @@ xConfiguration Standby Signage InteractionMode: NonInteractive
 xConfiguration Standby Signage Url: <the address you generated>
 ```
 
-:::caution[No macro on these devices]
-The [macro](/docs/board/the-macro/) sets the signage address to its own value
-on startup, which would overwrite the address you just pasted. Leave it off.
+:::caution[Leave the Dashboard macro off]
+The [macro](/docs/board/the-macro/) replaces the signage URL on startup,
+which removes the setup from the address.
 :::
 
 ## Changing the configuration later
 
-The address **is** the configuration, so changing the dashboard means
-generating a fresh address (same steps as above) and pasting it in again. The
-device picks it up at its next page reload — boards check hourly and reload
-overnight, and a power cycle forces it.
-
-Because the configuration lives in the device's settings rather than in the
-page's storage, it survives reboots, upgrades and storage wipes.
+Generate a new signage URL and replace the old address in Control Hub.
+The device reads the settings when it loads the new URL. If you need to
+restore the device after a factory reset, reapply the saved address.

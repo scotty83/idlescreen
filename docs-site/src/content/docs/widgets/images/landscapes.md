@@ -1,18 +1,18 @@
 ---
 title: Landscapes
-description: "A curated folder of landscape photography. Zero setup — add the card and it works."
+description: "A slideshow of landscape photographs with an adjustable rotation interval."
 ---
 
-A rotating slideshow from a built-in, hand-curated folder of landscape
-photography. It requires **no setup**: add the card and it works.
+Landscapes shows a built-in slideshow of landscape photographs.
 
-**Tap the card** for full screen; swipe to browse. As with all the picture
-cards, the full-screen view stays until tapped.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/landscapes.webp" width="600" height="319" alt="Northern lights over snow-covered mountains in the Landscapes card.">
+  <figcaption>4 × 3 card · Landscapes <a href="/docs/widget-examples/landscapes.webp">View larger</a></figcaption>
+</figure>
 
-It can also drive the
-[screensaver](/docs/using/screensavers/).
+**Tap the card** to view a photo full screen. Swipe to browse and tap to
+close. You can also select Landscapes as a [screensaver](/docs/using/screensavers/).
 
 ## Configure
 
-**Settings → Landscapes.** Just the rotation interval — the folder is
-built in.
+Open **Settings → Images → Landscapes** to change how often the photo changes.

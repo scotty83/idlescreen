@@ -3,44 +3,37 @@ title: Cloud Services
 description: Status of the cloud services your office depends on, one row per service, with problems sorted to the top.
 ---
 
-One row per cloud service your office depends on — Webex, Zoom, Slack,
-Ubiquiti, Cloudflare, GitHub, Microsoft 365, Google Workspace, AWS, Claude
-and OpenAI — read from each service's own public status page.
+Cloud Services shows the status of the services you follow. You can track
+Webex, Zoom, Slack, Ubiquiti, Cloudflare, GitHub, Microsoft 365, Google
+Workspace, AWS, Claude and OpenAI.
 
-**Trouble sorts to the top.** A major outage outranks a minor issue, and both
-outrank everything healthy, so the row that matters is never hidden behind a
-"+N". When all is quiet the card shows your own chosen order. A degraded
-service prints one line **per incident** — when Microsoft has three products
-down, you see all three without tapping.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/services.webp" width="600" height="432" alt="Cloudflare and Microsoft 365 incidents appear above operational services, with a separate line for each incident.">
+  <figcaption>4 × 4 card · Sample data <a href="/docs/widget-examples/services.webp">View larger</a></figcaption>
+</figure>
 
-**Tap anywhere on the card** for the full ledger: troubled services first with
-their status text in full, everything healthy in quiet columns beneath. The
-card always opens, whether or not it is showing a "+N" count, because the
-ledger is the only place a service's status text appears uncut.
+**Outages appear first**, followed by minor issues and then healthy
+services. When all services are healthy, they appear in your chosen order.
+
+**Tap the card** for the full list and incident details, even if there's
+no **+N** count. When space is limited, the dashboard can show fewer
+services or shorten the incident list.
 
 ## Microsoft 365 advisories
 
-Microsoft separates its own service issues into two kinds. An **incident** is a
-live problem people can feel, such as mail not arriving. An **advisory** is a
-narrower known issue, and Microsoft often leaves one open for weeks or months.
-
-Only incidents color the Microsoft 365 row. Advisories are listed under their
-own heading when you tap the card, with the workload, the feature Microsoft
-names, and the date each one opened. Without that split the row would report a
-problem more or less permanently, because there is nearly always an advisory
-open somewhere in Microsoft 365.
-
-A service interruption is never quieted this way. If Microsoft says people
-cannot reach a service, the row says so whatever the issue is labelled.
+Microsoft 365 reports both incidents and advisories. Incidents affect
+the status on the dashboard. Advisories appear separately in the
+full-screen view, with the affected product, feature and date opened.
+A service interruption still affects the dashboard status even if
+Microsoft labels it an advisory.
 
 ## Sizing
 
-The card suggests a height that fits the services you follow, and you can drag
-it taller than that. A single service having a bad day prints a line per
-affected product, so the room a card needs depends on what its services are
-saying, not just how many you track.
+The editor suggests a height based on the number of services you follow.
+If several products have incidents at once, [make the card taller](/docs/using/edit-your-layout/)
+to see more detail.
 
 ## Configure
 
-**Settings → Cloud Services.** Toggle services on and off. The card starts
-with Webex, Slack and Microsoft 365.
+Open **Settings → Cloud Services** to choose services. A new setup starts
+with Webex, Slack and Microsoft 365. **Quick start** also includes Zoom.

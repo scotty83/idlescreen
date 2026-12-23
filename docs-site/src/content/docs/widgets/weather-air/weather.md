@@ -1,18 +1,22 @@
 ---
 title: Weather
-description: "Current conditions, an hourly trend, a multi-day forecast, and severe-weather alerts — for any city in the world."
+description: "Check current conditions, the forecast and active US weather alerts."
 ---
 
-Current conditions, an hourly temperature trend line, and a multi-day forecast
-strip, for anywhere in the world. US locations also get a National Weather
-Service alert banner when a watch or warning is active. The banner shows the
-most serious one, and comes down at the time the Weather Service gives for it
-to end, even if the card has not refreshed since; a lesser warning still in
-effect takes its place. It also stays up until that time if the Weather Service
-can't be reached.
+Weather shows current conditions, an hourly temperature trend and a
+multi-day forecast for the location you choose.
 
-**Tap the card** for the fuller picture: a wider forecast with more days and
-more detail.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/weather.webp" width="600" height="545" alt="New York weather with an extreme heat watch, current temperature, hourly trend and five-day forecast.">
+  <figcaption>4 × 5 card · Sample data <a href="/docs/widget-examples/weather.webp">View larger</a></figcaption>
+</figure>
+
+**Tap the card** for an hourly forecast for the next 24 hours and a seven-day outlook.
+
+In the US, a banner shows the most serious active National Weather Service
+alert. It stays visible until its scheduled end time, even if the
+card can’t refresh. If another alert is still active, it takes the banner’s
+place.
 
 ## Configure
 
@@ -20,7 +24,7 @@ more detail.
 Your location choice sets the unit automatically (US → °F, elsewhere → °C),
 and the °F/°C toggle overrides it.
 
-One location drives all three weather cards — this one,
+The same location applies to Weather,
 [Air & Sky](/docs/widgets/weather-air/air-and-sky/) and
 [Surf](/docs/widgets/weather-air/surf/).
 

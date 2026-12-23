@@ -1,40 +1,35 @@
 ---
 title: Markets
-description: "Dow, Nasdaq and S&P by default, plus any tickers you add — each with a sparkline and today's change."
+description: "Follow the Dow, Nasdaq and S&P 500 or build a list of up to 20 tickers."
 ---
 
-The Dow, Nasdaq and S&P out of the box, plus any tickers you add — each with
-a small sparkline and today's change. The card shows as many as fit at its
-size and counts the rest in its corner. At its smallest size (3 wide, 2 tall)
-the card leaves out the sparklines so the ticker names fit.
+Markets starts with the Dow Jones Industrial Average, Nasdaq Composite
+and S&P 500. Each row shows a price and today's change. The smallest
+card (3 × 2) leaves out the small price charts to make room for names.
 
-**Tap the card** for the full ticker wall — every symbol you follow on one
-screen.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/markets.webp" width="600" height="319" alt="Dow Jones, Nasdaq and S&amp;P 500 prices with sparklines, one gain in green and two losses in red.">
+  <figcaption>4 × 3 card · Sample data <a href="/docs/widget-examples/markets.webp">View larger</a></figcaption>
+</figure>
+
+**Tap the card** to see every ticker you follow on one screen.
 
 ## When markets close
 
-The time in the card's header ("as of 11:41 AM") is when the card last got
-quotes for the markets that are open. Quotes from closed markets don't count
-toward it. A market reads as closed from about 15 minutes after its closing
-trade until its next open; crypto and other round-the-clock instruments count
-as open whenever they trade.
+The **as of** time reflects the latest quotes from open markets.
+About 15 minutes after a market closes, its tickers count as closed
+until it reopens.
 
-When some of your tickers are closed and others are still trading, each
-closed one shows **CLOSED** under its change. At the card's shortest size,
-where each ticker sits on one line, there is no room for the label, and the
-header time is the only sign.
-
-When every ticker you follow is closed, as over a weekend, the header says
-**Closed** instead of a time and the rows carry no label.
-
-The ticker wall behind the tap uses the same header. When some tickers are
-closed and others are still trading, each closed tile shows **CLOSED** at the
-right end of its bottom line, after the company name (or, on an index tile,
-the index symbol). The tiles are labelled even when the card itself is at its
-shortest size. When every ticker is closed, the tiles carry no label.
+- When some markets are closed, **CLOSED** appears beside those tickers.
+  If the card is too short to show the labels, tap it to check each ticker.
+- When all markets are closed, the heading reads **Closed** and individual
+  labels disappear.
 
 ## Configure
 
-**Settings → Markets.** Add and remove tickers, up to 20 — index symbols
-start with `^` (like `^DJI`), and unknown symbols are rejected as you type.
-The three defaults are removable like anything else.
+Open **Settings → Markets → Markets**. Enter a symbol and tap **Add** to
+check it. Index symbols start with `^`, as in `^DJI`. You can follow up
+to 20 symbols, including the defaults.
+
+Remove tickers you don't need. Drag a ticker by its arrows to change
+the order. The first tickers in the list appear first on the card.

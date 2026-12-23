@@ -1,17 +1,20 @@
 ---
 title: My Teams
-description: "One glanceable row per followed team: the live score, the final, or the next game."
+description: "Follow live scores, results and upcoming games for up to six teams."
 ---
 
-One row per team you follow: the live score while they're playing, the final
-when they're done, or the next game with the last result — whichever is true
-right now.
+Each team has a row showing its live score, final result or next game.
+Games in progress move to the top and have a red dot.
 
-A red dot marks a game in progress, and live games move to the top of the
-card. If a score can't be updated, the last one stays: the card dims and shows the
-time it is from, and the dot goes away after five minutes.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/sports.webp" width="600" height="319" alt="My Teams shows the Mets playing live above a scheduled Knicks game and a final Jets score.">
+  <figcaption>4 × 3 card · Sample data <a href="/docs/widget-examples/sports.webp">View larger</a></figcaption>
+</figure>
 
-**Tap the card** for the full board across all your teams.
+If an update fails, the card dims and shows the time of the last score.
+The live indicator disappears after five minutes.
+
+**Tap the card** to see all your teams full screen.
 
 ## Configure
 

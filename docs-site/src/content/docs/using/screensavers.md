@@ -5,50 +5,41 @@ description: "Slideshows, three clock faces, and an info strip with your weather
 
 ![The art screensaver: a full-screen painting with a slim clock and temperature band](../../../assets/art-screensaver.jpeg)
 
-**Settings → Screensaver** picks what fills the screen when the dashboard
-rests. When it appears is decided separately, under
-[Display modes](/docs/using/display-modes/).
+Open **Settings → Screensaver** and tap **Preview** beside an option.
+Tap the preview to close it. Select the option you want and tap **Save**.
+
+To choose when it appears, open [Settings → Display](/docs/using/display-modes/).
+Choose **Always dashboard** to turn the screensaver off.
 
 ## Screensaver options
 
 **Slideshows**
 
-- **Art** — a rotating public-domain artwork from major museum collections.
-- **Landscapes** — a curated folder of landscape photography.
-- **Your photos** — either photo widget's album ([iCloud](/docs/widgets/images/icloud-photos/)
-  or [Google Drive](/docs/widgets/images/gdrive-photos/)).
+- **Art slideshow** rotates through public-domain artwork from museum collections.
+- **Landscapes** shows a collection of landscape photographs.
+- **[iCloud Photos](/docs/widgets/images/icloud-photos/)** and **[GDrive Photos](/docs/widgets/images/gdrive-photos/)** use the album or folder you set up for that widget.
 
 **Clock faces**
 
-- **Big clock** — a giant time and date.
-- **World clocks** — an analog dial for each of your World Clock cities,
-  night-time cities dimmed.
-- **Clock + world times** — a big clock with a row of city times beneath.
-
-Every option has a full-screen **Preview** — tap anywhere to exit it.
-
-There is no "Off" here: a board that should never show a screensaver sets
-[Display mode](/docs/using/display-modes/) to **Always dashboard** instead.
+- **Big clock** shows the time and date.
+- **World clocks** shows an analog dial for each of your [World Clock cities](/docs/widgets/reference/world-clock/). Dials dim at night in each city.
+- **Clock + world times** shows the local time above a row of up to nine cities outside your time zone.
 
 ## Three toggles
 
-| Toggle | What it does |
-| --- | --- |
-| **Info strip** | A slim band along the bottom: current weather and your next departures, plus the time (12- or 24-hour, as set in Settings) when a slideshow is showing. When the board cannot refresh the weather or a train line, that part leaves the strip until it updates again |
-| **Hour markers** | Tick marks on the clock faces |
-| **Backdrop image** | A curated photo behind a clock face — one per day |
+- **Show the info strip** adds weather and upcoming departures along the bottom. During slideshows it also shows the time. If a source stops updating, its readings disappear until it recovers.
+- **Hour markers** adds tick marks to the **World clocks** dials.
+- **Backdrop image** adds a daily photograph behind any of the three clock faces.
+
+Swipe left or right to browse a slideshow or change the clock's backdrop.
 
 ## Fallback behavior
 
-If a photo album or Landscapes cannot be reached, or none of its photos will
-load, the screensaver falls back to Art, and failing that to the Big clock.
-If no picture has loaded within ten seconds, the Big clock shows while the
-screensaver keeps trying. It tries the album again every five minutes and
-switches back once a photo from it loads. A photo that fails to load during a
-slideshow is skipped, and the one on screen stays up. The screen never goes
-blank.
+If a slideshow can't load an image within ten seconds, the board shows
+**Big clock** while it keeps trying. If your album or Landscapes is
+unavailable, the board tries **Art slideshow** and checks the original
+source again every five minutes.
 
-If the day's backdrop photo will not load, the clock shows without one and
-tries again five minutes later.
-
-Clocks repaint once per minute, aligned to the minute boundary.
+If a single photo fails, the previous image stays on screen. If a clock
+backdrop fails, the clock stays visible and the board tries the image
+again in five minutes.

@@ -15,7 +15,12 @@ topic is on to start. The card rotates through the selected topics, moving to
 the next one every 30 minutes. With no topic selected, it shows the newest
 chart overall.
 
-The topics are:
+<figure class="widget-example widget-example--panel" data-pagefind-ignore>
+  <img src="/docs/widget-examples/chart.webp" width="1120" height="424" alt="The topic switches in Chart of the Day settings, with all sixteen topics selected.">
+  <figcaption>Settings · Chart topics <a href="/docs/widget-examples/chart.webp">View larger</a></figcaption>
+</figure>
+
+You can choose from 16 topics.
 
 - Artificial Intelligence
 - Consumer Goods
@@ -37,4 +42,5 @@ The topics are:
 When a selected topic has no recent chart, the card shows the newest chart
 overall instead.
 
-A hide-politics filter is on by default; turn it off if you want everything.
+The politics filter is on by default. If every available chart matches
+the filter, the card still shows the newest chart.

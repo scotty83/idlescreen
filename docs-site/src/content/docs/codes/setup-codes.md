@@ -1,40 +1,37 @@
 ---
 title: Setup codes explained
-description: The six-character codes that move a configuration from your phone or desktop onto the board.
+description: Generate a six-character code to transfer a dashboard, photo album or video stream to a board.
 ---
 
-A setup code moves a configuration built on your phone or desktop onto the
-board: six characters, entered once. Because the board has no login, a code is
-the only mechanism for moving configuration onto it.
+A setup code transfers settings to a board without signing in. For a backup
+you can use later, [save the setup link](/docs/codes/back-up-your-board/).
 
 ## The rules
 
-- A code is valid for **one hour** and can be used **once**.
-- If a code expires, generate a new one — the configuration you built is
-  retained.
-- Entering a code changes **only what the code carries** (see below).
-- A code entered in the wrong section is not wasted: the board names the
-  section that takes it, and you can enter the same code there.
+- Each code works once and expires after **one hour**. Generate a separate code for each board.
+- Keep the setup page open until you finish. If the code expires, you can request a new one there.
+- If the board directs you to a different Settings section, enter the same code there on the same board before leaving the page.
 
 ## Where codes come from
 
-| Page | What its code carries |
+| Setup page | What changes when you save |
 | --- | --- |
-| **idlescreen.app/setup** | The whole dashboard — widgets, layout, locations, everything |
-| **idlescreen.app/photo-setup** | Only the photo slideshows — [iCloud](/docs/widgets/images/icloud-photos/), [Google Drive](/docs/widgets/images/gdrive-photos/), or both |
-| **idlescreen.app/video-setup** | Only the [Live Video](/docs/widgets/images/live-video/) stream |
+| [Dashboard setup](https://idlescreen.app/setup) | Replaces your dashboard, including the layout, widgets and settings |
+| [Photo setup](https://idlescreen.app/photo-setup) | Updates the [iCloud album](/docs/widgets/images/icloud-photos/), [Google Drive folder](/docs/widgets/images/gdrive-photos/) or both |
+| [Video setup](https://idlescreen.app/video-setup) | Updates the [Live Video](/docs/widgets/images/live-video/) stream on beta boards |
 
-Entering a photo or video code changes only that part of the configuration
-and leaves the rest of the dashboard unchanged.
+Photo and video codes leave the rest of your dashboard unchanged. If the
+card isn't on the dashboard yet, [add it in Edit mode](/docs/using/edit-your-layout/).
 
 ## Where codes go in
 
-- On a fresh board: the welcome screen's **I have a setup code** button.
-- On a configured board:
-  <span class="glyph glyph--gear" aria-hidden="true"></span> gear →
-  **Setup code**.
+On the welcome screen, tap **I have a setup code**. On a board that already
+shows a dashboard, tap the <span class="glyph glyph--gear" aria-hidden="true"></span>
+gear and choose **Setup code**. Enter all six characters, review the changes
+and tap **Save**.
 
 ## Retrieving a configuration
 
-The same Setup code section can also hand the board's current configuration
-back to a phone — see [Back up your board](/docs/codes/back-up-your-board/).
+To copy your dashboard to another board, choose **Settings → Setup code →
+Get a code for this board**. Enter the code on the second board and tap
+**Save**. To keep a copy for later, [back up your board](/docs/codes/back-up-your-board/).

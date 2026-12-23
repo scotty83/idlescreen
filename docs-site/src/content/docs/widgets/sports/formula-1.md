@@ -1,16 +1,20 @@
 ---
 title: Formula 1
-description: "The next Grand Prix, the last podium, and both championships — with a full season view behind a tap."
+description: "Check the next Grand Prix, recent results and the championship standings."
 ---
 
-The next Grand Prix, the last race's podium, and the driver and constructor
-standings — with team-color dots and driver flags. The layout adapts to the
-card's size.
+Formula 1 shows the next Grand Prix, the previous race's podium and the
+driver and constructor standings. A larger card shows more detail.
 
-**Tap the card** for the season view, three pillars side by side: the next
-race with its whole weekend schedule, a circuit map and a countdown ("Lights
-out in 6 days"); the last race in full — every classified finisher, grid
-positions, gaps, retirements, fastest lap; and both championship tables.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/f1.webp" width="600" height="545" alt="The next Grand Prix and last podium above side-by-side driver and constructor standings.">
+  <figcaption>4 × 5 card · Sample data <a href="/docs/widget-examples/f1.webp">View larger</a></figcaption>
+</figure>
+
+**Tap the card** for the season view. It includes the race weekend
+schedule, circuit map and countdown, the previous race's results and both
+championship tables. The results include starting positions, gaps,
+retirements and the fastest lap.
 
 ## Configure
 

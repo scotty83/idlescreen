@@ -3,17 +3,19 @@ title: Amtrak
 description: "Departures from Moynihan Train Hall, filtered to trains that stop at your destination, with the arrival time there."
 ---
 
-Amtrak departures from **Moynihan Train Hall / New York Penn**: minutes to
-departure, route, train number, departure time, and track number when one is
-assigned. A train running 5 or more minutes late also shows how late, for
-example "5 min late".
+See trains from **Moynihan Train Hall at New York Penn Station** that
+stop at your chosen destination. Each row shows the route, train number,
+minutes to departure and arrival time at your stop. Track numbers appear
+when assigned. Delays of five minutes or more appear beside the train.
+
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/amtrak.webp" width="600" height="432" alt="Amtrak departures to Philadelphia with an alert, minutes until departure, arrival times and a track assignment.">
+  <figcaption>4 × 4 card · Sample data <a href="/docs/widget-examples/amtrak.webp">View larger</a></figcaption>
+</figure>
 
 On a narrow card (four columns wide or less), each train shows its route and
 number without the departure time, for example "Acela 2151 · 5 min late".
 Wider cards and the full board show the departure time too.
-
-The card is filtered to your trip: it shows only trains that stop at your
-chosen destination, with the arrival time there.
 
 Amtrak service alerts appear as a banner above the trains. If the alerts can't
 be refreshed for more than 30 minutes, the banner is removed rather than left
@@ -28,5 +30,6 @@ back.
 
 ## Configure
 
-**Settings → Amtrak.** Pick your destination — it's required, named in the
-card's corner, and the card prompts until you choose. Alerts can be toggled.
+Open **Settings → Commute → Amtrak** and choose a destination.
+Until you do, the card shows a setup prompt. You can turn service
+alerts on or off here.

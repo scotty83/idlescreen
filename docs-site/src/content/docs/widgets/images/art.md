@@ -1,20 +1,21 @@
 ---
 title: Art slideshow
-description: "A rotating public-domain artwork from major museum collections — and the default screensaver."
+description: "Show a rotating selection of museum artwork on the dashboard or screensaver."
 ---
 
-A rotating artwork from the public-domain collections of the Metropolitan
-Museum of Art, the Art Institute of Chicago and the Cleveland Museum of Art.
-Images cross-fade gently; nothing half-loaded ever reaches the screen.
+Art rotates through public-domain works from the Metropolitan Museum of
+Art, the Art Institute of Chicago and the Cleveland Museum of Art.
 
-**Tap the card** to view the artwork full screen, and swipe there to browse.
-The full-screen view stays until tapped — the picture viewer has no idle
-timeout.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/art.webp" width="600" height="432" alt="The Art card showing Wheat Field with Cypresses by Vincent van Gogh, dated 1889.">
+  <figcaption>4 × 4 card · The Met <a href="/docs/widget-examples/art.webp">View larger</a></figcaption>
+</figure>
 
-This rotation is also the default
-[screensaver](/docs/using/screensavers/) source.
+**Tap the card** to see the artwork full screen. Swipe to browse and tap
+to close the viewer. Art is also the default [slideshow](/docs/using/screensavers/).
 
 ## Configure
 
-**Settings → Art.** The rotation interval, and optionally which collections
-to draw from.
+Open **Settings → Images → Art**. Choose how often the artwork changes
+and select the collections you want. Leave all collections unselected
+to include them all.

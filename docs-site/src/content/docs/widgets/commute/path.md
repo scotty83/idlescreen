@@ -1,19 +1,23 @@
 ---
 title: PATH
-description: "Next PATH trains at your station as colored line dots and minutes — one direction or both."
+description: "See how many minutes remain until the next PATH trains at your station."
 ---
 
-The next PATH trains at one station, each as its line's colored dots with the
-minutes until it leaves. Show one direction or both.
+The PATH card shows the minutes until each train leaves your station.
+Colored dots identify the lines. You can show one direction or both.
+
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/path.webp" width="445" height="206" alt="PATH trains leaving 33rd Street for Journal Square in three minutes and Hoboken in nine minutes.">
+  <figcaption>3 × 2 card · Sample data <a href="/docs/widget-examples/path.webp">View larger</a></figcaption>
+</figure>
 
 The minutes count down between refreshes. If the card can't refresh, or PATH
 stops updating its train times, it dims and keeps counting from each train's
 departure time, removing trains that have left. When none are left, it shows
 **No current times** until the data comes back.
 
-This card does not expand — everything it has is on the card.
+PATH shows departures on the dashboard and doesn't open full screen.
 
 ## Configure
 
-**Settings → PATH.** Pick your station (named in the card's corner) and
-direction.
+Open **Settings → Commute → PATH** and choose your station and direction.

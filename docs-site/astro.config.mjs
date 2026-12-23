@@ -29,7 +29,7 @@ export default defineConfig({
       ],
       lastUpdated: true,
       sidebar: [
-        { label: 'About the app', slug: 'index' },
+        { label: 'Docs home', slug: 'index' },
         {
           label: 'Getting it on the board',
           items: [

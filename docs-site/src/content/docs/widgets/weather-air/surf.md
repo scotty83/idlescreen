@@ -3,24 +3,23 @@ title: Surf
 description: "Wave height and period, swell direction, water temperature, and whether the wind is onshore or offshore."
 ---
 
-Wave height and period, the swell's direction, the water temperature, and
-whether the wind is blowing onshore, offshore or cross-shore — over an hourly
-chart of how the day builds.
+The hourly chart shows how wave height changes through the day. Check
+the wave period, swell direction, water temperature and whether the wind
+is blowing onshore, offshore or across the shore.
 
-**Tap the card** for the 48-hour picture: the groundswell separated from the
-local wind chop, the week's peaks, and the water paired with the air
-temperature.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/surf.webp" width="600" height="432" alt="A rising wave height forecast for Long Beach, with swell direction, water temperature and wind.">
+  <figcaption>4 × 4 card · Sample data <a href="/docs/widget-examples/surf.webp">View larger</a></figcaption>
+</figure>
 
-The data is a forecast model, not a buoy — the card notes how far offshore
-the model's nearest point sits, and occasionally a spot reports one value
-without another. That reflects the model's data, not an error.
+**Tap the card** for a 48-hour forecast. Compare groundswell with local
+wind waves, see the week's peaks and check air and water temperatures
+side by side.
+
+Surf uses a forecast model. The card shows how far offshore the nearest
+forecast point is. Some locations have only partial readings.
 
 ## Configure
 
-Nothing to set — it follows your
-[Weather location](/docs/widgets/weather-air/weather/).
-
-:::note[Availability]
-Surf is only offered where there is open water near your weather location. If
-your location is inland, the card doesn't appear in the tray.
-:::
+Surf uses your [Weather location](/docs/widgets/weather-air/weather/).
+It appears in the editor only when there's open water nearby.

@@ -10,7 +10,7 @@ const { hasSidebar, entry } = Astro.locals.starlightRoute;
 <Fragment set:html={navigation('docs', { sidebar: hasSidebar })} />
 <div class="docs-tools">
   <a href="/docs/">Docs</a>
-  <span class="docs-title">{entry.data.title}</span>
+  {Astro.url.pathname !== '/docs/' && <span class="docs-title">{entry.data.title}</span>}
   <Search />
   <div class="sl-hidden md:sl-flex docs-options"><SocialIcons /><ThemeSelect /></div>
 </div>

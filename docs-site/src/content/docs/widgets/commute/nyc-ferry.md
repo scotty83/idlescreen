@@ -6,6 +6,11 @@ description: "Next ferry departures from your landing, with each route's name an
 The next NYC Ferry departures from one landing, with each sailing's route name
 and color.
 
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/ferry.webp" width="600" height="319" alt="Departures from East 34th Street with colored route markers, destinations and sailing times.">
+  <figcaption>4 × 3 card · Sample data <a href="/docs/widget-examples/ferry.webp">View larger</a></figcaption>
+</figure>
+
 Times come from NYC Ferry's schedule, adjusted by the live delays its boats
 report. A sailing too far ahead to have a live report yet (usually more than
 about 40 minutes away) shows its scheduled time. The card lists sailings up to about
@@ -24,4 +29,5 @@ left, it shows **No current times** until the data comes back.
 
 ## Configure
 
-**Settings → NYC Ferry.** Pick your landing — it's named in the card's corner.
+Open **Settings → Commute → NYC Ferry** and choose a landing. Its name
+appears in the corner of the card.

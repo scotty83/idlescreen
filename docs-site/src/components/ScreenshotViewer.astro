@@ -1,0 +1,107 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+---
+<dialog id="screenshot-viewer" aria-label="Screenshot" data-pagefind-ignore>
+  <div class="viewer-controls">
+    <button type="button" class="zoom">Actual size</button>
+    <form method="dialog">
+      <button aria-label="Close screenshot" autofocus><Icon name="close" size="1.4rem" /></button>
+    </form>
+  </div>
+  <div class="viewer-canvas" tabindex="0" role="region" aria-label="Image"></div>
+</dialog>
+
+<script>
+  const viewer = document.querySelector<HTMLDialogElement>('#screenshot-viewer');
+  if (viewer?.showModal) {
+    const canvas = viewer.querySelector<HTMLElement>('.viewer-canvas')!;
+    const zoom = viewer.querySelector<HTMLButtonElement>('.zoom')!;
+    function resize(full: boolean) {
+      canvas.classList.toggle('actual-size', full);
+      zoom.textContent = full ? 'Fit to screen' : 'Actual size';
+      canvas.scrollTo(0, 0);
+    }
+    // Widget examples already link to their full-size captures. Give the
+    // editor and screensaver images in Markdown the same viewing controls.
+    const image = new Image();
+    function updateZoom() {
+      zoom.hidden = image.naturalWidth <= canvas.clientWidth &&
+        image.naturalHeight <= canvas.clientHeight;
+      if (zoom.hidden) resize(false);
+    }
+    image.addEventListener('load', updateZoom);
+    new ResizeObserver(updateZoom).observe(canvas);
+    document.querySelectorAll<HTMLImageElement>('.sl-markdown-content img').forEach(original => {
+      if (original.closest('a')) return;
+      let link = original.closest('.widget-example')?.querySelector('a');
+      if (!link) {
+        link = document.createElement('a');
+        link.href = original.src;
+        link.className = 'docs-enlarge';
+        original.replaceWith(link);
+        link.append(original);
+      }
+      link.setAttribute('aria-haspopup', 'dialog');
+      link.addEventListener('click', event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        image.alt = original.alt;
+        image.src = link.href;
+        canvas.append(image);
+        viewer.showModal();
+        resize(false);
+        updateZoom();
+      });
+    });
+    zoom.addEventListener('click', () => resize(!canvas.classList.contains('actual-size')));
+    viewer.addEventListener('click', event => {
+      if (event.target === viewer || event.target === canvas) viewer.close();
+    });
+  }
+</script>
+
+<style>
+  :global(.docs-enlarge) { display: block; cursor: zoom-in; }
+  :global(body:has(#screenshot-viewer[open])) { overflow: hidden; }
+  dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    border: 0;
+    padding: 0;
+    background: none;
+    width: 96vw;
+    height: 95dvh;
+    max-width: none;
+    max-height: none;
+  }
+  dialog::backdrop { background: rgb(0 0 0 / 92%); }
+  .viewer-controls { display: flex; justify-content: end; gap: .75rem; padding: .25rem; }
+  button {
+    height: 44px;
+    min-width: 44px;
+    font: 600 .9375rem var(--sl-font);
+    color: white;
+    background: #242424;
+    border: 1px solid #55585f;
+    border-radius: 2rem;
+    cursor: pointer;
+  }
+  .zoom { padding-inline: 1rem; }
+  button:hover { border-color: #64b4fa; }
+  button svg { display: block; margin: auto; }
+  .viewer-canvas {
+    display: flex;
+    overflow: auto;
+    overscroll-behavior: contain;
+    height: calc(100% - 44px - .5rem);
+  }
+  .viewer-canvas :global(img) {
+    margin: auto;
+    flex: none;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .actual-size :global(img) { max-width: none; max-height: none; }
+</style>

@@ -1,9 +1,20 @@
 ---
 import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
+import { Icon } from '@astrojs/starlight/components';
+import DashboardGrid from './DashboardGrid.astro';
+import ScreenshotViewer from './ScreenshotViewer.astro';
+const home = Astro.url.pathname === '/docs/';
 const widget = Astro.url.pathname.startsWith('/docs/widgets/');
 ---
-{widget && <a href="/widgets" class="all-widgets">← All widgets</a>}
-<PageTitle />
+{widget && <a href="/widgets" class="all-widgets"><Icon name="left-arrow" /> All widgets</a>}
+{home ? (
+  <div class="docs-intro">
+    <DashboardGrid />
+    <PageTitle />
+    <p>Turn the idle screen of your Cisco Board Pro or Desk Pro into a personal dashboard. No account required.</p>
+  </div>
+) : <PageTitle />}
+{!home && <ScreenshotViewer />}
 <script>
   import { guideAliases } from '../../../site/js/navigation.js';
 

@@ -1,16 +1,20 @@
 ---
 title: TfL Status
-description: "London line status — Tube, Elizabeth line, DLR and Overground — with the reason behind any disruption a tap away."
+description: "Check the status of London transport lines and see the reasons for disruptions."
 ---
 
-The London counterpart to [NYC Subway](/docs/widgets/commute/subway/): each
-line you pick as a colored dot with **Good Service** or its current
-disruption, covering the Tube, the Elizabeth line, the DLR and the
-Overground.
+Track the Tube, Elizabeth line, DLR and London Overground. Each line
+shows **Good Service** or its current disruption.
 
-**Tap the card** for the full status board: disrupted lines first, each with
-its complete reason, and every line running normally listed beneath.
+<figure class="widget-example" data-pagefind-ignore>
+  <img src="/docs/widget-examples/tfl.webp" width="445" height="206" alt="TfL Status shows a partial closure on the District line above good service on the Central line.">
+  <figcaption>3 × 2 card · Sample data <a href="/docs/widget-examples/tfl.webp">View larger</a></figcaption>
+</figure>
+
+**Tap the card** for details. Disrupted lines appear first, followed
+by lines running normally.
 
 ## Configure
 
-**Settings → TfL Status.** Toggle lines on and off, grouped by mode.
+Open **Settings → Commute → TfL Status** and select the lines you use.
+Lines are grouped by mode of transport.
