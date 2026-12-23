@@ -19,5 +19,5 @@ const guideIds = new Set([
 ]);
 
 export function guideBookmark({ hash, search }) {
-  return guideIds.has(hash.slice(1)) ? 'info.html' + search + hash : null;
+  return guideIds.has(hash.slice(1)) ? 'widgets' + search + hash : null;
 }

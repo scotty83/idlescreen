@@ -5,7 +5,7 @@
 <html lang="en" style="background:#000">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Terms · idlescreen</title>
 <meta name="description" content="The short, honest version: what idlescreen promises, what it does not, what it runs on, and what it counts.">
@@ -19,15 +19,14 @@
      spacing reads as a different product's terms; this one is the same
      document in a plainer mood, so it borrows the row rhythm the widget list
      and the changelog already use and adds nothing but a container. -->
-<link rel="stylesheet" href="css/info.css">
+<link rel="stylesheet" href="css/info.css?v=orbit-1">
 </head>
 <body>
 
 <!-- No scroll-spy, no lightbox, no changelog fetch — so no script at all, and
      the rail carries one link instead of pills. `info.html` (not `/` or
      `/info`) because this page is served from BOTH origins: on idlescreen.io the
-     guide is the root and on idlescreen.app it is /info, and the relative
-     filename is the one form that resolves on each. -->
+     guide also has /widgets, while the board app keeps /info. -->
 <nav class="nav">
   <div class="nav__inner">
     <a class="nav__brand" href="info.html"><svg class="nav__mark" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><rect x="0.5" y="3.5" width="15" height="9" rx="2" fill="#0d1218" stroke="rgba(255,255,255,.16)"/><rect x="2.5" y="5.5" width="6" height="5" rx="1" fill="#64b4fa"/><rect x="10" y="5.5" width="3.5" height="5" rx="1" fill="rgba(100,180,250,.30)"/></svg><span class="imark"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></a>

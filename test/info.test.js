@@ -1,28 +1,18 @@
 /**
  * @vitest-environment happy-dom
  */
-// The /info scroll-spy. happy-dom lays nothing out, so the page's geometry is
-// scripted: every section keeps a document-space top and the viewport reports
-// where it currently is, which is exactly the input syncNav reads.
 import { describe, it, expect, vi } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
-const SECTIONS = ['yours', 'commute', 'screensavers', 'whatsnew'];
-const TOP = { yours: 800, commute: 2000, screensavers: 4200, whatsnew: 5400 };
-
-// A 1440-tall viewport on a 6000-tall page: the real 2560x1440 case, where the
-// last section is shorter than the screen.
-const view = { scrollY: 0, innerHeight: 1440, scrollHeight: 6000 };
-
-document.body.innerHTML = `
-  <nav class="nav"><div class="nav__inner">
-    ${SECTIONS.map((id) => `<a class="nav__link" href="#${id}">${id}</a>`).join('')}
-  </div></nav>
-  <h1 class="hero__title"><span class="imark imark--led"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></h1>
-  ${SECTIONS.map((id) => `<section id="${id}" data-nav-section="${id}"></section>`).join('')}
-`;
-for (const el of document.querySelectorAll('[data-nav-section]')) {
-  el.getBoundingClientRect = () => ({ top: TOP[el.dataset.navSection] - view.scrollY });
-}
+const html = await readFile(resolve(process.cwd(), 'site/info.html'), 'utf8');
+document.body.innerHTML = html.split('<body id="top" class="guide">')[1].split('<script')[0];
+vi.stubGlobal('fetch', vi.fn(async () => ({
+  ok: true,
+  json: async () => Array.from({ length: 4 }, (_, i) => ({
+    date: 'December ' + (20 - i), items: [{ lead: 'Change', text: 'Details' }],
+  })),
+})));
 
 // ---------- the power tittle's two measurements ----------
 // The probe reads two things a layout-less DOM cannot produce: where the line's
@@ -30,7 +20,7 @@ for (const el of document.querySelectorAll('[data-nav-section]')) {
 // word, whose own rect width is the em ruler) and an ink-scan of the rendered
 // "i" on a canvas. Both are scripted here, the same way the spy's geometry
 // above is.
-const idleEl = document.querySelector('.hero__title .imark__idle');
+const idleEl = document.querySelector('.signature .imark__idle');
 const IDLE_FS = parseFloat(getComputedStyle(idleEl).fontSize) || 16;
 // 0.9219em is the generic-sans figure from the mockup round: a real value from
 // a real face, so the assertions read as a face rather than as a magic number.
@@ -75,68 +65,85 @@ document.createElement('canvas').constructor.prototype.getContext = () => canvas
 let fontsLanded;
 const fontsReady = new Promise((resolve) => { fontsLanded = resolve; });
 Object.defineProperty(document, 'fonts', { configurable: true, value: { ready: fontsReady } });
-Object.defineProperty(window, 'scrollY', { configurable: true, get: () => view.scrollY });
-Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => view.innerHeight });
-Object.defineProperty(document.documentElement, 'scrollHeight', {
-  configurable: true,
-  get: () => view.scrollHeight,
-});
-Element.prototype.scrollIntoView ??= () => {};
-// Run the spy's frame inline. The handle must be 0: syncNav stores whatever
-// this returns as its "a frame is already queued" flag, and a synchronous
-// callback clears that flag BEFORE the assignment lands.
-vi.stubGlobal('requestAnimationFrame', (cb) => { cb(); return 0; });
+await import('../site/js/info.js');
 
-await import('../site/js/info.js'); // module-scoped: reads the DOM built above
+describe('Widget guide', () => {
+  const search = document.querySelector('input[type="search"]');
+  const select = document.querySelector('select');
+  const results = () => [...document.querySelectorAll('.category:not([hidden]) .entry:not([hidden]) strong')]
+    .map(el => el.textContent);
+  function find(query) {
+    search.value = query;
+    search.dispatchEvent(new Event('input'));
+  }
 
-const navInner = document.querySelector('.nav__inner');
-const scrollTo = (y) => {
-  view.scrollY = y;
-  window.dispatchEvent(new Event('scroll'));
-};
-const active = () => document.querySelector('.nav__link.is-active')?.getAttribute('href')?.slice(1) ?? '';
-
-describe('/info scroll-spy', () => {
-  it('lights the section whose top has passed the nav offset', () => {
-    scrollTo(2500);
-    expect(active()).toBe('commute');
+  it('searches widget labels, descriptions and group names across the directory', () => {
+    find('  GoOgle    drive ');
+    expect(results()).toEqual(['GDrive Photos']);
+    find('grand-central');
+    expect(results()).toEqual(['LIRR (Penn Station)', 'Metro-North (Grand Central)']);
+    find('weather & air');
+    expect(results()).toEqual(['Weather', 'Air & Sky', 'Surf']);
+    expect(document.querySelector('.popular').hidden).toBe(true);
+    expect(document.querySelector('.matches').textContent).toContain('3 widgets');
+    find('');
   });
 
-  it('lights the LAST section once the page bottoms out', () => {
-    // The bug: at the very end of a tall viewport the last section's heading is
-    // on screen but still 840px down, so the offset math never reaches it and
-    // "Screensavers" stayed lit while the reader looked at "What's new".
-    scrollTo(view.scrollHeight - view.innerHeight);
-    expect(active()).toBe('whatsnew');
+  it('keeps desktop, mobile and the URL in sync when filtering', () => {
+    find('news');
+    const matches = results();
+    document.querySelector('.groups a[href="#sports"]').click();
+    expect(location.hash).toBe('#sports');
+    expect(select.value).toBe('#sports');
+    expect(results()).toEqual(['Sports News']);
+    select.value = '#markets';
+    select.dispatchEvent(new Event('change'));
+    expect(document.querySelector('.groups a[aria-current]').hash).toBe('#markets');
+    expect(results()).toEqual(['Markets News']);
+    document.querySelector('.groups a[href="#widgets"]').click();
+    expect(search.value).toBe('news');
+    expect(results()).toEqual(matches);
+    expect(document.querySelector('.groups a[href="#widgets"] .count').textContent).toBe(String(matches.length));
+    document.querySelector('.nav a[href="#widgets"]').click();
+    expect(search.value).toBe('');
+    expect(document.querySelector('.popular').hidden).toBe(false);
   });
 
-  it('holds the last section through the slack at the very end', () => {
-    scrollTo(view.scrollHeight - view.innerHeight - 3); // a fractional-pixel zoom
-    expect(active()).toBe('whatsnew');
+  it('offers a way out of an empty result and puts focus back in search', () => {
+    find('<no matches>');
+    expect(results()).toEqual([]);
+    const reset = document.querySelector('.reset');
+    expect(reset.hidden).toBe(false);
+    reset.click();
+    expect(document.activeElement).toBe(search);
+    expect(reset.hidden).toBe(true);
+    expect(results().length).toEqual(document.querySelectorAll('.entry').length);
   });
 
-  it('goes back to the first pill at the top, and sends the rail home with it', () => {
-    scrollTo(3000);
-    navInner.scrollLeft = 120; // the reader dragged the pill row while scrolling
-    scrollTo(0);
-    expect(active()).toBe('yours');
-    expect(navInner.scrollLeft).toBe(0);
+  it('uses the legacy Daily bookmark on history navigation', () => {
+    history.pushState(null, '', '#extras');
+    window.dispatchEvent(new Event('popstate'));
+    expect(select.value).toBe('#extras');
+    expect(results()).toContain('Word of the Day');
+    expect(results()).not.toContain('Markets');
   });
 
-  it('keeps the first pill on a page short enough to be top and bottom at once', () => {
-    const tall = view.scrollHeight;
-    view.scrollHeight = view.innerHeight; // nothing to scroll
-    try {
-      scrollTo(0);
-      expect(active()).toBe('yours');
-    } finally {
-      view.scrollHeight = tall;
-    }
+  it('loads the shared changelog and expands earlier updates', async () => {
+    await vi.waitFor(() => expect(document.querySelector('.log__toggle')).toBeTruthy());
+    expect(fetch).toHaveBeenCalledWith('data/changelog.json');
+    const toggle = document.querySelector('.log__toggle');
+    const more = document.querySelector('.log__more');
+    expect(more.hidden).toBe(true);
+    toggle.click();
+    expect(more.hidden).toBe(false);
+    expect(more.textContent).toContain('December 17');
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 });
 
 describe('/info places the power tittle off the face it actually rendered', () => {
-  const h1 = document.querySelector('.hero__title');
+  const h1 = document.querySelector('.signature');
   const varsOf = () => ['--im-base', '--im-tx', '--im-ty', '--im-tb', '--im-st', '--im-td', '--im-sx']
     .map((k) => h1.style.getPropertyValue(k));
 
@@ -197,17 +204,12 @@ describe('/info places the power tittle off the face it actually rendered', () =
     // If it ever survived a run, the page would ship a stray element inside the
     // wordmark, and the one thing this construction exists to protect is that
     // the DOM keeps the plain word.
-    const mark = document.querySelector('.hero__title .imark--led');
+    const mark = document.querySelector('.signature .imark--led');
     expect(mark.textContent).toBe('idlescreen');
     expect(mark.querySelectorAll('span').length).toBe(2);
   });
 });
 
-// The guide is the one page a stranger reads first, so the brand it prints is
-// worth a guard. Source text, not a DOM: the point is what ships on disk.
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-const html = await readFile(resolve(process.cwd(), 'site/info.html'), 'utf8');
 const css = await readFile(resolve(process.cwd(), 'site/css/info.css'), 'utf8');
 const shell = await readFile(resolve(process.cwd(), 'site/css/main.css'), 'utf8');
 const macro = await readFile(resolve(process.cwd(), 'macro/Dashboard.js'), 'utf8');
@@ -224,10 +226,7 @@ const probeJs = await readFile(resolve(process.cwd(), 'site/js/tittle-probe.js')
 
 describe('/info wears the brand', () => {
   it('is titled for the product, and never title-cases it', () => {
-    // The tab carries the tagline, not "Widget Guide": the page is the
-    // product's front door now, and this string is also what search results
-    // and link previews show (Sean's call, 2026-08-18).
-    expect(html).toContain('<title>idlescreen · A dashboard for your idle screen</title>');
+    expect(html).toContain('<title>Widget guide · idlescreen</title>');
     // Lowercase, always. The one place a capital I could sneak back in is a
     // sentence start, so the rule is checked against the whole file — and the
     // camel-cased "IdleScreen" is named too, because one word means one word.
@@ -257,7 +256,7 @@ describe('/info wears the brand', () => {
     // Live, selectable text: no aria-hidden twin, no clip, nothing drawn twice.
     // The whole word has to come out of textContent in order.
     const mark = /<span class="imark(?: imark--led)?"><span class="imark__idle">idle<\/span><span class="imark__screen">screen<\/span><\/span>/g;
-    expect(html.match(mark)).toHaveLength(3); // nav brand, masthead (LED), footer lockup
+    expect(html.match(mark)).toHaveLength(2); // nav brand and footer signature
     expect(html).not.toMatch(/qmark|umark/);
     // Selectors, not the words: info.css still names the retired qmark in
     // prose, because why that construction was abandoned is the reason this
@@ -279,18 +278,10 @@ describe('/info wears the brand', () => {
     expect(shell.replace(/\/\*[^]*?\*\//g, '')).not.toMatch(/&#305;|ı/);
   });
 
-  it('spends the accent once per lockup, and the masthead alone wears the LED', () => {
-    // The rule: wherever the mark is present it is the mark's lit card that
-    // carries the blue, and the word beside it keeps its plain tittle at
-    // every size — so the nav and footer lockups never take the modifier.
-    // The masthead DOES (Sean's call at the rename vet, 2026-08-21): the
-    // word stands alone at display scale there, the panel's cards being the
-    // hero illustration's scenery rather than a lockup mark, and the LED
-    // tittle is the wordmark's signature. Exactly one instance, on the h1.
+  it('uses the LED only on the standalone footer signature', () => {
     expect(html.match(/imark--led/g)).toHaveLength(1);
-    expect(html).toMatch(/hero__title"><span class="imark imark--led"/);
+    expect(html).toMatch(/signature"><span class="imark imark--led"/);
     expect(html).not.toMatch(/nav__brand[^\n]*imark--led/);
-    expect(html).not.toMatch(/footer__brand[^\n]*imark--led/);
     // The modifier exists identically in both sheets.
     expect(css).toMatch(/\.imark--led \.imark__idle::before/);
     expect(shell).toMatch(/\.imark--led \.imark__idle::before/);
@@ -365,20 +356,15 @@ describe('/info wears the brand', () => {
     expect(shell).toContain('--im-glyph: 0.26em');
   });
 
-  it('lights exactly one card on the masthead panel, and nothing sits behind the word', () => {
-    // "The accent marks what is awake" is the system rule the hero draws, so
-    // one solid accent card and three at descending light.
-    expect((html.match(/class="hero__card /g) || []).length).toBe(4);
-    expect((html.match(/hero__card--lit/g) || []).length).toBe(1);
-    // The old field's class names stay dead; the RULING itself came back at
-    // Sean's call (2026-08-18): the faint grid may run under the word, the
-    // way the first masthead drew it, but it must stay a drawn ruling, never
-    // imagery. So the panel's background-image is allowed to be exactly
-    // linear-gradients, and a url() behind the letters is still a failure.
-    expect(css).not.toMatch(/hero__field|hero__mod/);
-    const screen = /\.hero__screen\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
-    expect(screen).toContain('linear-gradient');
-    expect(screen).not.toContain('url(');
+  it('leads with the directory and links the popular examples to their instructions', () => {
+    expect(html.indexOf('id="widgets"')).toBeLessThan(html.indexOf('id="board"'));
+    const samples = [...document.querySelectorAll('.samples a')];
+    expect(samples.map(a => a.querySelector('strong').textContent)).toEqual(['Weather','Markets','World Clock']);
+    for (const sample of samples) {
+      const entry = [...document.querySelectorAll('.entry')].find(a =>
+        a.querySelector('strong').textContent === sample.querySelector('strong').textContent);
+      expect(entry.href).toBe(sample.href);
+    }
   });
 
   it('points the head icons at the new masters', () => {
@@ -467,7 +453,7 @@ describe('the board\'s welcome card wears the standalone wordmark', () => {
     // very different faces (a desktop Helvetica Neue or SF, and the board's
     // CiscoSansTT). Two copies would be two marks the first time one is fixed.
     expect(infoJs).toContain("import { trackTittle } from './tittle-probe.js'");
-    expect(infoJs).toContain("trackTittle(document.querySelector('.hero__title'))");
+    expect(infoJs).toContain("trackTittle(document.querySelector('.signature'))");
     expect(shellJs).toContain("import { trackTittle } from './tittle-probe.js'");
     expect(shellJs).toContain("trackTittle(welcome.querySelector('.welcome__brand'))");
     // The scan lives in exactly one file.
@@ -504,7 +490,7 @@ describe('/info says how idlescreen gets on a board', () => {
     // Everything under Making it yours assumes a board already showing
     // idlescreen, so the install cannot come after it.
     expect(board).toBeLessThan(yours);
-    expect(html).toContain('<a class="nav__link" href="#board">');
+    expect(html).toContain('<a class="footer__link" href="#board">');
   });
 
   it('agrees with the macro about the address', () => {
@@ -645,7 +631,7 @@ describe('/terms', () => {
   });
 
   it('borrows the guide\'s stylesheet instead of growing its own', () => {
-    expect(terms).toContain('href="css/info.css"');
+    expect(terms).toContain(html.match(/href="css\/info\.css\?v=[^"]+"/)[0]);
     expect(terms).not.toMatch(/<script/);
   });
 });

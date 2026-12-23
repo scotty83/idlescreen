@@ -9,422 +9,265 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>idlescreen · A dashboard for your idle screen</title>
-<meta name="description" content="Every widget card the idlescreen signage dashboard can show: commute, weather, markets, news, images, and the daily reads.">
-<!-- /info remains the full guide on both the app and public domains. -->
-<link rel="canonical" href="https://idlescreen.io/info">
+<title>Widget guide · idlescreen</title>
+<meta name="description" content="Find a widget for your idlescreen dashboard. Search by name or topic and open the setup instructions for each widget.">
+<!-- The public directory also answers at the old /info address on both hosts. -->
+<link rel="canonical" href="https://idlescreen.io/widgets">
 <!-- The same icon trio the app shell wires: the scalable quad master, then
      PNG rasters for the slots that want pixels (iOS ignores an SVG
      apple-touch-icon and would fall back to a page screenshot). -->
 <link rel="icon" type="image/svg+xml" href="assets/idlescreen-quad.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/idlescreen-favicon-32.png">
 <link rel="apple-touch-icon" href="assets/idlescreen-icon-180.png">
-<link rel="stylesheet" href="css/info.css">
+<!-- Keep the directory assets distinct from the cacheable pre-Orbit guide. -->
+<link rel="stylesheet" href="css/info.css?v=orbit-1">
 </head>
-<body>
-
-<!-- Five pills, and the count is still the point: the rail used to carry one
-     pill per product group, so it grew every time the product's taxonomy did
-     (nine already, eleven once the facts were fixed — which overflows the
-     1240px container at DESKTOP and shows one or two of eleven on a phone).
-     The catalogue is one section now, so a new widget group costs a hairline
-     inside it and nothing up here.
-     The fifth pill is not taxonomy, which is why it does not reopen that
-     argument: it is the front door's first question — how does this get on my
-     board? — which the page could not answer at all until 2026-08-19. The five
-     sit in roughly 750px of the 1184px rail at desktop, so the slack the old
-     eleven blew through is still there. -->
-<nav class="nav">
+<body id="top" class="guide">
+<nav class="nav" aria-label="Main">
   <div class="nav__inner">
-    <!-- The mark is inlined rather than linked so the rail never waits on an
-         asset fetch (and never shows a broken icon on a partial deploy: Pages
-         propagates PER-ASSET). Same 16-viewBox master the favicon uses. -->
     <a class="nav__brand" href="https://idlescreen.io/"><svg class="nav__mark" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><rect x="0.5" y="3.5" width="15" height="9" rx="2" fill="#0d1218" stroke="rgba(255,255,255,.16)"/><rect x="2.5" y="5.5" width="6" height="5" rx="1" fill="#64b4fa"/><rect x="10" y="5.5" width="3.5" height="5" rx="1" fill="rgba(100,180,250,.30)"/></svg><span class="imark"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></a>
-    <a class="nav__link" href="#board">Getting it on a board</a>
-    <a class="nav__link" href="#yours">Making it yours</a>
-    <a class="nav__link" href="#widgets">The widgets</a>
-    <a class="nav__link" href="#screensavers">Screensavers</a>
+    <a class="nav__link" href="#widgets">Widgets</a>
     <a class="nav__link" href="#whatsnew">What&rsquo;s new</a>
-    <!-- Absolute on purpose: the guide is same-bytes on idlescreen.app/info,
-         where /docs does not exist — only the front-door project serves it. -->
     <a class="nav__link" href="https://idlescreen.io/docs/">Docs</a>
+    <a class="setup" href="https://idlescreen.app/setup">Set up a board <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg></a>
   </div>
 </nav>
 
-<header id="top" class="wrap hero">
-  <div class="hero__text">
-    <!-- The masthead: the idle screen itself, at scale. One landscape panel
-         with four cards on it (one lit, three at descending light) and the name
-         read across the clear middle band. The word is plain, selectable text
-         in two spans, so find, copy, and screen readers all get "idlescreen"
-         with nothing clipped, overlaid, or aria-hidden.
-         The word wears its PLAIN tittle here, and the panel is why: the accent
-         appears once per surface, and on this one the lit card already spends
-         it. A blue tittle would put a second saturated thing inside the same
-         drawn screen, which is the reading the whole palette rule exists to
-         prevent. Nothing sits BEHIND the letters. -->
-    <div class="hero__screen">
-      <span class="hero__card hero__card--lit"></span>
-      <span class="hero__card hero__card--b"></span>
-      <span class="hero__card hero__card--c"></span>
-      <span class="hero__card hero__card--d"></span>
-      <!-- The one surface that wears the LED tittle (Sean's call at the rename
-           vet, 2026-08-21, overturning the strict accent-once reading): the
-           masthead word stands ALONE at display scale — the panel's cards are
-           the hero illustration's scenery, not a lockup mark — and the blue
-           tittle is the wordmark's signature move. Lockups (nav, footer,
-           welcome) stay plain: there the inline mark carries the accent. -->
-      <h1 class="hero__title"><span class="imark imark--led"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></h1>
-      <p class="hero__sub">A dashboard for your idle screen: your commute, your weather, your markets, your images.</p>
+<main>
+<section class="wrap directory" id="widgets">
+  <header><canvas aria-hidden="true"></canvas>
+    <h1>Widget <span>guide.</span></h1>
+    <p>Pick a widget to see how it works and set it up.</p>
+  </header>
+  <div class="catalog">
+    <div class="tools">
+      <label class="search" hidden>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+        <input type="search" placeholder="Search widgets" aria-label="Search widgets" autocomplete="off">
+      </label>
+      <nav class="groups" aria-label="Widget groups">
+        <a href="#widgets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>All widgets</span> <span class="count" aria-hidden="true">34</span></a>
+        <a href="#commute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14V6Q5 3 8 3h8q3 0 3 3v8q0 3-3 3H8q-3 0-3-3ZM5 10h14M12 3v7M9 13.5h.1m5.8 0h.1M9 17l-4 4m10-4 4 4M7 20h10"/></svg><span>Commute</span> <span class="count" aria-hidden="true">10</span></a>
+        <a href="#weather"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4.5 4.5 0 0 0 1 9M14 6a3 3 0 0 1 5 3M17 2v1m4 2 1-1"/></svg><span>Weather &amp; Air</span> <span class="count" aria-hidden="true">3</span></a>
+        <a href="#markets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M6 15l5-6 4 3 6-8"/></svg><span>Markets</span> <span class="count" aria-hidden="true">2</span></a>
+        <a href="#sports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v5q0 6-5 7-5-1-5-7zM7 6H3q0 6 5 6m9-6h4q0 6-5 6m-4 3v6m-4 0h8"/></svg><span>Sports</span> <span class="count" aria-hidden="true">5</span></a>
+        <a href="#news"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h13a3 3 0 0 0 3-3V8h-4m0 9V4H3v13q0 3 3 3M6 8h7m-7 4h7m-7 4h4"/></svg><span>News &amp; Social</span> <span class="count" aria-hidden="true">3</span></a>
+        <a href="#images"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8a1 1 0 1 0 0 .1"/></svg><span>Images</span> <span class="count" aria-hidden="true">5</span></a>
+        <a href="#extras"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h3m-3 3h6"/></svg><span>Daily</span> <span class="count" aria-hidden="true">4</span></a>
+        <a href="#reference"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4q6-1 9 2 3-3 9-2v15q-5-1-9 2-4-3-9-2zM12 6v15"/></svg><span>Reference</span> <span class="count" aria-hidden="true">2</span></a>
+      </nav>
     </div>
-    <!-- 34 = every widget a reader of this page can actually add today: the 35
-         ids in the catalogue less the one still behind the beta gate (Live
-         Video). Recounted 2026-08-26 when the number had gone stale at 33. No
-         group count: the taxonomy moves every few weeks and a number here is a
-         promise to keep it. -->
-    <p class="hero__note">Every widget is added and configured right on the board, or from your phone. 34 to choose from &mdash; take the ones you want.</p>
-  </div>
-  <!-- The hero image is the LCP: eager and high priority. The asset name is
-       stable on purpose: hero-board.webp is swapped on disk, never here.
-       One full-board asset at every width — on a phone it simply renders
-       small and stays inside the viewport. It sits in the same shot__btn as
-       the section screenshots, so tapping it (or Enter from the keyboard)
-       opens the board in the lightbox.
-       Each shot__btn carries its own aria-label so the control announces what
-       activating it DOES; the image's alt still describes the board itself and
-       travels with it into the lightbox. -->
-  <figure class="hero__shot">
-    <button class="shot__btn" type="button" aria-label="Enlarge the idlescreen dashboard screenshot">
-      <img src="assets/info/hero-board.webp" data-zoom data-caption="The idlescreen dashboard" alt="An idlescreen display showing Weather with hourly rain chances, Landscapes, World Clock, Cloud Services, Markets, Headlines, and Subway Status." width="1920" height="1080" loading="eager" fetchpriority="high" decoding="async">
-    </button>
-  </figure>
-</header>
-
-<!-- The front door's first question, and until now the page had no answer to
-     it: the guide lives on idlescreen.io and the dashboard on idlescreen.app,
-     so a newcomer could not even GUESS the address to point a board at (Sean's
-     catch, 2026-08-19). It leads the page because everything below it assumes
-     a board already showing idlescreen.
-     Organised by DEVICE rather than by address (Sean's pick, C of three
-     mockups): the address is identical for all three doors, but which
-     configurations a device needs is not, and "what is on my wall" is the
-     question a reader can actually answer about themselves. The exact lines
-     live ONCE, in the block below the cards, so no value can drift between
-     three copies of itself — each card carries only the one string that tells
-     its door apart. -->
-<section id="board" class="wrap section" data-nav-section="board">
-  <h2 class="h2 h2--tight">Getting it on a board</h2>
-  <p class="section__lede">Nothing is installed on the board. It loads idlescreen as its signage page, the way it would load any web address, so the setup is one address &mdash; <a href="https://idlescreen.app">https://idlescreen.app</a> &mdash; and the handful of configurations that let the device show it. Which ones depends on what is on your wall. (A board already pointed at unsleep.app or roomboard.app keeps working: same dashboard, earlier names, and neither is going anywhere.)</p>
-
-  <!-- Slimmed to a teaser 2026-08-26 (Sean's pick, variant B of three
-       mockups): the full install detail — Collaboration Control Hub steps,
-       the macro's settings, non-touch devices — moved to the docs, and this
-       section's job became showing that the install is small. The old
-       three-door layout and the xConfiguration block live on at
-       /docs/board/. -->
-  <div class="tiles doors">
-    <article class="card">
-      <h3 class="card__h">Point it at the address</h3>
-      <p class="card__p">In Collaboration Control Hub, or the board&rsquo;s own web interface: turn on the web engine and signage, allow touch, and give the board the address. It comes up on the welcome screen, ready for a setup code.</p>
-      <p class="card__code"><a href="https://idlescreen.io/docs/board/point-your-board/">The install guide &rarr;</a></p>
-    </article>
-    <article class="card">
-      <h3 class="card__h">Or paste the macro</h3>
-      <p class="card__p">Optional. One macro sets every signage-friendly configuration in one go and adds a <b>Dashboard</b> button to the Control Panel. Non-touch Room series devices take the configuration in the address instead.</p>
-      <p class="card__code"><a href="https://idlescreen.io/docs/board/the-macro/">The macro</a> &middot; <a href="https://idlescreen.io/docs/board/non-touch-devices/">non-touch devices</a></p>
-    </article>
-  </div>
-
-  <p class="section__aside">Try the interactive preview at <a href="https://idlescreen.io/">idlescreen.io</a>. Use <b>idlescreen.app</b> as the signage address on your board.</p>
-</section>
-
-<section id="yours" class="wrap section" data-nav-section="yours">
-  <h2 class="h2 h2--tight">Making it yours</h2>
-  <p class="section__lede">The board is a touchscreen: two buttons sit in the bottom-right corner, and the cards themselves are the third control. Rather set it up from your computer? <a href="https://idlescreen.app/setup">idlescreen.app/setup</a> lets you pick your widgets and hands you a code &mdash; on the board, tap the gear, choose Setup code, type it in, and Save. Codes last an hour.</p>
-  <div class="duo duo--trio">
-    <article class="card card--row">
-      <span class="fab" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5l4 4L8 20l-4.6 1 1-4.6L14.5 5.5zM12.5 7.5l4 4"/></svg></span>
-      <div class="card__stack">
-        <h3 class="card__h">Edit layout</h3>
-        <p class="card__p">Rearrange the board itself: drag cards to move them, resize them, remove one, or add a new widget from the picker. The board shows each card&rsquo;s minimum size while you work, so nothing ends up too small to read. Tap Done when you&rsquo;re finished.</p>
-      </div>
-    </article>
-    <article class="card card--row">
-      <span class="fab" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
-      <div class="card__stack">
-        <h3 class="card__h">Settings</h3>
-        <p class="card__p">Everything else: your display mode and schedule, screensaver sources, which stations, teams, tickers, and news outlets you follow, &deg;F or &deg;C, 12- or 24-hour time, and your display name.</p>
-      </div>
-    </article>
-    <!-- The third control, stated ONCE. Tap-to-expand was the page's biggest
-         undocumented behaviour and it used to leak out as a "tap for full
-         screen" clause bolted onto whichever rows happened to get one. Saying
-         it here, beside the two buttons it belongs with, closes the gap and
-         costs fewer words than the scattered clauses did. The fingertip is
-         drawn in the same 1.6px stroke as the two FABs above so the three
-         controls read as one family.
-         Trimmed 2026-07-29: the examples are the three cards people actually
-         tap (Surf came out of the LIST only — it keeps its full catalogue entry
-         under Weather & Air and is still tappable on the board), and the
-         closing-behaviour fine print went entirely, because the overlay prints
-         "Tap anywhere to close" on screen. Documenting an affordance that
-         explains itself is the one thing this section was not for. Do NOT pay
-         for the trim by re-scattering "tap for full screen" onto widget rows. -->
-    <article class="card card--row">
-      <span class="fab" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V6.5a1.5 1.5 0 0 1 3 0V11"/><path d="M12 11V9.5a1.5 1.5 0 0 1 3 0V12"/><path d="M15 12v-1a1.5 1.5 0 0 1 3 0v5.5a5.5 5.5 0 0 1-5.5 5.5h-1a5.5 5.5 0 0 1-4.6-2.5L4.6 15.6a1.5 1.5 0 0 1 2.4-1.8L9 16"/></svg></span>
-      <div class="card__stack">
-        <h3 class="card__h">Tap a card</h3>
-        <p class="card__p">A card that holds more than it shows opens full screen. Weather gives you the next 24 hours, Markets every ticker you follow, Subway the full alert text. A headline opens with a summary and a QR code so you can finish reading on your phone, and any picture fills the screen.</p>
-      </div>
-    </article>
-  </div>
-  <!-- Display Modes moved to the docs 2026-08-26 (display-modes page); the
-       bare anchor keeps old /info#modes deep links landing at this section. -->
-  <span id="modes"></span>
-</section>
-
-<!-- The whole catalogue, one section.
-     It used to be one section per product group — heading, count chip, dek,
-     rows, a full-width board screenshot — six times, and eight once the facts
-     were straightened out. That IA was welded 1:1 to config.js's WIDGET_GROUPS,
-     so the page grew every time the taxonomy did. The groups survive here as
-     hairline dividers carrying their own deks, which keeps every word of the
-     copy and loses seven false summits.
-     The fold rule, and it is the whole design: what folds is the PROSE, never
-     the inventory. Every widget name is on screen at rest in .fold__ids, so a
-     scanner takes in all 33 in about a screen and a half and opens only the
-     group they came for. Native <details>: <summary> is focusable and
-     keyboard-operable with no script, and the print block in info.css forces
-     every group open, because paper has no disclosure.
-     The ids on each <details> are the ones the old per-group sections carried,
-     so /info#commute and friends still land; info.js opens the fold a hash
-     points at. -->
-<section id="widgets" class="wrap section" data-nav-section="widgets">
-  <h2 class="h2 h2--tight">The widgets</h2>
-  <p class="section__sub">All 34 of them, in the groups the board&rsquo;s own widget picker uses. Open a group for what each card does.</p>
-  <div class="folds">
-    <details class="fold" id="commute">
-      <summary class="fold__sum">
-        <h3 class="fold__name">Commute</h3>
-        <span class="fold__dek">Live departures for the way you actually get home.</span>
-        <span class="fold__ids">Subway Status &middot; LIRR &middot; Metro-North &middot; NJ Transit &middot; Amtrak &middot; PATH &middot; NYC Ferry &middot; Express Bus &middot; Citi Bike &middot; TfL Status</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">Subway Status</h4><p class="row__desc">NYC subway line status with authentic line bullets: delays, planned work, and good service at a glance. Tap it for the full alert text.<span class="row__note">Pick the lines you follow.</span></p></div>
-        <div class="row"><h4 class="row__name">LIRR</h4><p class="row__desc">The next Long Island Rail Road departures (from Penn Station or Grand Central) with service advisories.<span class="row__note">Pick your departing station and destination.</span></p></div>
-        <div class="row"><h4 class="row__name">Metro-North</h4><p class="row__desc">The next departures from Grand Central, with service advisories.<span class="row__note">Pick your destination.</span></p></div>
-        <div class="row"><h4 class="row__name">NJ Transit</h4><p class="row__desc">NJ Transit rail departures from New York Penn, with service advisories.<span class="row__note">Pick your line.</span></p></div>
-        <div class="row"><h4 class="row__name">Amtrak</h4><p class="row__desc">The Moynihan / Penn Station departure board.<span class="row__note">Filter to a destination, or show everything.</span></p></div>
-        <div class="row"><h4 class="row__name">PATH</h4><p class="row__desc">Real-time PATH departures.<span class="row__note">Pick your station.</span></p></div>
-        <div class="row"><h4 class="row__name">NYC Ferry</h4><p class="row__desc">The next ferries on your route.<span class="row__note">Pick your route and pier.</span></p></div>
-        <div class="row"><h4 class="row__name">Express Bus</h4><p class="row__desc">MTA express-bus arrivals at your stop.<span class="row__note">Pick route, direction, and stop.</span></p></div>
-        <div class="row"><h4 class="row__name">Citi Bike</h4><p class="row__desc">Live bikes, e-bikes, and open docks at the stations you watch.<span class="row__note">Choose up to six stations.</span></p></div>
-        <div class="row"><h4 class="row__name">TfL Status</h4><p class="row__desc">London Underground line status.</p></div>
-      </div>
-    </details>
-    <details class="fold" id="weather">
-      <summary class="fold__sum">
-        <h3 class="fold__name">Weather &amp; Air</h3>
-        <span class="fold__dek">Do you need an umbrella? One glance.</span>
-        <span class="fold__ids">Weather &middot; Air &amp; Sky &middot; Surf</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">Weather</h4><p class="row__desc">Current conditions, an hourly temperature trend, and a 5-day outlook for any city worldwide, with severe-weather alerts in the US. Tap it for the next 24 hours.<span class="row__note">Pick your city, and &deg;F or &deg;C.</span></p></div>
-        <div class="row"><h4 class="row__name">Air &amp; Sky</h4><p class="row__desc">Air quality, plus sun and sky details for your location.</p></div>
-        <div class="row"><h4 class="row__name">Surf</h4><p class="row__desc">Water temperature, wave height and period, and whether the wind is helping, for the water near your board. Tap it for the 48-hour picture.<span class="row__note">Offered only where there is a coast or a great lake nearby.</span></p></div>
-      </div>
-    </details>
-    <details class="fold" id="markets">
-      <summary class="fold__sum">
-        <h3 class="fold__name">Markets</h3>
-        <span class="fold__dek">The numbers you&rsquo;d check anyway.</span>
-        <span class="fold__ids">Markets &middot; Markets News</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">Markets</h4><p class="row__desc">Dow, Nasdaq, and S&amp;P 500, with sparklines colored against the prior close. Tap it for every ticker you follow.<span class="row__note">Add any tickers you like, in Yahoo Finance format.</span></p></div>
-        <div class="row"><h4 class="row__name">Markets News</h4><p class="row__desc">Business headlines from WSJ, FT, CNBC, MarketWatch, and more.<span class="row__note">Toggle which sources appear in the feed.</span></p></div>
-      </div>
-    </details>
-    <!-- Sports is its own group in the picker. Five cards: the World Cup card
-         retired on 2026-07-20 and its code left the tree on 2026-07-29, and
-         Sports News joined on 2026-07-31. -->
-    <details class="fold" id="sports">
-      <summary class="fold__sum">
-        <h3 class="fold__name">Sports</h3>
-        <span class="fold__dek">Who won, and who plays next.</span>
-        <span class="fold__ids">My Teams &middot; Sports News &middot; Formula 1 &middot; Golf &middot; Tennis</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">My Teams</h4><p class="row__desc">Your teams&rsquo; latest result, live score, and next game.<span class="row__note">Pick up to six teams.</span></p></div>
-        <div class="row"><h4 class="row__name">Sports News</h4><p class="row__desc">Sports headlines from the outlets you pick.<span class="row__note">Can narrow to just the teams you follow.</span></p></div>
-        <div class="row"><h4 class="row__name">Formula 1</h4><p class="row__desc">The F1 season: race results and standings.</p></div>
-        <div class="row"><h4 class="row__name">Golf</h4><p class="row__desc">The current tournament leaderboard.</p></div>
-        <div class="row"><h4 class="row__name">Tennis</h4><p class="row__desc">Scores from the current tournament.</p></div>
-      </div>
-    </details>
-    <details class="fold" id="news">
-      <summary class="fold__sum">
-        <h3 class="fold__name">News &amp; Social</h3>
-        <span class="fold__dek">Headlines and feeds from top sources.</span>
-        <span class="fold__ids">Headlines &middot; Substack &middot; Bluesky</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">Headlines</h4><p class="row__desc">Top stories from the outlets you choose: NYT, NPR, BBC, Gothamist, and more. Tap any headline for a summary and a QR code that opens the full article on your phone.<span class="row__note">Toggle which sources appear in the feed.</span></p></div>
-        <div class="row"><h4 class="row__name">Substack</h4><p class="row__desc">The latest posts from any Substack, and the same tap-to-read view.<span class="row__note">Name the publication when you add it.</span></p></div>
-        <div class="row"><h4 class="row__name">Bluesky</h4><p class="row__desc">Recent posts from Bluesky accounts you select.<span class="row__note">Pick the account when you add it.</span></p></div>
-      </div>
-    </details>
-    <!-- Images is a real group in config.js now: every card whose content IS a
-         picture. It inherits "The board as a beautiful object", which used to
-         head the old Ambient section and in fact described these five.
-         SIX in config.js, five here, on purpose. Live Video joined this group
-         when Ambient retired (2026-07-29), but it is gated twice (BETA_ONLY and
-         ADVANCED_WIDGETS) and every add surface routes through isAddable — so
-         in production the picker's Images group shows exactly these five. A
-         guide that says "the groups the board's own widget picker uses" has to
-         match the picker a reader actually has. Live Video gets documented the
-         day the beta gate comes off, not before. -->
-    <details class="fold" id="images">
-      <summary class="fold__sum">
-        <h3 class="fold__name">Images</h3>
-        <span class="fold__dek">The board as a beautiful object.</span>
-        <span class="fold__ids">Art &middot; Landscapes &middot; iCloud Photos &middot; Google Drive Photos &middot; NASA Daily Photo</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">Art</h4><p class="row__desc">Rotating public-domain masterpieces.<span class="row__note">Choose the collections, and how often it changes.</span></p></div>
-        <div class="row"><h4 class="row__name">Landscapes</h4><p class="row__desc">A curated landscape-photography collection.<span class="row__note">Set how often it changes.</span></p></div>
-        <div class="row"><h4 class="row__name">iCloud Photos</h4><p class="row__desc">Your own iCloud shared album, on the board.<span class="row__note">Paste a shared-album link.</span></p></div>
-        <div class="row"><h4 class="row__name">Google Drive Photos</h4><p class="row__desc">Your own photos, from a Google Drive folder.<span class="row__note">Pick the folder when you add it.</span></p></div>
-        <div class="row"><h4 class="row__name">NASA Daily Photo</h4><p class="row__desc">NASA&rsquo;s Astronomy Picture of the Day.</p></div>
-      </div>
-    </details>
-    <!-- id="extras" under a fold named Daily, deliberately: this group IS the
-         old Daily Extras, minus Cloud Services, which is live rather than daily
-         and moved to Reference (2026-07-29). Keeping the id keeps /info#extras
-         landing where its readers expect. Same reason #weather heads "Weather &
-         Air" and #news heads "News & Social". -->
-    <details class="fold" id="extras">
-      <summary class="fold__sum">
-        <h3 class="fold__name">Daily</h3>
-        <span class="fold__dek">Small delights that change every day.</span>
-        <span class="fold__ids">This Day in History &middot; Quote of the Day &middot; Word of the Day &middot; Chart of the Day</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">This Day in History</h4><p class="row__desc">Notable events from today&rsquo;s date.</p></div>
-        <div class="row"><h4 class="row__name">Quote of the Day</h4><p class="row__desc">One good quote a day.</p></div>
-        <div class="row"><h4 class="row__name">Word of the Day</h4><p class="row__desc">A daily vocabulary word, with pronunciation and a real example.</p></div>
-        <div class="row"><h4 class="row__name">Chart of the Day</h4><p class="row__desc">Statista&rsquo;s daily infographic.<span class="row__note">Toggle categories, or turn off political charts.</span></p></div>
-      </div>
-    </details>
-    <!-- Reference took the slot Ambient vacated. Both its cards answer the same
-         question — what is true right now somewhere else — where the old label
-         only ever described the clock. -->
-    <details class="fold" id="reference">
-      <summary class="fold__sum">
-        <h3 class="fold__name">Reference</h3>
-        <span class="fold__dek">What time it is where they are, and whether the tools are up.</span>
-        <span class="fold__ids">World Clock &middot; Cloud Services</span>
-        <span class="fold__caret" aria-hidden="true"></span>
-      </summary>
-      <div class="list">
-        <div class="row"><h4 class="row__name">World Clock</h4><p class="row__desc">The time in the cities you care about, side by side.<span class="row__note">Pick your cities.</span></p></div>
-        <div class="row"><h4 class="row__name">Cloud Services</h4><p class="row__desc">Live status of the services your team relies on: Webex, Slack, GitHub, AWS, and more.<span class="row__note">Pick the services you watch.</span></p></div>
-      </div>
-    </details>
-  </div>
-
-  <!-- One contact sheet instead of four full-width boards buried in four
-       sections. Four near-identical dark rectangles at 1184px wide were 2,664px
-       of the desktop page — 29% of it — and on a phone each one renders at
-       about 0.18 scale whatever column it sits in, so a full-width one buys
-       nothing but scroll. Two up they read as one exhibit, and the lightbox is
-       still one tap away. -->
-  <div class="subhead subhead--gap">
-    <h3 class="subhead__title">On a board</h3>
-    <span class="subhead__note">Tap any of them to fill the screen.</span>
-  </div>
-  <div class="gal">
-    <figure class="shot shot--half">
-      <button class="shot__btn" type="button" aria-label="Enlarge the Commute board screenshot">
-        <img src="assets/info/commute.webp" data-zoom data-caption="Commute" alt="A board showing Subway Status, Metro-North, NYC Ferry, Amtrak, PATH, LIRR, Citi Bike, Express Bus, and TfL Status widgets." width="1920" height="1080" loading="lazy">
-      </button>
-      <figcaption class="shot__cap">Commute</figcaption>
-    </figure>
-    <figure class="shot shot--half">
-      <button class="shot__btn" type="button" aria-label="Enlarge the Markets and Sports board screenshot">
-        <img src="assets/info/markets.webp" data-zoom data-caption="Markets &amp; Sports" alt="A board showing Markets, Markets News, Golf, My Teams, Formula 1, and Tennis widgets side by side." width="1920" height="1080" loading="lazy">
-      </button>
-      <figcaption class="shot__cap">Markets &amp; Sports</figcaption>
-    </figure>
-    <!-- Captioned Images: the capture is Art, Landscapes and NASA Daily Photo,
-         which is the Images group, plus one World Clock (now Reference). The
-         caption follows the picture rather than the picture being re-shot. -->
-    <figure class="shot shot--half">
-      <button class="shot__btn" type="button" aria-label="Enlarge the Images board screenshot">
-        <img src="assets/info/ambient.webp" data-zoom data-caption="Images" alt="A board showing Art, World Clock, Landscapes, and NASA Daily Photo widgets." width="1920" height="1080" loading="lazy">
-      </button>
-      <figcaption class="shot__cap">Images</figcaption>
-    </figure>
-    <figure class="shot shot--half">
-      <button class="shot__btn" type="button" aria-label="Enlarge the Daily board screenshot">
-        <img src="assets/info/extras.webp" data-zoom data-caption="Daily" alt="A board showing This Day in History, Quote of the Day, Chart of the Day, Cloud Services, and Word of the Day widgets." width="1920" height="1080" loading="lazy">
-      </button>
-      <figcaption class="shot__cap">Daily</figcaption>
-    </figure>
+    <div class="results">
+      <section class="popular">
+        <h2>Popular widgets</h2>
+        <p>Sample data</p>
+        <div class="samples">
+          <a href="https://idlescreen.io/docs/widgets/weather-air/weather/">
+            <strong>Weather<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg></strong>
+            <div class="temperature" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
+              72° <small>New York<br>Sunny</small>
+            </div>
+          </a>
+          <a href="https://idlescreen.io/docs/widgets/markets/markets/">
+            <strong>Markets<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg></strong>
+            <div class="indices" aria-hidden="true">
+              <span>Dow</span><svg viewBox="0 0 100 24"><path d="M1 21 6 15 12 17 21 8 29 14 34 13 38 16 44 15 48 11 56 13 65 6 69 8 76 4 80 7 90 3 99 5"/></svg>+0.42%
+              <span>Nasdaq</span><svg viewBox="0 0 100 24"><path d="M1 14 6 17 12 15 20 20 28 14 34 17 41 9 45 12 52 6 60 8 65 13 71 9 79 11 82 7 91 8 99 2"/></svg>+0.85%
+              <span>S&amp;P 500</span><svg viewBox="0 0 100 24"><path d="M1 20 10 18 14 21 18 15 24 17 35 8 40 13 52 11 56 14 62 10 71 11 79 5 84 8 90 4 99 6"/></svg>+0.56%
+            </div>
+          </a>
+          <a href="https://idlescreen.io/docs/widgets/reference/world-clock/">
+            <strong>World Clock<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg></strong>
+            <div class="dials" aria-hidden="true">
+              <span><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="28.5" fill="#080808" stroke="#676b70"/><path d="M30 4v4" stroke="#aaa" transform="rotate(0 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(30 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(60 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(90 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(120 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(150 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(180 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(210 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(240 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(270 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(300 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(330 30 30)"/><path d="M30 30V15" stroke="#64b4fa" stroke-width="3.7" stroke-linecap="round" transform="rotate(277.5 30 30)"/><path d="M30 30H51" stroke="white" stroke-width="2" stroke-linecap="round"/><circle cx="30" cy="30" r="2.5" fill="white"/></svg>New York</span>
+              <span><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="28.5" fill="#080808" stroke="#676b70"/><path d="M30 4v4" stroke="#aaa" transform="rotate(0 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(30 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(60 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(90 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(120 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(150 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(180 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(210 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(240 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(270 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(300 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(330 30 30)"/><path d="M30 30V15" stroke="#64b4fa" stroke-width="3.7" stroke-linecap="round" transform="rotate(67.5 30 30)"/><path d="M30 30H51" stroke="white" stroke-width="2" stroke-linecap="round"/><circle cx="30" cy="30" r="2.5" fill="white"/></svg>London</span>
+              <span><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="28.5" fill="#080808" stroke="#676b70"/><path d="M30 4v4" stroke="#aaa" transform="rotate(0 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(30 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(60 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(90 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(120 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(150 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(180 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(210 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(240 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(270 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(300 30 30)"/><path d="M30 4v4" stroke="#aaa" transform="rotate(330 30 30)"/><path d="M30 30V15" stroke="#64b4fa" stroke-width="3.7" stroke-linecap="round" transform="rotate(307.5 30 30)"/><path d="M30 30H51" stroke="white" stroke-width="2" stroke-linecap="round"/><circle cx="30" cy="30" r="2.5" fill="white"/></svg>Tokyo</span>
+            </div>
+          </a>
+        </div>
+      </section>
+      <p class="matches" role="status" aria-atomic="true"></p>
+      <button class="reset" type="button" hidden>Clear search</button>
+      <section class="category" id="commute">
+        <h2>Commute</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/subway/">
+          <strong>NYC Subway</strong> <span>Service status and alerts for the New York City subway lines you ride.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/commuter-rail/">
+          <strong>LIRR (Penn Station)</strong> <span>Long Island Rail Road train departures from Penn Station, Grand Central or both.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/commuter-rail/">
+          <strong>Metro-North (Grand Central)</strong> <span>Train times, tracks and service alerts from Grand Central.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/nj-transit/">
+          <strong>NJ Transit</strong> <span>Scheduled trains from New York Penn with delay alerts for your lines.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/amtrak/">
+          <strong>Amtrak (Moynihan)</strong> <span>Departures from Moynihan Train Hall with arrival times at your stop.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/path/">
+          <strong>PATH</strong> <span>Minutes until the next PATH train in one or both directions.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/nyc-ferry/">
+          <strong>NYC Ferry</strong> <span>Upcoming sailings by route at your ferry landing.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/express-bus/">
+          <strong>Express Bus</strong> <span>Arrivals at up to two bus stops, in minutes or stops away.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/citi-bike/">
+          <strong>Citi Bike</strong> <span>Bikes, e-bikes and open docks at up to six stations.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/commute/tfl-status/">
+          <strong>TfL Status</strong> <span>London Tube, DLR, Elizabeth line and Overground service updates.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+      <section class="category" id="weather">
+        <h2>Weather &amp; Air</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/weather-air/weather/">
+          <strong>Weather</strong> <span>Current conditions, hourly temperatures, a multi-day forecast and US severe weather alerts.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/weather-air/air-and-sky/">
+          <strong>Air &amp; Sky</strong> <span>Air quality, UV index, sunrise, sunset and the moon phase.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/weather-air/surf/">
+          <strong>Surf</strong> <span>Wave height, wind and water temperature near a coast or Great Lake.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+      <section class="category" id="markets">
+        <h2>Markets</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/markets/markets/">
+          <strong>Markets</strong> <span>Dow, Nasdaq and S&amp;P 500 trends, plus the stock tickers you follow.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/markets/markets-news/">
+          <strong>Markets News</strong> <span>Financial headlines from your choice of business publications.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+      <section class="category" id="sports">
+        <h2>Sports</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/sports/my-teams/">
+          <strong>My Teams (sports)</strong> <span>Live scores, recent results and upcoming games for your teams.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/sports/sports-news/">
+          <strong>Sports News</strong> <span>Headlines by sport or team from your favorite outlets.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/sports/formula-1/">
+          <strong>Formula 1</strong> <span>Next Grand Prix, last podium and driver and constructor standings.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/sports/golf/">
+          <strong>Golf (PGA)</strong> <span>Live PGA Tour leaderboard, including the majors.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/sports/tennis/">
+          <strong>Tennis</strong> <span>Match scores from the current tournament.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+      <section class="category" id="news">
+        <h2>News &amp; Social</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/news-social/headlines/">
+          <strong>Headlines</strong> <span>Latest stories from the news sources you choose, with duplicates removed.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/news-social/substack/">
+          <strong>Substack</strong> <span>Recent posts from up to six newsletters.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/news-social/bluesky/">
+          <strong>Bluesky</strong> <span>Latest posts from up to six accounts.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+      <section class="category" id="images">
+        <h2>Images</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/images/art/">
+          <strong>Art slideshow</strong> <span>A rotating selection of public-domain works from museum collections.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/images/landscapes/">
+          <strong>Landscapes</strong> <span>Landscape photography that changes at the interval you choose.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/images/icloud-photos/">
+          <strong>iCloud Photos</strong> <span>A slideshow from your iCloud Shared Album.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/images/gdrive-photos/">
+          <strong>GDrive Photos</strong> <span>A slideshow from a public Google Drive folder.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/images/nasa-daily-photo/">
+          <strong>NASA Daily Photo</strong> <span>NASA’s Astronomy Picture of the Day with an explanation behind each image.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+      <section class="category" id="extras">
+        <h2>Daily</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/daily/this-day-in-history/">
+          <strong>This Day in History</strong> <span>Notable events from today’s date in history.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/daily/quote-and-word/">
+          <strong>Quote of the Day</strong> <span>A new quotation each day.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/daily/quote-and-word/">
+          <strong>Word of the Day</strong> <span>A daily word, its definition and an example sentence.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/daily/chart-of-the-day/">
+          <strong>Chart of the Day</strong> <span>A daily infographic from Statista on topics you choose.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+      <section class="category" id="reference">
+        <h2>Reference</h2>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/reference/world-clock/">
+          <strong>World Clock</strong> <span>Local time in up to ten cities, with a marker for tomorrow.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+        <a class="entry" href="https://idlescreen.io/docs/widgets/reference/cloud-services/">
+          <strong>Cloud Services</strong> <span>Outages and service status for tools like Webex, Slack, GitHub and AWS.</span>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 18.5 18 6M6 6h12v12"/></svg>
+        </a>
+      </section>
+    </div>
   </div>
 </section>
 
-<!-- Seven sources in three cards, grouped by what they are. The old "6 sources"
-     chip could never be made to add up: Settings offers art, landscapes,
-     photos, gdrivephotos, clock, worldclocks and clockrow. -->
-<section id="screensavers" class="wrap section" data-nav-section="screensavers">
-  <h2 class="h2 h2--tight">Screensavers</h2>
-  <p class="section__lede">When the board is idle in Screensaver or Scheduled mode, it shows the full-screen scenes you&rsquo;ve chosen instead of the widget grid. Pick one source; swipe the screen to advance it on demand.</p>
-  <div class="tiles tiles--cards">
-    <article class="card card--pad">
-      <h3 class="card__h">Art, Landscapes</h3>
-      <p class="card__p">The public-domain masterpieces and the curated landscape collection, full screen.</p>
-    </article>
-    <article class="card card--pad">
-      <h3 class="card__h">iCloud Photos, Google Drive Photos</h3>
-      <p class="card__p">Your own albums, always shown whole, never cropped.</p>
-    </article>
-    <article class="card card--pad">
-      <h3 class="card__h">Big clock, World clocks, Clock + world times</h3>
-      <p class="card__p">One large face, analog dials for each of your World Clock cities, or a main clock with your world times beneath it.</p>
-      <div class="card__note">Cities come from your World Clock settings.</div>
-    </article>
-  </div>
-  <div class="shots">
-    <figure class="shot shot--half">
-      <button class="shot__btn" type="button" aria-label="Enlarge the World clocks screensaver screenshot">
-        <img src="assets/info/screensaver-worldclocks.webp" data-zoom data-caption="World clocks" alt="World clocks screensaver: analog dials for several cities over a photographic backdrop, with a slim info strip along the bottom." width="1920" height="1080" loading="lazy">
-      </button>
-      <figcaption class="shot__cap">World clocks</figcaption>
-    </figure>
-    <figure class="shot shot--half">
-      <button class="shot__btn" type="button" aria-label="Enlarge the Clock plus world times screensaver screenshot">
-        <img src="assets/info/screensaver-clockrow.webp" data-zoom data-caption="Clock + world times" alt="Clock plus world times screensaver: a large clock with the date beneath it, then a row of world times, over a photographic backdrop." width="1920" height="1080" loading="lazy">
-      </button>
-      <figcaption class="shot__cap">Clock + world times</figcaption>
-    </figure>
-  </div>
-  <div class="notes">
-    <p class="notes__p">Backdrop image: a scenic photo behind any of the three clock faces, changing once a day. Swipe to skip to the next one early.</p>
-    <p class="notes__p">Info strip: a slim strip along the bottom edge during screensavers showing weather and next trains. It can be turned off.</p>
-  </div>
+<section id="board" class="wrap section">
+  <h2 class="h2 h2--tight">Board setup</h2>
+  <p class="section__lede">Set the signage address on your Cisco board to <a href="https://idlescreen.app">https://idlescreen.app</a>.
+    Follow the <a href="https://idlescreen.io/docs/board/point-your-board/">board setup guide</a> for the settings,
+    <a href="https://idlescreen.io/docs/board/the-macro/">optional macro</a> and
+    <a href="https://idlescreen.io/docs/board/non-touch-devices/">non-touch devices</a>.</p>
+  <p id="yours">Add and resize widgets in the <a href="https://idlescreen.io/docs/using/edit-your-layout/">layout editor</a>
+    or <a href="https://idlescreen.app/setup">set up your board from your phone</a>.</p>
+  <p id="modes">Choose <a href="https://idlescreen.io/docs/using/display-modes/">when the dashboard appears</a>
+    and <a id="screensavers" href="https://idlescreen.io/docs/using/screensavers/">pick a screensaver</a> for quiet time.</p>
 </section>
 
-<section id="whatsnew" class="wrap section" data-nav-section="whatsnew">
+<section id="whatsnew" class="wrap section">
   <h2 class="h2 h2--tight">What&rsquo;s new</h2>
-  <p class="section__sub">Recent updates to the board, newest first. Everything arrives on its own; there is nothing to install.</p>
+  <p class="section__sub">Your board receives these updates automatically.</p>
   <!-- Groups are rendered by info.js from data/changelog.json, so a release
        note is one JSON edit rather than surgery on this page. The fallback line
        lives here (not in the script) so the copy sits with the rest of the
@@ -434,20 +277,16 @@
   <noscript><p class="log__empty">Update notes couldn&rsquo;t load just now. They&rsquo;ll be back on the next visit.</p></noscript>
 </section>
 
+</main>
 <footer class="wrap footer">
   <div class="footer__inner">
-    <!-- The brand sheet's own footer lockup; the stale-stamp wink moved up
-         to live beside the sentence it demonstrates. -->
-    <span class="footer__brand"><svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><rect x="0.5" y="3.5" width="15" height="9" rx="2" fill="#0d1218" stroke="rgba(255,255,255,.16)"/><rect x="2.5" y="5.5" width="6" height="5" rx="1" fill="#64b4fa"/><rect x="10" y="5.5" width="3.5" height="5" rx="1" fill="rgba(100,180,250,.30)"/></svg><span class="imark"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></span>
-    <!-- Relative, and it has to stay relative: the front door serves this same
-         file from idlescreen.io while the app serves it from idlescreen.app,
-         and the filename is the one form that resolves on both.
-         build-frontdoor.js fails the build if terms.html ever stops shipping
-         beside it. -->
+    <a href="https://idlescreen.io/" class="signature"><span class="imark imark--led"><span class="imark__idle">idle</span><span class="imark__screen">screen</span></span></a>
+    <a class="footer__link" href="#board">Board setup</a>
+    <a class="footer__link" href="#top">Back to top</a>
     <a class="footer__link" href="terms.html">Terms &amp; privacy</a>
   </div>
 </footer>
 
-<script src="js/info.js" type="module"></script>
+<script src="js/info.js?v=orbit-1" type="module"></script>
 </body>
 </html>

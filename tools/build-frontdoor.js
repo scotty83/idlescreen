@@ -18,6 +18,8 @@ const out = outputDir(repo, process.argv[2], 'dist/frontdoor', 'front door');
 
 const FILES = [
   // [source under site/, destination under dist/frontdoor/]
+  // Keep /info and cached /info.html links working, including every fragment.
+  ['info.html', 'widgets.html'],
   ['info.html', 'info.html'],
   // The guide's footer links this relatively, so it must exist on BOTH
   // origins — idlescreen.io/terms and idlescreen.app/terms are the same bytes. The
@@ -77,9 +79,10 @@ const pages = ['index.html', ...FILES.map(([, d]) => d).filter((d) => d.endsWith
 const shipped = new Set([...FILES.map(([, d]) => d), 'index.html', ...generated]);
 const missing = pages.flatMap((page) => {
   const html = readFileSync(resolve(out, page), 'utf8');
-  return [...html.matchAll(/(?:href|src)="([^"#]+)[^"]*"/g)]
+  // Only the path names a file. Cache versions and fragments stay in the URL.
+  return [...html.matchAll(/(?:href|src)="([^"?#]+)[^"]*"/g)]
     .map((m) => m[1])
-    .filter((r) => !/^https?:/.test(r) && !shipped.has(r)
+    .filter((r) => !/^https?:/.test(r) && !shipped.has(r) && !shipped.has(r + '.html')
       && !(r.startsWith('assets/info/') && existsSync(resolve(out, r))))
     .map((r) => r + ' (from ' + page + ')');
 });

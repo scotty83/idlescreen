@@ -151,7 +151,8 @@ describe('widget label coverage', () => {
   });
 });
 
-import { WIDGET_GROUPS } from '../site/js/config.js';
+import { labelOf } from '../site/js/catalog.js';
+import { WIDGET_GROUPS, isLaunched } from '../site/js/config.js';
 
 describe('WIDGET_GROUPS taxonomy', () => {
   it('is an exact partition of WIDGET_IDS (every id in exactly one group, no extras)', () => {
@@ -229,38 +230,34 @@ describe('WIDGET_GROUPS taxonomy', () => {
   });
 });
 
-// /info is the third consumer of the taxonomy and the one with no runtime: its
-// group dividers, the names under each, and the "All N of them" total are all
-// hand-written, so they drift silently the moment a group moves. The guide
-// deliberately documents FEWER cards than exist (nothing double-gated), so the
-// guard checks shape and internal arithmetic, never "documents everything".
-const guide = await readFile(resolve(process.cwd(), 'site/info.html'), 'utf8');
-const folds = [...guide.matchAll(/<details class="fold" id="[^"]+">([\s\S]*?)<\/details>/g)]
-  .map(([, body]) => ({
-    name: (body.match(/fold__name">([^<]+)</) || [])[1]?.replace(/&amp;/g, '&'),
-    listed: ((body.match(/fold__ids">([^<]*)</) || [])[1] || '').split('&middot;').filter((s) => s.trim()).length,
-    rows: (body.match(/row__name/g) || []).length,
-  }));
-
-describe('/info guide tracks WIDGET_GROUPS', () => {
-  it('carries one fold per group, in WIDGET_GROUPS order, and no retired label', () => {
-    expect(folds.map((f) => f.name)).toEqual(WIDGET_GROUPS.map((g) => g.label));
-  });
-
-  it('agrees with itself: the at-rest name list matches the rows behind each fold', () => {
-    for (const f of folds) expect(f.listed, f.name).toBe(f.rows);
-  });
-
-  it('documents no card that does not exist, and no more than the group holds', () => {
-    for (const f of folds) {
-      const group = WIDGET_GROUPS.find((g) => g.label === f.name);
-      expect(f.rows, f.name).toBeLessThanOrEqual(group.ids.filter((id) => !isRetired(id)).length);
+// The static directory also works without scripts. Catch drift in labels,
+// production availability, group counts and per-widget documentation links.
+describe('public widget directory', () => {
+  it('matches the production catalogue and links every row to a docs page', async () => {
+    const root = document.createElement('div');
+    root.innerHTML = await readFile(resolve('site/info.html'), 'utf8');
+    const sections = [...root.querySelectorAll('.category')];
+    const links = [...root.querySelectorAll('.groups a')];
+    expect(sections).toHaveLength(WIDGET_GROUPS.length);
+    expect(links).toHaveLength(sections.length + 1);
+    for (const [i, group] of WIDGET_GROUPS.entries()) {
+      const section = sections[i];
+      const ids = group.ids.filter(id => !isRetired(id) && isLaunched(id, 'idlescreen.app'));
+      expect(section.querySelector('h2').textContent).toBe(group.label);
+      expect(links[i+1].hash).toBe('#' + section.id);
+      expect(links[i+1].querySelector('span').textContent).toBe(group.label);
+      expect(links[i+1].querySelector('.count').textContent).toBe(String(ids.length));
+      const entries = [...section.querySelectorAll('a.entry')];
+      expect(entries.map(a => a.querySelector('strong').textContent)).toEqual(ids.map(labelOf));
+      for (const entry of entries) {
+        const url = new URL(entry.href);
+        expect(url.origin).toBe('https://idlescreen.io');
+        expect(url.pathname).toMatch(/^\/docs\/widgets\/[a-z-]+\/[a-z0-9-]+\/$/);
+        const path = 'docs-site/src/content' + url.pathname.slice(0, -1) + '.md';
+        expect(await readFile(resolve(path), 'utf8')).toContain('title:');
+      }
     }
-  });
-
-  it('the hero total is the number of cards actually documented', () => {
-    const total = folds.reduce((n, f) => n + f.rows, 0);
-    expect(guide).toContain(`All ${total} of them`);
+    expect(links[0].querySelector('.count').textContent).toBe(String(root.querySelectorAll('.entry').length));
   });
 });
 

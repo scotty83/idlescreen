@@ -38,7 +38,8 @@ describe('the front door names idlescreen.io as its one home', () => {
     const map = Object.fromEntries(builtPages().map((p) => [p, canonicals(built(p))]));
     expect(map).toEqual({
       'index.html': ['https://idlescreen.io/'],
-      'info.html': ['https://idlescreen.io/info'],
+      'widgets.html': ['https://idlescreen.io/widgets'],
+      'info.html': ['https://idlescreen.io/widgets'],
       'terms.html': ['https://idlescreen.io/terms'],
     });
   });
@@ -46,13 +47,21 @@ describe('the front door names idlescreen.io as its one home', () => {
   it('carries the same canonical in the copy the app hosts serve', () => {
     // idlescreen.app/info and /terms are the source files themselves, and they
     // are exactly the duplicates the canonical exists to fold in.
-    expect(canonicals(read('site/info.html'))).toEqual(['https://idlescreen.io/info']);
+    expect(canonicals(read('site/info.html'))).toEqual(['https://idlescreen.io/widgets']);
     expect(canonicals(read('site/terms.html'))).toEqual(['https://idlescreen.io/terms']);
     expect(built('info.html')).toBe(read('site/info.html'));
+    expect(built('widgets.html')).toBe(built('info.html'));
   });
 
   it('keeps its public pages indexable', () => {
     for (const page of builtPages()) expect(built(page)).not.toContain('noindex');
+  });
+
+  it('does not reuse cached pre-directory scripts or styles on either guide route', () => {
+    for (const page of ['widgets.html', 'info.html']) {
+      expect(built(page)).toMatch(/href="css\/info\.css\?v=[^"]+"/);
+      expect(built(page)).toMatch(/src="js\/info\.js\?v=[^"]+"/);
+    }
   });
 });
 
@@ -64,7 +73,7 @@ describe('the front door\'s sitemap', () => {
     // fails the build, and one added with a canonical lands here by itself.
     const declared = [...new Set(builtPages().flatMap((p) => canonicals(built(p))))];
     expect(locs().sort()).toEqual(declared.sort());
-    expect(locs()).toEqual(['https://idlescreen.io/', 'https://idlescreen.io/info', 'https://idlescreen.io/terms']);
+    expect(locs()).toEqual(['https://idlescreen.io/', 'https://idlescreen.io/widgets', 'https://idlescreen.io/terms']);
   });
 
   it('points every entry at a page this build actually ships', () => {
@@ -114,8 +123,10 @@ describe('public homepage', () => {
     const home = built('index.html');
     expect(home).toContain('id="presets"');
     expect(home).toContain('id="saverChoices"');
-    expect(home).toContain('href="info.html#whatsnew"');
+    expect(home).toContain('href="widgets#whatsnew"');
     expect(home).toContain('href="terms.html"');
+    expect(home).toContain('href="widgets">Widget guide');
+    expect(home).toMatch(/href="widgets"\s*>Explore all widgets/);
     expect(home).toContain('href="https://idlescreen.app/setup"');
     expect(built('info.html')).toContain('id="whatsnew"');
     expect(built('info.html')).toContain('id="widgets"');
@@ -124,10 +135,13 @@ describe('public homepage', () => {
   it('forwards every old guide anchor, preserving the query, and leaves other hashes alone', () => {
     const guide = built('info.html').replace(/<!--[\s\S]*?-->/g, '');
     const ids = [...guide.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids).toEqual(expect.arrayContaining(['top', 'log', 'whatsnew', 'widgets', 'screensavers']));
+    expect(ids).toEqual(expect.arrayContaining([
+      'top','log','whatsnew','widgets','screensavers','yours','board','modes',
+      'commute','weather','markets','sports','news','images','extras','reference',
+    ]));
     for (const id of ids) {
       const url = new URL('https://idlescreen.io/?ref=board#' + id);
-      expect(guideBookmark(url)).toBe('info.html?ref=board#' + id);
+      expect(guideBookmark(url)).toBe('widgets?ref=board#' + id);
     }
     expect(guideBookmark(new URL('https://idlescreen.io/'))).toBeNull();
     expect(guideBookmark(new URL('https://idlescreen.io/#intro'))).toBeNull();

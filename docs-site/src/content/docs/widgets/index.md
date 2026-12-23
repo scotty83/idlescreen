@@ -3,6 +3,9 @@ title: How widgets work
 description: "Thirty-five cards in eight groups, all optional. What's common to every one of them, before the per-widget detail."
 ---
 
+To find a widget by name or topic, search the [widget guide](https://idlescreen.io/widgets).
+Choose a group to narrow the results, then select a widget for its instructions.
+
 Everything on the dashboard is a widget you chose. There are thirty-five,
 sorted into the eight groups in the sidebar — the same groups you'll see in
 the editor's tray and in Settings.
