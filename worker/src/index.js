@@ -30,7 +30,7 @@ import {
 import { shareInFlight } from './inflight.js';
 import { inUS, NO_ALERTS } from '../../site/js/weather-sources.js';
 import { lirrQuery, mnrQuery, lirrDepartures, mnrDepartures, RAIL_FAILED_HEADER } from './rail.js';
-import { runHealthChecks, notify, alertPlan, nextFailingState, heartbeat } from './health.js';
+import { runHealthChecks, notify, alertPlan, nextAlertState, heartbeat } from './health.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -668,9 +668,10 @@ async function fetchServices(origin, ids, env) {
 const selfFetch = (env) => (routePath, init) =>
   handlers.fetch(new Request('https://api.roomboard.app' + routePath, init), env);
 
-// Last-alerted failing-check set, so the cron only alerts on a CHANGE (see
-// alertPlan). Lives in the CODES KV, which is GLOBAL — the Cache API this
-// replaces is colo-local, and that lost the all-clear twice (the weather 503 of
+// Which checks an operator has been told are down, and which have failed once
+// and wait for a second run to confirm them, so the cron only alerts on a
+// confirmed CHANGE (see alertPlan). Lives in the CODES KV, which is GLOBAL — the
+// Cache API this replaces is colo-local, and that lost the all-clear twice (the weather 503 of
 // 2026-08-19, the code 429 of 2026-08-21): the recovering run landed in a
 // different colo than the red one, read empty state, saw all green, concluded
 // nothing had changed, and the recovery notice was swallowed forever. A red that
@@ -679,9 +680,10 @@ const selfFetch = (env) => (routePath, init) =>
 //
 // KV writes are the thing to be careful with here: the namespace is capped at
 // 1000/day and draining it broke setup-code minting outright once already (see
-// postCode). So this writes ONLY when the set actually changes. The cron runs 72
-// times a day; a quiet day spends ZERO writes, and even a bad day is a handful
-// (one per transition), against the ~144/day the code canary already costs. The
+// postCode). So this writes ONLY when the state actually changes. The cron runs
+// 72 times a day; a quiet day spends ZERO writes, and even a bad day is a few
+// dozen (one per transition, a failure that never pages included), against the
+// ~144/day the code canary already costs. The
 // 72 reads/run land on the far higher read cap and are not worth counting.
 //
 // The key carries no `code:` prefix, so it cannot collide with a minted code by
@@ -691,21 +693,44 @@ const selfFetch = (env) => (routePath, init) =>
 // ongoing outage once, which is the harmless direction.
 const HEALTH_STATE_KEY = 'health:laststate';
 const HEALTH_STATE_TTL_S = 7 * 24 * 3600;
-async function readHealthFailing(env) {
+// `known` is false when there is no telling what the last run saw (no KV, or a
+// read that failed), as opposed to a first run, which is known to be empty. The
+// cron then pages without waiting for a second failure: it could not recognise
+// one, and KV being down is itself among the things it watches for.
+async function readAlertState(env) {
+  if (!env?.CODES) return { known: false, state: {} };
   try {
-    const raw = await env?.CODES?.get(HEALTH_STATE_KEY);
-    if (raw) return JSON.parse(raw).failing ?? [];
-  } catch { /* first run / KV unavailable — treat as no prior failures */ }
-  return [];
+    const raw = await env.CODES.get(HEALTH_STATE_KEY);
+    return { known: true, state: raw ? JSON.parse(raw) : {} };
+  } catch {
+    return { known: false, state: {} };
+  }
 }
-async function writeHealthFailing(env, failing, prevFailing = []) {
+// Whether the next run will find this state.
+async function writeAlertState(env, next, prev) {
   // Write-on-change only, per the cap note above. Order-insensitive, matching
   // alertPlan's own comparison, so a reshuffled CHECKS list can't spend a write.
-  const same = failing.length === prevFailing.length && failing.every((n) => prevFailing.includes(n));
-  if (same) return;
+  const print = (s) => JSON.stringify([[...(s.failing ?? [])].sort(), Object.entries(s.pending ?? {}).sort()]);
+  if (print(next) === print(prev)) return true;
+  if (!env?.CODES) return false;
   try {
-    await env?.CODES?.put(HEALTH_STATE_KEY, JSON.stringify({ failing }), { expirationTtl: HEALTH_STATE_TTL_S });
-  } catch { /* best effort — a lost write costs one duplicate page next run */ }
+    await env.CODES.put(HEALTH_STATE_KEY, JSON.stringify(next), { expirationTtl: HEALTH_STATE_TTL_S });
+    return true;
+  } catch {
+    return false;
+  }
+}
+// The cron's report turned into at most one page, usually none (see alertPlan).
+async function alertOn(env, report) {
+  const { known, state } = await readAlertState(env);
+  const plan = alertPlan(report, state, { confirm: known });
+  // At-least-once: the persisted set only advances once the page is actually
+  // delivered (see nextAlertState).
+  const delivered = plan.text ? await notify(env, plan.text) : true;
+  const kept = await writeAlertState(env, nextAlertState(plan, state, delivered), state);
+  // A first failure that could not be written down would be a first failure
+  // again next run, and every run after: say it now instead.
+  if (!kept && Object.keys(plan.pending).length) await notify(env, alertPlan(report, state, { confirm: false }).text);
 }
 
 // /health must stay public (external uptime monitors hit it), which leaves the
@@ -1167,20 +1192,7 @@ const handlers = {
     // a cron that stops firing OR a run that hangs/throws both go silent and
     // trip the external check (see heartbeat in health.js).
     ctx.waitUntil(heartbeat(env));
-    // Alert only when the failing set changes (see alertPlan), so an ongoing
-    // outage doesn't page every 20 min.
-    const prevFailing = await readHealthFailing(env);
-    const plan = alertPlan(report, prevFailing);
-    if (plan.changed && plan.text) {
-      // At-least-once: only advance the persisted set once the page is actually
-      // delivered (nextFailingState holds prevFailing on a delivery failure so
-      // the next run re-pages instead of silently swallowing the alert). Handing
-      // prevFailing to the write is what lets it skip a put that would store
-      // what is already there — an undelivered page lands here too.
-      ctx.waitUntil(notify(env, plan.text).then((ok) => writeHealthFailing(env, nextFailingState(plan, prevFailing, ok), prevFailing)));
-    } else {
-      ctx.waitUntil(writeHealthFailing(env, nextFailingState(plan, prevFailing, true), prevFailing));
-    }
+    ctx.waitUntil(alertOn(env, report));
   },
 };
 

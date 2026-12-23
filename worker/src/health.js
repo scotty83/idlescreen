@@ -860,35 +860,60 @@ export async function runHealthChecks(env, selfFetch, extFetch = fetch, opts = {
   return { ok: results.every((r) => r.ok), at: new Date().toISOString(), results };
 }
 
-// Decides whether to alert this run, given the set of checks that failed LAST
-// run (persisted by the caller). Only a CHANGE pages: a check flipping fail↔ok.
-// An ongoing outage stays silent after its first alert, so a stuck dependency
-// (e.g. NJT's token cap all afternoon) doesn't page every 20 min. Returns the
-// current failing-check names for the caller to persist for next time.
-export function alertPlan(report, prevFailing = []) {
-  const failing = report.results.filter((r) => !r.ok);
+// How far apart two failed runs must be for the second to confirm the first.
+// Cron delivery is at-least-once, so a run can fire twice within seconds, and a
+// twin saying the same thing is not a second look. Half the cron's 20 minutes.
+const CONFIRM_AFTER_MS = 10 * 60 * 1000;
+
+// Decides whether to alert this run, given what the last run left behind:
+//   failing: the checks an operator has been told are down.
+//   pending: { name: epoch ms } of checks that have failed but not been told,
+//            and when each was first seen failing.
+// A check pages on its SECOND failed run in a row, and not before. These are
+// free upstreams reached by a single request, and in the month to 2026-12-22
+// nearly every page was one lost request that had cleared by the next run,
+// which taught nobody anything but to ignore the channel. The price is hearing
+// of a real outage 20 minutes later. A failure that clears unconfirmed is never
+// mentioned, and nor is its recovery.
+// Beyond that only a CHANGE pages, so an ongoing outage (e.g. NJT's token cap
+// all afternoon) stays silent after its first alert. A recovery pages at once.
+// `confirm: false` pages on the first failure: for a caller that cannot
+// remember one, where waiting for a second would mean waiting for ever.
+export function alertPlan(report, prev = {}, { confirm = true } = {}) {
+  const told = prev.failing ?? [];
+  const seen = prev.pending ?? {};
+  const now = Date.parse(report.at);
+  const down = report.results.filter((r) => !r.ok);
+  const failing = down.filter((r) => told.includes(r.name) || !confirm || now - seen[r.name] >= CONFIRM_AFTER_MS);
   const names = failing.map((r) => r.name);
-  const sameSet = names.length === prevFailing.length && names.every((n) => prevFailing.includes(n));
-  if (sameSet) return { changed: false, failing: names, text: null };
-  const recovered = prevFailing.filter((n) => !names.includes(n));
+  const pending = Object.fromEntries(down.filter((r) => !failing.includes(r)).map((r) => [r.name, seen[r.name] ?? now]));
+  const recovered = told.filter((n) => !down.some((r) => r.name === n));
+  if (!recovered.length && names.every((n) => told.includes(n))) return { changed: false, failing: names, pending, text: null };
+  const waiting = Object.keys(pending);
   let text;
   if (failing.length) {
     text = `🔴 idlescreen health: ${failing.map((r) => `${r.name} (${r.detail})`).join(', ')}`;
     if (recovered.length) text += ` (recovered: ${recovered.join(', ')})`;
+  } else if (waiting.length) {
+    // Not "all clear" while something else has just failed for the first time.
+    text = `✅ idlescreen health: recovered: ${recovered.join(', ')} (rechecking: ${waiting.join(', ')})`;
   } else {
     text = `✅ idlescreen health: all clear (recovered: ${recovered.join(', ')})`;
   }
-  return { changed: true, failing: names, text: `${text} — ${report.at}` };
+  return { changed: true, failing: names, pending, text: `${text} — ${report.at}` };
 }
 
-// Which failing-set to persist for the next run's comparison. An attempted page
-// that was NOT delivered (Slack/ntfy blip) must hold the PREVIOUS set, so the
-// next run still sees a change and re-pages — otherwise a transient webhook
-// outage silently swallows the only alert (at-least-once). A delivered page (or
-// a run with nothing to send) advances to this run's set.
-export function nextFailingState(plan, prevFailing, delivered) {
-  if (plan.changed && plan.text && !delivered) return prevFailing;
-  return plan.failing;
+// What to persist for the next run's comparison. An attempted page that was NOT
+// delivered (Slack/ntfy blip) must hold the PREVIOUS told set, so the next run
+// still sees a change and re-pages — otherwise a transient webhook outage
+// silently swallows the only alert (at-least-once). A check that page would have
+// announced goes back to pending with its first-seen time, already confirmed. A
+// delivered page (or a run with nothing to send) advances to this run's state.
+export function nextAlertState(plan, prev = {}, delivered) {
+  if (!plan.text || delivered) return { failing: plan.failing, pending: plan.pending };
+  const told = prev.failing ?? [];
+  const untold = plan.failing.filter((n) => !told.includes(n) && prev.pending?.[n] !== undefined);
+  return { failing: told, pending: { ...plan.pending, ...Object.fromEntries(untold.map((n) => [n, prev.pending[n]])) } };
 }
 
 // Dead-man's switch: the monitor cannot watch itself, so every completed

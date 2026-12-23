@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { CHECKS, runHealthChecks, notify, alertPlan, nextFailingState, heartbeat } from '../../worker/src/health.js';
+import { CHECKS, runHealthChecks, notify, alertPlan, nextAlertState, heartbeat } from '../../worker/src/health.js';
 import { QUOTE_IDLE_MAX_S } from '../../worker/src/markets.js';
 import { SPORTS_IDLE_MAX_S } from '../../worker/src/sports.js';
 import { APOD_TTL_S } from '../../worker/src/apod.js';
@@ -629,7 +629,7 @@ describe('idlescreen aliases (same stacks, separately detachable names)', () => 
   it('each alias pages under its own name, so an operator knows which is dark', () => {
     const plan = alertPlan(
       { at: '2026-08-21T00:00:00Z', results: [{ name: 'site-idlescreen', ok: false, detail: 'HTTP 404' }, { name: 'site', ok: true }] },
-      [],
+      { pending: { 'site-idlescreen': Date.parse('2026-08-20T23:40:00Z') } },
     );
     expect(plan.text).toContain('site-idlescreen (HTTP 404)');
     expect(plan.failing).toEqual(['site-idlescreen']);
@@ -1206,7 +1206,7 @@ describe('notify', () => {
     expect(init.headers.Title).toBe('idlescreen health');
     expect(init.body).toBe('markets (HTTP 503)');
   });
-  // Delivery signal drives at-least-once persistence (see nextFailingState).
+  // Delivery signal drives at-least-once persistence (see nextAlertState).
   it('reports true when there is no channel to deliver to (unwired, not a failure to retry)', async () => {
     expect(await notify({}, 'x', vi.fn())).toBe(true);
   });
@@ -1224,61 +1224,80 @@ describe('notify', () => {
   });
 });
 
-describe('nextFailingState (at-least-once persistence)', () => {
-  it('holds the previous set when an alert was attempted but NOT delivered (re-pages next run)', () => {
-    const plan = { changed: true, text: '🔴 njt down', failing: ['njt'] };
-    expect(nextFailingState(plan, [], false)).toEqual([]);
-  });
-  it('advances to this run\'s set once the alert is delivered', () => {
-    const plan = { changed: true, text: '🔴 njt down', failing: ['njt'] };
-    expect(nextFailingState(plan, [], true)).toEqual(['njt']);
-  });
-  it('advances when there was nothing to send (unchanged set)', () => {
-    const plan = { changed: false, text: null, failing: ['njt'] };
-    expect(nextFailingState(plan, ['njt'], true)).toEqual(['njt']);
-  });
-});
-
-describe('alertPlan (alert only on change)', () => {
+describe('alertPlan', () => {
+  const AT = '2026-07-22T00:00:00Z';
+  const NOW = Date.parse(AT);
+  const LAST_RUN = NOW - 20 * 60000;
   const mk = (name, ok, detail = 'ok') => ({ name, ok, detail });
-  const rep = (results) => ({ at: '2026-07-22T00:00:00Z', results });
+  const rep = (...results) => ({ at: AT, results });
+  const njtDown = mk('njt', false, 'stale 500 min old');
 
-  it('stays silent when the failing set is unchanged (ongoing outage)', () => {
-    const plan = alertPlan(rep([mk('njt', false, 'stale 500 min old'), mk('site', true)]), ['njt']);
-    expect(plan.changed).toBe(false);
-    expect(plan.text).toBeNull();
-    expect(plan.failing).toEqual(['njt']);
+  it('says nothing of a first failure, and remembers when it was', () => {
+    expect(alertPlan(rep(njtDown, mk('site', true)), {})).toEqual({ changed: false, failing: [], pending: { njt: NOW }, text: null });
+  });
+  it('pages when the next run finds it still failing', () => {
+    const plan = alertPlan(rep(njtDown, mk('site', true)), { failing: [], pending: { njt: LAST_RUN } });
+    expect(plan.text).toContain('🔴 idlescreen health: njt (stale 500 min old)'); // lowercase always, brand rule
+    expect(plan).toMatchObject({ changed: true, failing: ['njt'], pending: {} });
+  });
+  it('does not take a run fired twice for a second failure, and keeps the first time', () => {
+    const seen = NOW - 5000;
+    expect(alertPlan(rep(njtDown), { pending: { njt: seen } })).toEqual({ changed: false, failing: [], pending: { njt: seen }, text: null });
+  });
+  it('never mentions a failure that cleared unconfirmed', () => {
+    expect(alertPlan(rep(mk('njt', true)), { failing: [], pending: { njt: LAST_RUN } })).toEqual({ changed: false, failing: [], pending: {}, text: null });
+  });
+  it('different checks failing once each, run after run, page nobody', () => {
+    const plan = alertPlan(rep(njtDown, mk('golf', true)), { pending: { golf: LAST_RUN } });
+    expect(plan).toMatchObject({ text: null, pending: { njt: NOW } });
+  });
+  it('stays silent through an outage already told', () => {
+    expect(alertPlan(rep(njtDown), { failing: ['njt'] })).toMatchObject({ changed: false, failing: ['njt'], text: null });
+  });
+  it('reads the state the monitor stored before there was a pending list', () => {
+    expect(alertPlan(rep(mk('njt', true)), { failing: ['njt'] }).text).toContain('all clear (recovered: njt)');
   });
   it('stays silent when all green and nothing was failing', () => {
-    expect(alertPlan(rep([mk('site', true), mk('njt', true)]), []).changed).toBe(false);
+    expect(alertPlan(rep(mk('site', true)), {}).changed).toBe(false);
   });
-  it('alerts on a newly-failing check', () => {
-    const plan = alertPlan(rep([mk('njt', false, 'stale 500 min old'), mk('site', true)]), []);
-    expect(plan.changed).toBe(true);
-    expect(plan.text).toContain('🔴');
-    expect(plan.text).toContain('idlescreen health:'); // lowercase always, brand rule
-    expect(plan.text).toContain('njt (stale 500 min old)');
-    expect(plan.failing).toEqual(['njt']);
-  });
-  it('sends a recovery notice when the last failure clears', () => {
-    const plan = alertPlan(rep([mk('njt', true), mk('site', true)]), ['njt']);
-    expect(plan.changed).toBe(true);
-    expect(plan.text).toContain('✅');
-    expect(plan.text).toContain('idlescreen health:');
-    expect(plan.text).toContain('all clear');
-    expect(plan.text).toContain('recovered: njt');
+  it('sends the recovery at once', () => {
+    const plan = alertPlan(rep(mk('njt', true)), { failing: ['njt'], pending: {} });
+    expect(plan.text).toContain('✅ idlescreen health: all clear (recovered: njt)');
     expect(plan.failing).toEqual([]);
   });
-  it('alerts when another check fails on top of an existing one', () => {
-    const plan = alertPlan(rep([mk('njt', false, 'stale 500 min old'), mk('markets', false, 'HTTP 502')]), ['njt']);
-    expect(plan.changed).toBe(true);
+  it('does not call it all clear while something else has just failed', () => {
+    const plan = alertPlan(rep(mk('njt', true), mk('markets', false, 'HTTP 502')), { failing: ['njt'] });
+    expect(plan.text).toContain('recovered: njt (rechecking: markets)');
+    expect(plan.text).not.toContain('all clear');
+    expect(plan.pending).toEqual({ markets: NOW });
+  });
+  it('pages when another check is confirmed on top of an existing one', () => {
+    const plan = alertPlan(rep(njtDown, mk('markets', false, 'HTTP 502')), { failing: ['njt'], pending: { markets: LAST_RUN } });
     expect(plan.text).toContain('markets (HTTP 502)');
-    expect(plan.failing.sort()).toEqual(['markets', 'njt']);
+    expect(plan.failing).toEqual(['njt', 'markets']);
   });
   it('notes a partial recovery while another stays down', () => {
-    const plan = alertPlan(rep([mk('njt', false, 'stale 500 min old'), mk('markets', true)]), ['njt', 'markets']);
-    expect(plan.changed).toBe(true);
-    expect(plan.text).toContain('njt (stale 500 min old)');
-    expect(plan.text).toContain('recovered: markets');
+    const plan = alertPlan(rep(njtDown, mk('markets', true)), { failing: ['njt', 'markets'] });
+    expect(plan.text).toContain('njt (stale 500 min old) (recovered: markets)');
+  });
+  it('confirm: false pages on the first failure', () => {
+    expect(alertPlan(rep(njtDown), {}, { confirm: false })).toMatchObject({ changed: true, failing: ['njt'], pending: {} });
+  });
+
+  describe('nextAlertState (at-least-once)', () => {
+    const prev = { failing: [], pending: { njt: LAST_RUN } };
+    const plan = alertPlan(rep(njtDown, mk('markets', false, 'HTTP 502')), prev);
+    it('advances once the page is delivered', () => {
+      expect(nextAlertState(plan, prev, true)).toEqual({ failing: ['njt'], pending: { markets: NOW } });
+    });
+    it('an undelivered page leaves its check confirmed but untold, so the next run pages', () => {
+      const next = nextAlertState(plan, prev, false);
+      expect(next).toEqual({ failing: [], pending: { njt: LAST_RUN, markets: NOW } });
+      expect(alertPlan(rep(njtDown), next).text).toContain('njt');
+    });
+    it('an undelivered recovery is still owed', () => {
+      const was = { failing: ['njt'] };
+      expect(nextAlertState(alertPlan(rep(mk('njt', true)), was), was, false).failing).toEqual(['njt']);
+    });
   });
 });

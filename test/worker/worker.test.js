@@ -4695,7 +4695,7 @@ describe('the setup-code write budget stays off the public path', () => {
     await worker.scheduled({}, e, { waitUntil: (p) => waits.push(p), passThroughOnException() {} });
     await Promise.all(waits);
     // The cycle's own two writes. The cron's other KV write, the alert state,
-    // is counted separately below: it only spends a write when the failing set
+    // is counted separately below: it only spends a write when the state
     // CHANGES, which this first-ever run does (empty → the dead network's set).
     expect(codes.puts.filter((k) => k.startsWith('code:'))).toHaveLength(1);
     expect(codes.deletes).toHaveLength(1);
@@ -4827,11 +4827,34 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     return posted;
   };
 
-  it('the red pages, the recovery pages too — across a fresh isolate and a cold cache', async () => {
-    // The exact sequence that broke twice. Run one is red (the network is dead),
-    // run two is wholly green; nothing carries between them but the KV.
+  // Twenty minutes pass: what the last run saw failing was first seen then.
+  const later = (codes) => {
+    const s = JSON.parse(codes.store.get(STATE_KEY));
+    for (const n of Object.keys(s.pending)) s.pending[n] -= 20 * 60000;
+    codes.store.set(STATE_KEY, JSON.stringify(s));
+  };
+  // Two red runs, which is what it takes to page.
+  const outage = async (codes) => {
+    const first = await cron(codes);
+    later(codes);
+    return [first, await cron(codes)];
+  };
+
+  it('one red run between green ones pages nobody', async () => {
     const codes = mockCodes();
-    const red = await cron(codes);
+    expect(await cron(codes)).toEqual([]);
+    later(codes);
+    await seedGreenFeeds();
+    expect(await cron(codes, greenNet())).toEqual([]);
+    expect(JSON.parse(codes.store.get(STATE_KEY))).toEqual({ failing: [], pending: {} });
+  });
+
+  it('the red pages, the recovery pages too — across a fresh isolate and a cold cache', async () => {
+    // The exact sequence that broke twice. The first runs are red (the network
+    // is dead), the last wholly green; nothing carries between them but the KV.
+    const codes = mockCodes();
+    const [first, red] = await outage(codes);
+    expect(first).toEqual([]);
     expect(red).toHaveLength(1);
     expect(red[0]).toContain('🔴 idlescreen health:');
     expect(JSON.parse(codes.store.get(STATE_KEY)).failing.length).toBeGreaterThan(0);
@@ -4845,7 +4868,7 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     expect(clear).toHaveLength(1);
     expect(clear[0]).toContain('✅ idlescreen health: all clear');
     expect(clear[0]).toContain('recovered:');
-    expect(JSON.parse(codes.store.get(STATE_KEY))).toEqual({ failing: [] });
+    expect(JSON.parse(codes.store.get(STATE_KEY))).toEqual({ failing: [], pending: {} });
   });
 
   it('never touches the Cache API key it used to live under', async () => {
@@ -4857,17 +4880,17 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     expect(codes.store.has(STATE_KEY)).toBe(true);
   });
 
-  it('writes only when the failing set CHANGES (the 1000/day cap)', async () => {
+  it('writes only when the state CHANGES (the 1000/day cap)', async () => {
     // 72 runs a day through a namespace that broke setup codes once when its
     // write cap was drained. An ongoing outage must cost nothing.
     const codes = mockCodes();
-    await cron(codes);
-    expect(stateKeys(codes)).toHaveLength(1); // [] → the dead network's set
+    await outage(codes);
+    expect(stateKeys(codes)).toHaveLength(2); // seen failing, then told
     const silent = await cron(codes);
     expect(silent).toEqual([]); // unchanged, so no page
-    expect(stateKeys(codes)).toHaveLength(1); // and no second write
+    expect(stateKeys(codes)).toHaveLength(2); // and no further write
     await cron(codes);
-    expect(stateKeys(codes)).toHaveLength(1);
+    expect(stateKeys(codes)).toHaveLength(2);
   });
 
   it('reserves a key no minted code can collide with, and lets it expire', async () => {
@@ -4880,10 +4903,9 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     expect(opts.expirationTtl).toBe(7 * 24 * 3600); // an abandoned deployment evaporates
   });
 
-  it('degrades to no-prior-state when the KV read fails, without throwing', async () => {
-    // A read error must look like a first run (one duplicate page at worst),
-    // never an exception out of the scheduled handler — that would skip the
-    // heartbeat and make a healthy cron look dead.
+  it('pages at once when the KV read fails, without throwing', async () => {
+    // With no memory of the last run a second failure cannot be recognised, so
+    // waiting for one would silence the monitor for as long as KV is down.
     const codes = mockCodes({ get: (k) => (k === 'health:laststate'
       ? Promise.reject(new Error('KV GET failed: 429 daily limit'))
       : Promise.resolve(null)) });
@@ -4892,12 +4914,13 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
     expect(posted[0]).toContain('🔴');
   });
 
-  it('survives a KV write failure: the page still goes out', async () => {
+  it('pages at once when the first failure cannot be written down', async () => {
     const codes = mockCodes({ put: (k, v) => (k === 'health:laststate'
       ? Promise.reject(new Error('KV PUT failed: 429'))
       : (codes.store.set(k, v), Promise.resolve())) });
     const posted = await cron(codes);
-    expect(posted).toHaveLength(1); // the alert is what matters; the state is best-effort
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain('🔴');
   });
 
   // Lives here for the green fixture above; the rest of the public cache's
@@ -4920,13 +4943,15 @@ describe('the health alert state lives in KV, because the Cache API is colo-loca
 
   it('re-pages next run when the alert was NOT delivered (at-least-once, unregressed)', async () => {
     // A Slack blip must not advance the state, or the only page for that outage
-    // is lost. The undelivered run also writes nothing: the set it would store
+    // is lost. The undelivered run also writes nothing: the state it would store
     // is the one already there.
     const codes = mockCodes();
+    await cron(codes);
+    later(codes);
     const dead = { match: /hooks\.slack\.com/, times: 3, status: 500, body: { error: 'nope' } };
     const posted = await cron(codes, [dead]);
     expect(posted).toHaveLength(1); // attempted
-    expect(stateKeys(codes)).toHaveLength(0); // but not remembered
+    expect(stateKeys(codes)).toHaveLength(1); // but not remembered: only the first run's write
     const again = await cron(codes);
     expect(again).toHaveLength(1); // so the next run pages again
     expect(again[0]).toContain('🔴');

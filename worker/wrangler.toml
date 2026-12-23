@@ -54,7 +54,10 @@ head_sampling_rate = 1
 # 20 min and posts to ALERT_WEBHOOK on failure. Delete this block to turn it off
 # (the /health route stays available for on-demand / external checks).
 [triggers]
-crons = ["*/20 * * * *"]
+# Off the hour on purpose: the US Weather Service all but stops answering for
+# two minutes at the top of every hour (0.3 s requests took 5 to 12 s or timed
+# out, 00:00:05 to 00:02:12 UTC on 2026-12-23), and a run at :00 always met it.
+crons = ["7,27,47 * * * *"]
 
 [[kv_namespaces]]
 binding = "CODES"
