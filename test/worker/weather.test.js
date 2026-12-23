@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { env, SELF } from 'cloudflare:test';
 import worker from '../../worker/src/index.js';
 import { forgetInFlight } from '../../worker/src/inflight.js';
-import { WEATHER_TTL_S, WARNINGS_TTL_S, AIR_TTL_S, AIR_PARTIAL_TTL_S, OPEN_METEO_FAIL_BACKOFF_S, NWS_UA } from '../../worker/src/weather.js';
+import { WEATHER_TTL_S, WARNINGS_TTL_S, AIR_TTL_S, AIR_PARTIAL_TTL_S, OPEN_METEO_FAIL_BACKOFF_S, NWS_UA, WARNINGS_TIMEOUT_MS, WARNINGS_AGAIN_MS, fetchWarnings } from '../../worker/src/weather.js';
 import { mapWeather } from '../../site/js/widgets/weather.js';
 import { forecastUrl, alertsUrl, airUrl, sunUrl } from '../../site/js/weather-sources.js';
 import FORECAST from '../fixtures/open-meteo-full-nyc.json';
@@ -227,9 +227,63 @@ describe('/weather', () => {
     upstream({ nws: { status: 503 } });
     await call(NYC);
     const ms = timeout.mock.calls.map(([n]) => n);
-    expect(ms).toHaveLength(3); // the forecast, and the warnings twice
-    const [forecast, ...attempts] = ms.sort((a, b) => b - a);
-    expect(attempts[0] + attempts[1] + 500).toBeLessThan(forecast); // 500: the pause between them
+    expect(ms).toHaveLength(2); // the forecast, and the warnings' two attempts together
+    expect(ms).toContain(WARNINGS_TIMEOUT_MS);
+    expect(WARNINGS_TIMEOUT_MS).toBeLessThan(Math.max(...ms));
+  });
+
+  describe('when the Weather Service is slow', () => {
+    afterEach(() => vi.useRealTimers());
+    // Each attempt answers after its own number of ms (null: never), and hangs up
+    // when its signal says so, as fetch does.
+    const slow = (...turns) => {
+      vi.useFakeTimers();
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+        const c = new AbortController();
+        setTimeout(() => c.abort(new DOMException('timed out', 'TimeoutError')), ms);
+        return c.signal;
+      });
+      const asked = [];
+      vi.stubGlobal('fetch', vi.fn((_url, { signal }) => new Promise((resolve, reject) => {
+        const turn = turns[asked.length];
+        asked.push({ at: Date.now(), signal });
+        signal.addEventListener('abort', () => reject(signal.reason));
+        if (turn !== null) setTimeout(() => (turn.status ? resolve(new Response('{}', { status: turn.status })) : resolve(Response.json(NWS))), turn.ms ?? turn);
+      })));
+      return asked;
+    };
+    const run = async (ms) => {
+      const got = fetchWarnings({ lat: 40.75, lon: -73.99 }).then((v) => v.features.length, (err) => err.name);
+      await vi.advanceTimersByTimeAsync(ms);
+      return Promise.race([got, 'still out']);
+    };
+
+    it('takes the first attempt\'s answer though a second has gone out beside it', async () => {
+      const asked = slow(6000, null);
+      expect(await run(6000)).toBe(2);
+      expect(asked).toHaveLength(2);
+      expect(asked[1].at - asked[0].at).toBe(WARNINGS_AGAIN_MS);
+      expect(asked[1].signal.aborted).toBe(true); // and hangs up on the other
+    });
+    it('takes the second\'s when the first was lost', async () => {
+      slow(null, 300);
+      expect(await run(WARNINGS_AGAIN_MS + 300)).toBe(2);
+    });
+    it('waits for the slow first when the second is refused', async () => {
+      slow(6000, { ms: 100, status: 429 });
+      expect(await run(6000)).toBe(2);
+    });
+    it('gives up on both together, in time', async () => {
+      const asked = slow(null, null);
+      expect(await run(WARNINGS_TIMEOUT_MS)).toBe('TimeoutError');
+      expect(asked).toHaveLength(2);
+    });
+    it('asks once when the first answers in good time', async () => {
+      const asked = slow(3000);
+      expect(await run(3000)).toBe(2);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(asked).toHaveLength(1);
+    });
   });
 
   // The US boxes take in Toronto. Its boards are not to be told "unknown" for ever.

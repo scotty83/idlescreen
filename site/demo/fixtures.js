@@ -242,6 +242,7 @@ export const DEMO_VMS = {
   },
   tennis: {
     updatedAt: 1783000000,
+    liveUntil: Infinity, // a frozen demo: its live match stays live
     name: 'Nordea Open',
     rows: [
       { tour: 'ATP', state: 'in', t: 1783000000000, round: 'Semifinal', a: 'C. Alcaraz', b: 'A. Zverev', aFlag: 'https://a.espncdn.com/i/teamlogos/countries/500/esp.png', bFlag: 'https://a.espncdn.com/i/teamlogos/countries/500/ger.png', sets: '6-4 3-2', winner: null, detail: 'Set 2' },

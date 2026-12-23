@@ -47,11 +47,16 @@ export const OPEN_METEO_FAIL_BACKOFF_S = 300;
 const WEATHER_TIMEOUT_MS = 8000;
 const AIR_TIMEOUT_MS = 5000;
 
-// The warnings are asked for twice, a moment apart, before they count as not to
-// be had, so that one lost request neither reaches the boards as "unknown" nor
-// pages through the health check. The two attempts and the pause (7.5 s) end
-// inside the eight seconds the forecast may take beside them.
-const WARNINGS_TIMEOUT_MS = 3500;
+// The warnings are asked for twice before they count as not to be had, so that
+// one lost request neither reaches the boards as "unknown" nor counts against
+// the health check. The second goes out a moment after the first fails, or beside
+// it once it has been quiet for WARNINGS_AGAIN_MS: a lost request and a slow one
+// look the same from here, and around the top of the hour the Weather Service is
+// slow, 1 to 12 s where 0.3 is usual (2026-12-23), so the first is not hung up
+// on. Both end at WARNINGS_TIMEOUT_MS, inside the eight seconds the forecast may
+// take beside them.
+export const WARNINGS_TIMEOUT_MS = 7500;
+export const WARNINGS_AGAIN_MS = 3500;
 const WARNINGS_RETRY_PAUSE_MS = 500;
 
 // How long a request may wait on another's (shareInFlight): the longest either
@@ -114,9 +119,9 @@ async function outOfArea(res) {
 // Throws when the answer holds no list: only a list, empty or not, says which
 // warnings are in force. `refused` marks a 4xx, which asking again would only
 // repeat.
-async function askWarnings(point) {
+async function askWarnings(point, signal) {
   const res = await fetch(alertsUrl(point), {
-    headers: { 'User-Agent': NWS_UA, Accept: 'application/geo+json' }, signal: AbortSignal.timeout(WARNINGS_TIMEOUT_MS),
+    headers: { 'User-Agent': NWS_UA, Accept: 'application/geo+json' }, signal,
   });
   if (res.status === 400 && await outOfArea(res)) return NO_ALERTS;
   if (!res.ok) throw Object.assign(new Error(`nws ${res.status}`), { refused: res.status < 500 });
@@ -126,12 +131,23 @@ async function askWarnings(point) {
 }
 
 export async function fetchWarnings(point) {
+  const settled = new AbortController();
+  const signal = AbortSignal.any([settled.signal, AbortSignal.timeout(WARNINGS_TIMEOUT_MS)]);
+  const first = askWarnings(point, signal);
+  let timer;
+  const quiet = new Promise((r) => { timer = setTimeout(r, WARNINGS_AGAIN_MS, 'quiet'); });
   try {
-    return await askWarnings(point);
-  } catch (err) {
-    if (err?.refused) throw err;
+    const early = await Promise.race([first.then(() => 'answered', (err) => err), quiet]);
+    if (early === 'answered') return await first;
+    if (early === 'quiet') return await Promise.any([first, askWarnings(point, signal)]);
+    if (early?.refused) throw early;
     await new Promise((r) => setTimeout(r, WARNINGS_RETRY_PAUSE_MS));
-    return askWarnings(point);
+    return await askWarnings(point, signal);
+  } catch (err) {
+    throw err instanceof AggregateError ? err.errors[0] : err; // Promise.any's, for the log
+  } finally {
+    clearTimeout(timer);
+    settled.abort(); // whichever is still out
   }
 }
 

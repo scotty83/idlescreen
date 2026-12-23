@@ -48,6 +48,26 @@ function matchScore(m) {
 
 const LIVE_DOT = '<b class="tennis-row__live">●</b> ';
 
+// How long an answer's matches may pass for live (seconds): one missed 5-minute
+// poll, and a little over. Past it a match keeps its score, under the card's "as
+// of", without the red dot or the live weight (My Teams' rule, see sports.js).
+export const LIVE_MAX_S = 12 * 60;
+
+// When the matches stop passing for live (epoch seconds): `liveUntil` from
+// fetchData. A payload saved by the version before that field goes by its own
+// time; one with neither never runs out.
+const liveEnd = (vm) => vm.liveUntil ?? (Number.isFinite(vm.updatedAt) ? vm.updatedAt + LIVE_MAX_S : Infinity);
+
+// The minute tick, and the moment a refresh fails (cardrun.js tickCard): matches
+// that have run out lose their live look in place, with no redraw.
+export function retime(el, nowMs) {
+  for (const row of el.querySelectorAll('.tennis-row--live[data-live-until]')) {
+    if (Number(row.dataset.liveUntil) >= nowMs / 1000) continue;
+    row.classList.remove('tennis-row--live');
+    row.querySelector('.tennis-row__live')?.remove();
+  }
+}
+
 // The overlay's small text: the tournament, then the calendar day the matches
 // are from. The feed carries no tournament day number, and the date is the fact
 // a reader actually wants beside a mixed board of finals and start times. It is
@@ -81,22 +101,23 @@ export function roundAbbrev(name = '') {
 export const BOARD_ROWS = 13;
 export const BOARD_MATCHES = BOARD_ROWS * 2;
 
-function tennisBoard(rows) {
+function tennisBoard(rows, fresh) {
+  const isLive = (m) => fresh && m.state === 'in';
   const shown = rows.slice(0, BOARD_MATCHES);
   const { columns, rows: perColumn } = dealColumns(shown.length, { fitsOneColumn: BOARD_ROWS });
   const split = columns > 1;
   return `<div class="tennis-board ${split ? 'tennis-board--split' : ''}"${gridStyle('--board-rows', perColumn)}>${shown
     .map(
-      (m) => `<div class="tennis-board__row ${m.state === 'in' ? 'tennis-row--live' : ''}">
+      (m) => `<div class="tennis-board__row ${isLive(m) ? 'tennis-row--live' : ''}">
         <span class="tennis-board__round">${escapeHtml(roundAbbrev(m.round))}</span>
-        <span class="tennis-board__match">${m.state === 'in' ? LIVE_DOT : ''}${matchLabel(m)}</span>
+        <span class="tennis-board__match">${isLive(m) ? LIVE_DOT : ''}${matchLabel(m)}</span>
         <span class="tennis-board__score">${matchScore(m)}</span>
       </div>`,
     )
     .join('')}</div>`;
 }
 
-export function render(el, vm, _cfg) {
+export function render(el, vm, _cfg, { nowMs = Date.now() } = {}) {
   setCardNote(el, vm.name);
   if (!vm.rows.length) {
     el.innerHTML = '<div class="empty">No tournament matches right now</div>';
@@ -106,6 +127,9 @@ export function render(el, vm, _cfg) {
     setExpandSource(el, null);
     return;
   }
+  const end = liveEnd(vm);
+  const isLive = (m) => m.state === 'in' && end >= nowMs / 1000;
+  const until = Number.isFinite(end) ? ` data-live-until="${end}"` : '';
   fitList(el, {
     id: meta.id,
     items: vm.rows,
@@ -116,9 +140,9 @@ export function render(el, vm, _cfg) {
       el.style.setProperty('--n', String(shown.length)); // elastic row-gap divisor
       el.innerHTML = shown
         .map(
-          (m) => `<div class="tennis-row ${m.state === 'in' ? 'tennis-row--live' : ''}">
+          (m) => `<div class="tennis-row ${isLive(m) ? 'tennis-row--live' : ''}"${until}>
         <span class="tennis-row__match">${matchLabel(m)}</span>
-        <span class="tennis-row__score">${m.state === 'in' ? LIVE_DOT : ''}${matchScore(m)}</span>
+        <span class="tennis-row__score">${isLive(m) ? LIVE_DOT : ''}${matchScore(m)}</span>
       </div>`,
         )
         .join('');
@@ -129,9 +153,24 @@ export function render(el, vm, _cfg) {
   setExpandSource(el, () => ({
     title: meta.title,
     note: [vm.name, boardDay(vm.updatedAt)].filter(Boolean).join(' · '),
-    bodyHtml: tennisBoard(vm.rows),
+    bodyHtml: tennisBoard(vm.rows, end >= Date.now() / 1000), // by the time of the tap
   }));
 }
 
-// The worker's digest and nothing else (see golf.js).
-export const fetchData = (_cfg, net) => net.fetchJSON(`${WORKER_URL}/tennis`);
+// The worker's digest and nothing else (see golf.js), and how long its matches
+// may pass for live. A new answer's are live from now, whatever the two clocks
+// say of each other. One this board already had, from the worker's cache or as its
+// last good copy, keeps the end it was given then. A last good copy met for the
+// first time goes by its own time, up to a day back; one dated ahead of this board
+// is on a clock that cannot date it, and is not live.
+// Only with a match on: a time that moved at every poll would have the payload
+// written to storage each time (store.js saveCache skips an unchanged one).
+export async function fetchData(_cfg, net, { last = null } = {}) {
+  const vm = await net.fetchJSON(`${WORKER_URL}/tennis`);
+  if (!vm?.rows?.some((m) => m.state === 'in')) return vm;
+  const { stale, updatedAt } = vm;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const had = Number.isFinite(updatedAt) && last?.updatedAt === updatedAt ? last.liveUntil : undefined;
+  const dated = Number.isFinite(updatedAt) && updatedAt <= nowSec ? updatedAt + LIVE_MAX_S : 0;
+  return { ...vm, liveUntil: had ?? (stale ? dated : nowSec + LIVE_MAX_S) };
+}
