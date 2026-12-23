@@ -15,22 +15,23 @@ function makeStage(cfg, layout) {
 }
 
 const glide = 'cubic-bezier(.22,.75,.2,1)';
-const rect = ({ x, y, w, h }, pitch) => ({
-  transform: 'translate(' + x * 155 + 'px,' + y * pitch + 'px)',
-  width: w * 155 - 20 + 'px',
-  height: h * pitch - 20 + 'px',
+const rect = ({ x, y, width, height }) => ({
+  transform: 'translate(' + x + 'px,' + y + 'px)',
+  width: width + 'px',
+  height: height + 'px',
 });
 const shrink = (box, scale) => ({ ...box, transform: box.transform + ' scale(' + scale + ')', opacity: 0 });
 
-export function playEdit({ cfg, from, to, name, panels, title, scale, top, height, mount, done }) {
-  const old = makeStage(cfg, from),
-    stage = makeStage(cfg, to);
+export function playEdit({ cfg, from, to, mobile, name, panels, title, mount, done }) {
+  const { left, top, scale, height } = to;
+  const old = makeStage(cfg, from.grid),
+    stage = makeStage(cfg, to.grid);
   const layer = document.createElement('div');
   layer.id = 'editPreview';
   layer.setAttribute('aria-hidden', 'true');
   layer.inert = true;
   layer.style.transform =
-    'translate(' + (panels.clientWidth - 1840 * scale) / 2 + 'px,' + top + 'px) scale(' + scale + ')';
+    'translate(' + left + 'px,' + top + 'px) scale(' + scale + ')';
   stage.style.height = height + 'px';
   layer.innerHTML =
     '<div class="layoutHeading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m4 15 12-12 5 5-12 12-6 1zM13 6l5 5"/></svg>Edit layout<span></span></div>';
@@ -38,12 +39,22 @@ export function playEdit({ cfg, from, to, name, panels, title, scale, top, heigh
   layer.append(stage);
   panels.after(layer);
 
-  const pitch = (height + 20) / 8;
-  const oldRects = new Map(from.map((r) => [r.id, rect(r, pitch)]));
-  const newRects = new Map(to.map((r) => [r.id, rect(r, pitch)]));
+  const oldRects = new Map(from.grid.map((r, i) => [r.id, rect(from.boxes[i])]));
+  const newRects = new Map(to.grid.map((r, i) => [r.id, rect(to.boxes[i])]));
+  if (mobile) {
+    // The phone stacks variable-height cards instead of using 12 equal tracks.
+    const cells = stage.querySelector('.editor__cells');
+    cells.replaceChildren();
+    for (const box of newRects.values()) {
+      const cell = document.createElement('div');
+      cell.className = 'editor__cell';
+      Object.assign(cell.style, box);
+      cells.append(cell);
+    }
+  }
   const blocks = stage.querySelector('.editor__blocks');
   const labelHold = 750;
-  const duration = 1750 + labelHold;
+  const holdUntil = 1435 + labelHold;
   const animations = [];
   const animate = (node, frames, ms, delay = 0, easing = glide) => {
     const a = node.animate(frames, { duration: ms, delay, easing, fill: 'both' });
@@ -86,11 +97,12 @@ export function playEdit({ cfg, from, to, name, panels, title, scale, top, heigh
     );
     tile.style.zIndex = 2;
     animate(tile, [start, end], 570, delay);
-    if (start.width !== end.width || start.height !== end.height) {
-      const size = tile.querySelector('.edit-block__size');
+    const size = tile.querySelector('.edit-block__size');
+    const previousSize = old.querySelector('[data-id="' + id + '"] .edit-block__size').textContent;
+    if (previousSize !== size.textContent) {
       const before = document.createElement('span'),
         after = document.createElement('span');
-      before.textContent = old.querySelector('[data-id="' + id + '"] .edit-block__size').textContent;
+      before.textContent = previousSize;
       after.textContent = size.textContent;
       size.style.display = 'grid';
       before.style.gridArea = after.style.gridArea = '1 / 1';
@@ -112,13 +124,14 @@ export function playEdit({ cfg, from, to, name, panels, title, scale, top, heigh
     );
   }
 
-  // Swap the live cards only after the old dashboard has faded out. Selecting
-  // again, scrolling away or resizing can finish this sequence synchronously.
+  // Keep the live dashboard out of the render tree during the edit. In
+  // particular, avoid relying on overlapping opacity animations in Safari.
   let mounted = false,
     finished = false;
   function commit() {
     if (!mounted) {
       mounted = true;
+      panels.hidden = false;
       mount();
     }
   }
@@ -132,42 +145,27 @@ export function playEdit({ cfg, from, to, name, panels, title, scale, top, heigh
     done();
   }
   panels.inert = true;
-  // Keep both fades at their original speed. Only the settled grid waits.
-  const reveal = animate(
+  const heading = layer.querySelector('.layoutHeading');
+  const fadeOut = animate(panels, [{ opacity: 1 }, { opacity: 0 }], 190, 0, 'ease-out');
+  fadeOut.onfinish = () => {
+    if (!finished && !mounted) panels.hidden = true;
+  };
+  animate(title, [{ opacity: 1 }, { opacity: 0 }], 115, 0, 'linear');
+  animate(heading, [{ opacity: 0 }, { opacity: 1 }], 135, 115);
+  const hold = animate(
     layer,
-    [
-      { opacity: 0 },
-      { opacity: 1, offset: 210 / duration },
-      { opacity: 1, offset: 1 - 315 / duration },
-      { opacity: 0 },
-    ],
-    duration,
+    [{ opacity: 0 }, { opacity: 1, offset: 210 / holdUntil }, { opacity: 1 }],
+    holdUntil,
     0,
     'linear',
   );
-  animate(layer.querySelector('.layoutHeading'), [{ opacity: 0 }, { opacity: 1 }], 135, 115);
-  animate(
-    layer.querySelector('.layoutHeading'),
-    [{ opacity: 1 }, { opacity: 0 }],
-    110,
-    duration - 250,
-  ).effect.updateTiming({ fill: 'forwards' });
-  animate(
-    title,
-    [
-      { opacity: 1 },
-      { opacity: 0, offset: 115 / duration },
-      { opacity: 0, offset: 1 - 140 / duration },
-      { opacity: 1 },
-    ],
-    duration,
-    0,
-    'linear',
-  );
-  animate(panels, [{ opacity: 1 }, { opacity: 0 }], 190, 0, 'ease-out').onfinish = commit;
-  animate(panels, [{ opacity: 0 }, { opacity: 1 }], 260, duration - 260, 'ease-out').effect.updateTiming({
-    fill: 'forwards',
-  });
-  reveal.onfinish = finish;
+  hold.onfinish = () => {
+    if (finished) return;
+    commit();
+    animate(panels, [{ opacity: 0 }, { opacity: 1 }], 260, 55, 'ease-out');
+    animate(title, [{ opacity: 0 }, { opacity: 1 }], 140, 175, 'linear');
+    animate(heading, [{ opacity: 1 }, { opacity: 0 }], 110, 65);
+    animate(layer, [{ opacity: 1 }, { opacity: 0 }], 315, 0, 'linear').onfinish = finish;
+  };
   return finish;
 }

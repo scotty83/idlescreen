@@ -729,7 +729,13 @@ body:has(#expand-view:not([hidden])) #experience {
   #editPreview .edit-block__size {
     font-size: 42px;
   }
+  #editPreview .editor__cells {
+    display: block;
+  }
   #editPreview .editor__cell {
+    position: absolute;
+    top: 0;
+    left: 0;
     border-width: 4px;
   }
 }

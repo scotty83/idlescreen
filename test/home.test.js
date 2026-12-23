@@ -17,7 +17,7 @@ beforeAll(async () => {
   const html = readFileSync('frontdoor/index.html', 'utf8');
   document.body.innerHTML = html.split('<body>')[1].split('</body>')[0];
   Object.defineProperties($('#experience'), {
-    clientWidth: { value: 728 },
+    clientWidth: { value: 728, writable: true },
     clientHeight: { value: 690, writable: true },
   });
   Object.defineProperty($('#runway'), 'offsetHeight', { get: () => 4.25 * $('#experience').clientHeight });
@@ -99,6 +99,56 @@ describe('public interactive preview', () => {
       expect($('#editPreview')).toBeNull();
       expect($('#panels .card--' + widget)).toBeTruthy();
       expect($('#panels').inert).toBe(false);
+    }
+  });
+
+  it('holds the phone editor in two columns and mounts the next dashboard only at reveal', () => {
+    const page = $('#experience');
+    const panels = $('#panels');
+    const animations = [];
+    const animate = vi.spyOn(Element.prototype, 'animate').mockImplementation(function () {
+      const animation = { target: this, cancel() {} };
+      animations.push(animation);
+      return animation;
+    });
+    const finish = (target) => animations.findLast((a) => a.target === target).onfinish();
+    const { clientWidth, clientHeight } = page;
+    try {
+      page.clientWidth = 402;
+      page.clientHeight = 663;
+      resizePage();
+      tap('#motion');
+      tap('#presets button:nth-child(2)');
+      const editor = $('#editPreview');
+      const cells = [...editor.querySelectorAll('.editor__cell')];
+      expect(cells).toHaveLength(6);
+      const columns = cells.map((cell) => cell.style.transform.split(',')[0]);
+      expect(new Set(columns).size).toBe(2);
+      expect(columns.filter((x) => x === columns[0])).toHaveLength(3);
+      finish(panels);
+      expect(panels.hidden).toBe(true);
+      expect($('#panels .card--subway')).toBeNull();
+      finish(editor);
+      expect(panels.hidden).toBe(false);
+      expect($('#panels .card--subway')).toBeTruthy();
+      finish(editor);
+      expect($('#editPreview')).toBeNull();
+      expect(panels.inert).toBe(false);
+
+      tap('#presets button:last-child');
+      finish(panels);
+      page.onscroll();
+      expect($('#editPreview')).toBeNull();
+      expect($('#panels .card--art')).toBeTruthy();
+      expect(panels.hidden).toBe(false);
+      expect(panels.inert).toBe(false);
+    } finally {
+      if (!page.classList.contains('paused')) tap('#motion');
+      tap('#presets button:first-child');
+      page.clientWidth = clientWidth;
+      page.clientHeight = clientHeight;
+      resizePage();
+      animate.mockRestore();
     }
   });
 

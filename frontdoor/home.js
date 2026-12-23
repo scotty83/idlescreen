@@ -99,7 +99,13 @@ const layouts = [
     [aqi, 4, 5, 4, 3],
     [quote, 8, 5, 4, 3],
   ],
-];
+].map((layout) =>
+  layout.map(([mod, x, y, w, h]) => ({
+    mod,
+    grid: { id: mod.meta.id, x, y, w, h },
+    native: { x: x * 155, y: y * 112.5, width: w * 155 - 20, height: h * 112.5 - 20 },
+  })),
+);
 const hints = [
   'Tap a card for the full-screen view',
   'Tap Markets to see all tickers',
@@ -126,10 +132,58 @@ function buttons(id, idx) {
 }
 let finishEdit,
   mountedPreset = 0;
-const layoutRects = (i) => layouts[i].map(([mod, x, y, w, h]) => ({ id: mod.meta.id, x, y, w, h }));
-function boardGeometry() {
-  const scale = Math.min((W * 0.9) / 1840, (H * 0.625) / 968);
-  return { scale, boardTop: H * 0.46 - 484 * scale };
+// The dashboard and its edit preview share one set of bounds per viewport.
+// Keep the original grid units for the editor's size labels on both layouts.
+let boards;
+function boardGeometry(layout, index) {
+  const grid = layout.map((card) => card.grid);
+  const cards = layout.map((card) => card.native);
+  if (!mobile) {
+    const scale = Math.min((W * 0.9) / 1840, (H * 0.625) / 968);
+    const titleTop = H * 0.46 - 484 * scale;
+    return { grid, scale, left: W / 2 - 920 * scale, titleTop, top: titleTop + 88 * scale, height: 880, boxes: cards };
+  }
+
+  // Work in the same 1840px coordinate space as the editor.
+  const scale = (W * 0.92) / 1840;
+  const boxes = [];
+  const columns = [
+    [
+      [0, 3, 4],
+      [1, 2, 5, 6],
+    ],
+    [
+      [0, 3, 5],
+      [1, 2, 4],
+    ],
+    [
+      [0, 1, 5],
+      [2, 3, 4],
+    ],
+  ][index];
+  // Solve for a common bottom edge while keeping the real widget proportions.
+  const gap = (W * 0.022) / scale;
+  const aspect = (i) => cards[i].height / cards[i].width;
+  const sums = columns.map((ids) => ids.reduce((sum, i) => sum + aspect(i), 0));
+  const spacing = columns.map((ids) => gap * (ids.length - 1));
+  const available = 1840 - gap;
+  const blockH = Math.min(
+    (H * 0.56) / scale,
+    (available + spacing[0] / sums[0] + spacing[1] / sums[1]) / (1 / sums[0] + 1 / sums[1]),
+  );
+  const widths = sums.map((ratio, col) => (blockH - spacing[col]) / ratio);
+  let left = (1840 - widths[0] - widths[1] - gap) / 2;
+  columns.forEach((ids, col) => {
+    const width = widths[col];
+    let top = 0;
+    for (const i of ids) {
+      const height = aspect(i) * width;
+      boxes[i] = { x: left, y: top, width, height };
+      top += height + gap;
+    }
+    left += width + gap;
+  });
+  return { grid, scale, left: W * 0.04, titleTop: H * 0.13, top: H * 0.189, height: blockH, boxes };
 }
 function preset(i) {
   finishEdit?.();
@@ -145,21 +199,15 @@ function preset(i) {
     done();
     return;
   }
-  const { scale, boardTop } = boardGeometry();
-  const zoom = mobile ? (W * 0.92) / 1840 : scale;
-  const height = mobile ? Math.min(1880, (H * 0.49) / zoom) : 880;
-  const top = mobile ? H * 0.47 - (height * zoom) / 2 : boardTop + 88 * scale;
   $('hint').textContent = 'Edit mode preview';
   finishEdit = playEdit({
-    from: layoutRects(previous),
-    to: layoutRects(i),
+    from: boards[previous],
+    to: boards[i],
+    mobile,
     cfg,
     name: $('presets').children[i].textContent,
     panels,
     title,
-    scale: zoom,
-    top,
-    height,
     mount: () => mountBoard(i),
     done,
   });
@@ -167,11 +215,12 @@ function preset(i) {
 function mountBoard(i) {
   mountedPreset = i;
   panels.replaceChildren();
-  widgets = layouts[i].map(([mod, x, y, w, h]) => {
+  widgets = layouts[i].map(({ mod, grid, native }) => {
     const node = buildCard(mod);
-    applyCardRect(node, { w, h });
+    applyCardRect(node, grid);
     panels.append(node);
-    const item = { node, mod, x: x * 155, y: y * 112.5, width: w * 155 - 20, height: h * 112.5 - 20 };
+    const { width, height } = native;
+    const item = { node, mod, width, height };
     node.style.width = item.width + 'px';
     node.style.height = item.height + 'px';
     drawCard(item);
@@ -294,6 +343,7 @@ function size() {
     page.scrollTop = pastRunway > 0 ? runway + pastRunway * previousHeight : position * H;
   }
   mobile = W <= 660;
+  boards = layouts.map(boardGeometry);
   if ($('magnify')) {
     $('magnify').hidden = W >= 1000;
     if (W >= 1000) {
@@ -341,15 +391,8 @@ function paint() {
   if ($('scrollNote').textContent !== note) $('scrollNote').textContent = note;
   const fold = still ? 1 : ease((scroll - 1.8) / 0.85);
   night.style.transform = 'translate(-50%,-50%) scale(' + (0.6 + 0.4 * fold) + ')';
-  const { scale, boardTop } = boardGeometry();
-  title.style.transform =
-    'translate(' +
-    (mobile ? W * 0.04 : W / 2 - 920 * scale) +
-    'px,' +
-    (mobile ? H * 0.13 : boardTop) +
-    'px) scale(' +
-    (mobile ? (W * 0.92) / 1840 : scale) +
-    ')';
+  const { scale, left, top, titleTop, boxes } = boards[mountedPreset];
+  title.style.transform = 'translate(' + left + 'px,' + titleTop + 'px) scale(' + scale + ')';
   const corners = [
     [0.12, 0.46, 0.291, 19, -7],
     [0.878, 0.505, 0.32, -21, 7],
@@ -368,53 +411,14 @@ function paint() {
     [0.55, 0.86, 0.4, 0, 0],
     [0.5, 0.92, 0.36, 0, 0],
   ];
-  // Stack the cards by aspect ratio on phones so each column uses its own height.
-  const columns = [
-    [
-      [0, 3, 4],
-      [1, 2, 5, 6],
-    ],
-    [
-      [0, 3, 5],
-      [1, 2, 4],
-    ],
-    [
-      [0, 1, 5],
-      [2, 3, 4],
-    ],
-  ][mountedPreset];
-  const phoneRects = [];
-  if (mobile) {
-    // Solve for a common bottom edge while keeping the real widget proportions.
-    const gap = W * 0.022;
-    const aspect = (i) => widgets[i].height / widgets[i].width;
-    const sums = columns.map((ids) => ids.reduce((sum, i) => sum + aspect(i), 0));
-    const spacing = columns.map((ids) => gap * (ids.length - 1));
-    const available = W * 0.92 - gap;
-    const blockH = Math.min(
-      H * 0.56,
-      (available + spacing[0] / sums[0] + spacing[1] / sums[1]) / (1 / sums[0] + 1 / sums[1]),
-    );
-    const widths = sums.map((ratio, col) => (blockH - spacing[col]) / ratio);
-    let left = (W - widths[0] - widths[1] - gap) / 2;
-    columns.forEach((ids, col) => {
-      const width = widths[col];
-      let top = H * 0.189;
-      for (const i of ids) {
-        const height = aspect(i) * width;
-        phoneRects[i] = { x: left + width / 2, y: top + height / 2, k: width / widgets[i].width };
-        top += height + gap;
-      }
-      left += width + gap;
-    });
-  }
-  widgets.forEach(({ node, width, height, x, y }, i) => {
+  widgets.forEach(({ node, width, height }, i) => {
     const [cx, cy, sw, ry, rz] = (mobile ? phone : corners)[i];
     const f = still ? first : ease((scroll - 0.02 - (i % 3) * 0.075) / 0.96);
     const out = still ? second : ease((scroll - 1.57 - (i % 3) * 0.08) / 0.85);
-    const k = mobile ? phoneRects[i].k : scale;
-    const tx = mobile ? phoneRects[i].x : W / 2 + (x + width / 2 - 920) * k;
-    const ty = mobile ? phoneRects[i].y : boardTop + (88 + y + height / 2) * k;
+    const box = boxes[i];
+    const k = (box.width / width) * scale;
+    const tx = left + (box.x + box.width / 2) * scale;
+    const ty = top + (box.y + box.height / 2) * scale;
     const float = still ? 0 : Math.sin(moment * 0.00063 + 1.8 * i) * H * 0.009;
     const a = Math.min(
       (W * sw) / width,
