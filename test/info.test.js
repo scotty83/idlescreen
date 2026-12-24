@@ -82,6 +82,14 @@ describe('Widget guide', () => {
   it('searches widget labels, descriptions and group names across the directory', () => {
     find('  GoOgle    drive ');
     expect(results()).toEqual(['GDrive Photos']);
+    find('stocks');
+    expect(results()).toEqual(['Markets', 'Markets News']);
+    find('time zone');
+    expect(results()).toEqual(['World Clock']);
+    for (const term of ['NBA', 'football', 'soccer']) {
+      find(term);
+      expect(results()).toEqual(['My Teams (sports)', 'Sports News']);
+    }
     find('grand-central');
     expect(results()).toEqual(['LIRR (Penn Station)', 'Metro-North (Grand Central)']);
     find('weather & air');

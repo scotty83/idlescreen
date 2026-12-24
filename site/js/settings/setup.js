@@ -548,20 +548,25 @@ function renderArtPrefs() {
   });
 }
 
+// Keep the switch in the DOM so keyboard users can continue to the next line.
+function bindLineSwitches(root, service, offClass) {
+  root.querySelectorAll('[data-l]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const line = button.dataset.l;
+      service.lines = toggleIn(service.lines, line);
+      const on = service.lines.includes(line);
+      button.setAttribute('aria-checked', String(on));
+      button.classList.toggle(offClass, !on);
+    });
+  });
+}
+
 function renderSubwayLines() {
-  const paint = () => {
-    $('#sub-lines').innerHTML = SUBWAY_LINES.map((l) => {
-      const on = cfg.subway.lines.includes(l);
-      return `<button type="button" class="bullet bullet--${l} linechip ${on ? '' : 'linechip--off'}" data-l="${l}" role="switch" aria-checked="${on}">${l}</button>`;
-    }).join('');
-    $('#sub-lines').querySelectorAll('[data-l]').forEach((b) =>
-      b.addEventListener('click', () => {
-        cfg.subway.lines = toggleIn(cfg.subway.lines, b.dataset.l);
-        paint();
-      }),
-    );
-  };
-  paint();
+  $('#sub-lines').innerHTML = SUBWAY_LINES.map((l) => {
+    const on = cfg.subway.lines.includes(l);
+    return `<button type="button" class="bullet bullet--${l} linechip ${on ? '' : 'linechip--off'}" data-l="${l}" role="switch" aria-checked="${on}">${l}</button>`;
+  }).join('');
+  bindLineSwitches($('#sub-lines'), cfg.subway, 'linechip--off');
 }
 
 const M2HM = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -572,10 +577,10 @@ function renderSchedule() {
   const paint = () => {
     editor.hidden = sel.value !== 'scheduled';
     rows.innerHTML = cfg.schedule.map((w, i) => `<div class="sched-row">
-      <input type="time" step="900" data-i="${i}" data-t="start" value="${M2HM(w.start)}">
+      <input type="time" step="900" data-i="${i}" data-t="start" aria-label="Window ${i + 1} start time" value="${M2HM(w.start)}">
       <span>–</span>
-      <input type="time" step="900" data-i="${i}" data-t="end" value="${M2HM(w.end)}">
-      ${cfg.schedule.length > 1 ? `<button type="button" data-rm="${i}">✕</button>` : ''}
+      <input type="time" step="900" data-i="${i}" data-t="end" aria-label="Window ${i + 1} end time" value="${M2HM(w.end)}">
+      ${cfg.schedule.length > 1 ? `<button type="button" data-rm="${i}" aria-label="Remove window ${i + 1}">✕</button>` : ''}
     </div>`).join('');
     rows.querySelectorAll('input[type="time"]').forEach((inp) =>
       inp.addEventListener('change', () => {
@@ -583,7 +588,13 @@ function renderSchedule() {
         cfg.schedule[Number(inp.dataset.i)][inp.dataset.t] = HM2M(inp.value);
       }));
     rows.querySelectorAll('[data-rm]').forEach((b) =>
-      b.addEventListener('click', () => { cfg.schedule = cfg.schedule.filter((_, i) => i !== Number(b.dataset.rm)); paint(); }));
+      b.addEventListener('click', () => {
+        const removed = Number(b.dataset.rm);
+        cfg.schedule = cfg.schedule.filter((_, i) => i !== removed);
+        paint();
+        const next = Math.min(removed, cfg.schedule.length - 1);
+        rows.querySelector(`[data-i="${next}"][data-t="start"]`).focus();
+      }));
   };
   sel.addEventListener('change', paint);
   $('#schedule-add').addEventListener('click', () => {
@@ -847,19 +858,15 @@ async function renderNewsSources() {
 
 let expressBusData = null;
 function renderTflLines() {
-  const paint = () => {
-    $('#tfl-lines').innerHTML = TFL_MODES.map((g) => {
-      const chips = TFL_LINES.filter((l) => l.mode === g).map((l) => {
-        const on = cfg.tfl.lines.includes(l.id);
-        return `<button type="button" class="tflchip ${on ? '' : 'tflchip--off'}" data-l="${l.id}" role="switch" aria-checked="${on}">
-          <span class="tflchip__dot" style="background:${l.color}"></span>${escapeHtml(l.name)}</button>`;
-      }).join('');
-      return `<h3 class="setup__subhead">${g}</h3><div class="tflchips">${chips}</div>`;
+  $('#tfl-lines').innerHTML = TFL_MODES.map((g) => {
+    const chips = TFL_LINES.filter((l) => l.mode === g).map((l) => {
+      const on = cfg.tfl.lines.includes(l.id);
+      return `<button type="button" class="tflchip ${on ? '' : 'tflchip--off'}" data-l="${l.id}" role="switch" aria-checked="${on}">
+        <span class="tflchip__dot" style="background:${l.color}"></span>${escapeHtml(l.name)}</button>`;
     }).join('');
-    $('#tfl-lines').querySelectorAll('[data-l]').forEach((b) =>
-      b.addEventListener('click', () => { cfg.tfl.lines = toggleIn(cfg.tfl.lines, b.dataset.l); paint(); }));
-  };
-  paint();
+    return `<h3 class="setup__subhead">${g}</h3><div class="tflchips">${chips}</div>`;
+  }).join('');
+  bindLineSwitches($('#tfl-lines'), cfg.tfl, 'tflchip--off');
 }
 
 let cbStations = null; // citibike station bundle, fetched once

@@ -158,6 +158,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .ic-more, .ic-edit { width: 1.15em; height: 1.15em; vertical-align: -0.22em; color: var(--ink); }
 /* The privacy paragraph stands apart from the intro sentence. */
 .setup__head-note { margin-top: 14px; }
+.setup__head-note a, .hint a { color: var(--accent); text-underline-offset: .18em; }
 
 /* Scheduled-mode window rows (native time inputs). */
 #schedule-editor { margin-top: 10px; }

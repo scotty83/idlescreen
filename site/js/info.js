@@ -42,7 +42,7 @@ function directory(root) {
     const name = section.querySelector('h2').textContent;
     const entries = [...section.querySelectorAll('.entry')].map((link) => ({
       link,
-      text: normalize(name + ' ' + link.textContent),
+      text: normalize([name, link.textContent, link.dataset.keywords].join(' ')),
     }));
     return { section, hash: '#' + section.id, entries };
   });

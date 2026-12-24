@@ -17,4 +17,11 @@ const { hasSidebar, entry } = Astro.locals.starlightRoute;
 <script>
   import { wireNavigation } from '../../../site/js/navigation.js';
   wireNavigation();
+
+  // The mobile contents list overlays the article. Dismiss it before
+  // keyboard focus moves to a link underneath it.
+  const contents = document.querySelector<HTMLDetailsElement>('#starlight__mobile-toc');
+  contents?.addEventListener('focusout', (event) => {
+    if (event.relatedTarget instanceof Node && !contents.contains(event.relatedTarget)) contents.open = false;
+  });
 </script>

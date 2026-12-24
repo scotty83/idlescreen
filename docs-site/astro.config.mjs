@@ -136,6 +136,7 @@ export default defineConfig({
           ],
         },
         { label: 'FAQ & Troubleshooting', slug: 'faq' },
+        { label: 'Terms & privacy', link: 'https://idlescreen.io/terms' },
       ],
     }),
   ],

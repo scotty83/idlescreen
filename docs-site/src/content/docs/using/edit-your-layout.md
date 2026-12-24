@@ -3,7 +3,7 @@ title: Edit your layout
 description: "Add, move, resize and remove cards on the dashboard grid."
 ---
 
-![The layout editor: cards on the grid with drag handles, and the add tray along the bottom](../../../assets/edit-mode.png)
+![The Quick start layout with nine cards, resize handles and the widget tray along the bottom](../../../assets/edit-mode.png)
 
 Tap the <span class="glyph glyph--pencil" aria-hidden="true"></span> pencil
 in the bottom-right corner of the dashboard. The editor shows each card's

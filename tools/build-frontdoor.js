@@ -22,9 +22,8 @@ const FILES = [
   // Keep /info and cached /info.html links working, including every fragment.
   ['info.html', 'widgets.html'],
   ['info.html', 'info.html'],
-  // The guide's footer links this relatively, so it must exist on BOTH
-  // origins — idlescreen.io/terms and idlescreen.app/terms are the same bytes. The
-  // reference guard below is what enforces that it keeps being shipped.
+  // Keep the same Terms content on both hosts. Only the public site
+  // replaces the app's standalone navigation below.
   ['terms.html', 'terms.html'],
   // The same bytes the app hosts serve: allow everything, name the sitemaps.
   // sitemap.xml itself is not copied; it is written below from these pages.
@@ -78,12 +77,19 @@ for (const [src, dest] of DIRS) {
 
 const { buildHome } = await import('../frontdoor/build.js');
 const generated = await buildHome(repo, out);
-for (const page of ['widgets.html', 'info.html']) {
+for (const page of ['widgets.html', 'info.html', 'terms.html']) {
   const file = resolve(out, page);
-  const guide = readFileSync(file, 'utf8');
+  let html = readFileSync(file, 'utf8');
   const fallback = /<nav class="nav"[^>]*>[\s\S]*?<\/nav>/;
-  if (!fallback.test(guide)) throw new Error('Missing guide navigation');
-  writeFileSync(file, guide.replace(fallback, navigation('widgets')));
+  if (!fallback.test(html)) throw new Error('Missing navigation in ' + page);
+  const terms = page === 'terms.html';
+  if (terms) {
+    // Keep the app's copy script-free. On the public host, use the same
+    // menu behavior as the guide and release notes, including Escape.
+    html = html.replace('</head>', '<link rel="stylesheet" href="css/navigation.css?v=1">\n</head>')
+      .replace('</body>', '<script src="js/info.js?v=nav-1" type="module"></script>\n</body>');
+  }
+  writeFileSync(file, html.replace(fallback, navigation(terms ? 'terms' : 'widgets')));
 }
 const updates = readFileSync(resolve(repo, 'frontdoor/whats-new.html'), 'utf8');
 writeFileSync(resolve(out, 'whats-new.html'), updates.replace('<!-- site navigation -->', navigation('updates')));

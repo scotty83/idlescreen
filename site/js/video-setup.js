@@ -42,7 +42,7 @@ async function preview() {
     video.hidden = true;
     frame.innerHTML = `<iframe src="${url.replace(/"/g, '&quot;')}" allow="autoplay" style="width:100%;height:240px;border:0;border-radius:12px;background:#000"></iframe>`;
     frame.hidden = false;
-    status.textContent = "If UniFi's player appears and plays, the board will show the same thing.";
+    status.textContent = 'UniFi share links play in regular browsers only. For a Cisco Board or Desk, use an HTTPS HLS stream.';
     status.className = 'hint';
     return;
   }

@@ -30,6 +30,7 @@ body {
   height: 100dvh;
   overflow: auto;
   overflow-anchor: none;
+  scroll-padding-top: calc(var(--rail) + 8px);
   scrollbar-width: none;
   container-type: size;
   color: var(--ink);
@@ -461,6 +462,10 @@ body:has(#expand-view:not([hidden])) #experience {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   position: relative;
+}
+#viewport:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 #expand-view:has(#viewer) {
   background: transparent;

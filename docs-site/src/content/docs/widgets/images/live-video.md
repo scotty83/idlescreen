@@ -1,15 +1,18 @@
 ---
 title: Live Video
-description: "Set up a UniFi camera or video stream on a beta board and use the full-screen controls."
+description: "Set up an HLS stream on a beta board and use the full-screen controls."
 ---
 
-Live Video is available on **beta boards only**. Turn on **Settings →
+Live Video is available only on boards running the beta site
+(`beta.idlescreen.app`). Turn on **Settings →
 Diagnostics → Nerd mode** and tap **Save** to make it available in the
 [editor](/docs/using/edit-your-layout/).
 
-Add the card and tap the setup prompt. You can use a UniFi Protect
-livestream share link or an HTTPS video stream, such as an HLS link
-ending in `.m3u8`.
+On Cisco Board and Desk devices, use an HTTPS HLS stream, usually ending
+in `.m3u8`. UniFi Protect **Share Livestream** links work only in regular
+browsers. To show a UniFi camera on the board, restream it as HLS.
+
+Add the card and tap the setup prompt.
 
 <figure class="widget-example" data-pagefind-ignore>
   <img src="/docs/widget-examples/iptv.webp" width="445" height="319" alt="The Live Video setup prompt invites you to tap the card to add a stream.">
@@ -31,7 +34,7 @@ not on the board, check that the board's network can reach it.
 
 - For a video stream, tap the video to open it full screen. Tap **Unmute**
   to hear sound. Tap the video again to return to the muted card.
-- For a UniFi camera, use the corner button to enter or leave full screen.
+- For a UniFi share link in a browser, use the corner button to enter or leave full screen.
   The camera player handles audio.
 
 Sound also requires [signage audio](/docs/board/point-your-board/) on the board.

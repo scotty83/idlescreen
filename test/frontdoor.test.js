@@ -125,7 +125,7 @@ describe('public homepage', () => {
     expect(home).toContain('id="presets"');
     expect(home).toContain('id="saverChoices"');
     expect(home).toContain('href="whats-new"');
-    expect(home).toContain('href="terms.html"');
+    expect(home).toContain('href="/terms"');
     expect(home).toContain('href="widgets">Widget guide');
     expect(home).toMatch(/href="widgets"\s*>Explore all widgets/);
     expect(home).toContain('href="https://idlescreen.app/setup"');
@@ -149,6 +149,17 @@ describe('public homepage', () => {
     for (const hash of ['#log', '#whatsnew']) {
       expect(guideBookmark(new URL('https://idlescreen.io/?ref=board' + hash))).toBe('whats-new?ref=board#whatsnew');
     }
+  });
+
+  it('keeps Terms content unchanged and adds the public menu only on the front door', () => {
+    const terms = built('terms.html');
+    const main = (html) => html.match(/<main[^]*?<\/main>/)[0];
+    expect(main(terms)).toBe(main(read('site/terms.html')));
+    expect(terms).toContain('class="site-nav" data-page="terms"');
+    expect(terms).not.toContain('aria-current="page"');
+    expect(terms).toContain('href="css/navigation.css');
+    expect(terms).toContain('src="js/info.js');
+    expect(built('whats-new.html')).toContain('href="/terms"');
   });
 
   it('forwards every old guide anchor, preserving the query, and leaves other hashes alone', () => {

@@ -18,7 +18,7 @@ you can use later, [save the setup link](/docs/codes/back-up-your-board/).
 | --- | --- |
 | [Dashboard setup](https://idlescreen.app/setup) | Replaces your dashboard, including the layout, widgets and settings |
 | [Photo setup](https://idlescreen.app/photo-setup) | Updates the [iCloud album](/docs/widgets/images/icloud-photos/), [Google Drive folder](/docs/widgets/images/gdrive-photos/) or both |
-| [Video setup](https://idlescreen.app/video-setup) | Updates the [Live Video](/docs/widgets/images/live-video/) stream on beta boards |
+| [Video setup](/docs/widgets/images/live-video/#configure) | Updates the Live Video stream. Scan the QR code in **Settings → Live Video** on a beta board. |
 
 Photo and video codes leave the rest of your dashboard unchanged. If the
 card isn't on the dashboard yet, [add it in Edit mode](/docs/using/edit-your-layout/).

@@ -4,7 +4,7 @@ description: Find a widget, add it to the dashboard and learn what its size, cou
 ---
 
 Each widget appears as a card on your dashboard. The [widget guide](/widgets)
-covers **35 widgets in eight groups**. Search by name or topic, then select
+lists **34 widgets in eight groups**. Search by name or topic, then select
 a widget for examples and setup instructions.
 
 ## They're all optional
@@ -13,9 +13,10 @@ Use the <span class="glyph glyph--pencil" aria-hidden="true"></span>
 [pencil editor](/docs/using/edit-your-layout/) to add and remove cards.
 The clock and greeting stay at the top of the dashboard.
 
-Some widgets only appear when you can use them. For example, [Surf](/docs/widgets/weather-air/surf/)
-requires a location near open water and [Live Video](/docs/widgets/images/live-video/)
-is available only on beta boards with Nerd mode enabled.
+[Surf](/docs/widgets/weather-air/surf/) appears in the editor only when
+your weather location is near open water. These docs also cover one
+additional widget, [Live Video](/docs/widgets/images/live-video/), available
+only on beta boards with Nerd mode enabled.
 
 ## Bigger shows more
 

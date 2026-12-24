@@ -245,15 +245,26 @@ function wrapPreview(overlay) {
   const viewer = document.createElement('div');
   viewer.id = 'viewer';
   viewer.innerHTML =
-    '<div id="viewport"><div class="expand"></div></div><div class="closeRow"><button id="magnify">Enlarge</button><button id="closePreview">Close</button></div>';
+    '<div id="viewport" role="region" aria-label="Dashboard preview" tabindex="-1"><div class="expand"></div></div><div class="closeRow"><button id="magnify">Enlarge</button><button id="closePreview">Close</button></div>';
   const surface = viewer.querySelector('.expand');
   surface.append(...overlay.childNodes);
   overlay.append(viewer);
+  const viewport = $('viewport');
+  // WebKit doesn't consistently pan this nested scroller with arrow keys.
+  const steps = { ArrowLeft: [-64, 0], ArrowRight: [64, 0], ArrowUp: [0, -64], ArrowDown: [0, 64] };
+  viewport.addEventListener('keydown', (event) => {
+    if (event.target !== viewport || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (!viewer.classList.contains('big') || !Object.hasOwn(steps, event.key)) return;
+    event.preventDefault();
+    viewport.scrollBy(...steps[event.key]);
+  });
   const magnify = $('magnify');
   magnify.hidden = W >= 1000;
   magnify.onclick = (event) => {
     event.stopPropagation();
     const big = viewer.classList.toggle('big');
+    viewport.tabIndex = big ? 0 : -1;
+    if (big) viewport.focus({ preventScroll: true });
     magnify.textContent = big ? 'Fit board' : 'Enlarge';
   };
   $('closePreview').onclick = (event) => {
@@ -354,6 +365,7 @@ function size() {
     $('magnify').hidden = W >= 1000;
     if (W >= 1000) {
       $('viewer').classList.remove('big');
+      $('viewport').tabIndex = -1;
       $('magnify').textContent = 'Enlarge';
     }
   }

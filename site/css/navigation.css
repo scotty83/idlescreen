@@ -166,7 +166,7 @@
 @media print { .site-nav, .site-mobile { display: none; } }
 
 @media (max-height: 410px) {
-  :root:has(.guide) { scroll-padding-top: calc(var(--rail) + 12px); }
+  :root:has(.guide, .site-nav[data-page="terms"]) { scroll-padding-top: calc(var(--rail) + 12px); }
 }
 
 .updates #whatsnew {

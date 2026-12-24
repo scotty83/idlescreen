@@ -13,6 +13,10 @@ full screen or edit the layout on the display.
 
 ## Getting the address
 
+A new setup uses the **Art slideshow**. To use a different
+[screensaver](/docs/using/screensavers/), choose it on a touch board first,
+then copy that board's settings using the QR code in step 1.
+
 1. Open [idlescreen.app/setup](https://idlescreen.app/setup) and choose your
    widgets. To start from another board's layout, open **Settings → Setup code →
    Show QR of current config** on that board and scan the QR code instead.

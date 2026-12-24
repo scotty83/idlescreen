@@ -18,7 +18,8 @@
   <main class="setup">
     <header class="setup__head">
       <h1>Set up your office display</h1>
-      <p>Pick what you want on your board, get a code, and type it on the board's screen (Settings → Setup code). Codes last one hour.</p>
+      <p>Choose your widgets and get a one-hour setup code to enter on your board.</p>
+      <p class="setup__head-note">New board? <a href="https://idlescreen.io/docs/board/point-your-board/" target="_blank" rel="noopener">Connect it to idlescreen first</a>.</p>
     </header>
 
     <div id="step-1">
@@ -31,7 +32,7 @@
 
       <section class="field">
         <h2>Widgets</h2>
-        <p class="hint">No pressure: you can add or remove widgets anytime after setup, right on the board (tap the ✎ pencil button).</p>
+        <p class="hint">You can add or remove widgets later with the pencil button on the board.</p>
         <div id="widgets"></div>
         <!-- Live running total, written by renderWidgets. The picker opens with
              nothing ticked, so this line carries the ask when the count is 0
@@ -67,12 +68,13 @@
            whatever heading came before it. Ungrouped fields go ABOVE the first
            divider, where nothing can hide out from under them. -->
       <section class="field">
-        <h2>Display mode</h2>
-        <select id="mode">
+        <h2 id="mode-label">Display mode</h2>
+        <select id="mode" aria-labelledby="mode-label">
           <option value="dashboard">Always dashboard</option>
           <option value="ambient">Always screensaver</option>
           <option value="scheduled">Scheduled (dashboard on a timer, screensaver otherwise)</option>
         </select>
+        <p class="hint">New setups use the Art slideshow. Choose another screensaver in <b>Settings → Screensaver</b> on the board, or <a href="https://idlescreen.io/docs/board/non-touch-devices/" target="_blank" rel="noopener">copy settings to a non-touch display</a>.</p>
         <div id="schedule-editor" hidden>
           <p class="hint">Dashboard shows during these windows; the screensaver shows the rest of the time.</p>
           <div id="schedule-rows"></div>
@@ -357,7 +359,7 @@
           <!-- The pick list in one line: the last chance to catch a wrong box
                before walking to the board. -->
           <p id="code-summary" class="hint"></p>
-          <p id="code-help">On your board: tap the gear → <b>Setup code</b> → enter this code, then Save. Expires in 1 hour.</p>
+          <p id="code-help">On the welcome screen, tap <b>I have a setup code</b>. If you already see a dashboard, open <b>Settings → Setup code</b>. Enter the code and tap <b>Save</b> within one hour.</p>
           <!-- Its own element, not a rewrite of the help text: an error used to
                overwrite that paragraph permanently, so the next SUCCESSFUL code
                still carried the failure message under it. -->
