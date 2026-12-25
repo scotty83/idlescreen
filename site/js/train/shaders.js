@@ -8,6 +8,7 @@
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
+precision highp sampler2D; // the noise carries heights; the default is low
 uniform vec3 uProj;   // x scale, y scale, y shift
 uniform float uEye;
 uniform float uMirror; // 1 while drawing what the water reflects
@@ -55,13 +56,13 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
     float k = max(0.0, 1.0 - 1.7 * abs(n.x));
     r += amp * k * k;
     dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz;
-    amp *= 0.43;
+    amp *= 0.36;
   }
   float v = clamp(0.78 + 1.75 * oct(7, p).x, 0.10, 1.5);
   float t = clamp((a - 40.0) / 1660.0, 0.0, 1.0);
   float m = t * t * (3.0 - 2.0 * t), dm = 6.0 * t * (1.0 - t) / 1660.0;
-  float w = min(p.y, 6500.0) * v, q = 0.02 + 0.23 * r;
-  return vec3(low + m * w * q, dlow + m * w * 0.23 * dr + dm * w * q * da);
+  float w = min(p.y, 6500.0) * v, q = 0.02 + 0.195 * r;
+  return vec3(low + m * w * q, dlow + m * w * 0.195 * dr + dm * w * q * da);
 }`;
 
 export const SKY = {
@@ -71,7 +72,7 @@ void main() { vN = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : 
   frag: `${HEAD}${NOISE}
 in vec2 vN; out vec4 o;
 uniform sampler2D uDay, uGold;
-uniform vec3 uMood; uniform vec4 uSkyAt; // drift, aspect scale, aurora clock, aurora strength
+uniform vec3 uMood; uniform float uSunUp; uniform vec4 uSkyAt; // drift, aspect scale, aurora clock, aurora strength
 float star(vec2 p) {
   vec2 c = floor(p), f = fract(p) - 0.5;
   uvec2 q = uvec2(ivec2(c) + 4096); uint h = q.x * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
@@ -87,9 +88,9 @@ void main() {
   vec3 c = day * uMood.x + gold * uMood.y;
   // Low sun on the left at golden hour.
   float x = vN.x / uProj.x;
-  c += uMood.y * vec3(1.0, 0.62, 0.28) * (0.55 * exp(-length(vec2(x + 0.40, (s - 0.045) * 1.6)) * 7.0));
-  c += uMood.y * vec3(0.9, 0.7, 0.4) * exp(-length(vec2(x + 0.40, s - 0.045)) * 34.0);
-  float sunDisc = uMood.y * (1.0 - smoothstep(0.0135, 0.0155, length(vec2(x + 0.40, s - 0.045))));
+  c += uMood.y * vec3(1.0, 0.62, 0.28) * (0.55 * exp(-length(vec2(x + 0.40, (s - uSunUp) * 1.6)) * 7.0));
+  c += uMood.y * vec3(0.9, 0.7, 0.4) * exp(-length(vec2(x + 0.40, s - uSunUp)) * 34.0);
+  float sunDisc = uMood.y * (1.0 - smoothstep(0.0135, 0.0155, length(vec2(x + 0.40, s - uSunUp))));
   if (uMood.z > 0.001) {
     float cloud = smoothstep(0.55, 1.0, dot(day, vec3(0.5, 0.35, 0.15)));
     vec3 n = mix(vec3(0.085, 0.15, 0.27), vec3(0.012, 0.027, 0.075), pow(up, 0.75));
@@ -116,10 +117,11 @@ void main() {
 
 export const LAND = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
-layout(location=0) in vec2 aGrid; // -1..1 across the view, distance
+layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
+uniform float uAlong;
 out vec3 vP;
 void main() {
-  vec2 p = vec2(aGrid.x * aGrid.y, aGrid.y);
+  vec2 p = vec2(aGrid.x * aGrid.z - mod(uAlong, aGrid.z), aGrid.y);
   float h = terrain(p).x;
   vP = vec3(p, h);
   gl_Position = place(p.x, h, p.y);
@@ -133,7 +135,7 @@ void main() {
   vec3 t = terrain(vP.xy);
   // Toward the viewer is -d. Far slopes are lit more softly: at full strength
   // their detail reads as crumpled metal.
-  float soft = mix(0.85, 0.42, smoothstep(700.0, 4200.0, d));
+  float soft = mix(0.85, 0.50, smoothstep(700.0, 4200.0, d)) * mix(0.22, 1.0, smoothstep(30.0, 190.0, y));
   vec3 n = normalize(vec3(-t.y * soft, 1.0, t.z * soft));
   // Treetops, laid on the slope as it is seen rather than as it is walked.
   float g1 = texture(uNoise, vec2(vP.x / 640.0 + uGrain.x, y / 830.0)).x, g2 = texture(uNoise, vec2(vP.x / 290.0 + uGrain.y, y / 520.0 + 0.4)).x;
@@ -147,8 +149,8 @@ void main() {
   vec3 c = mix(rock, wood, trees);
   c = mix(c, meadow, (1.0 - smoothstep(6.0, 15.0, y + 12.0 * broad)) * smoothstep(0.7, 0.9, flatness));
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.9 * g2), c, smoothstep(0.7, 2.6, y + 2.2 * g1)); // wet stone at the waterline
-  float snow = smoothstep(320.0, 470.0, y + 200.0 * broad + 130.0 * fine) * smoothstep(0.46, 0.66, flatness + 0.12 * fine);
-  c = mix(c, vec3(0.86, 0.90, 0.96), snow * 0.94);
+  float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.46, 0.66, flatness + 0.12 * fine);
+  c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, oct(9, vP.xy).x);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
@@ -210,7 +212,7 @@ void main() {
   // Two sets of ripples crossing, plus wide calm and ruffled lanes.
   float a = texture(uNoise, vec2(p.x / 260.0, p.y / 96.0) + uWave.xy).x;
   float b = texture(uNoise, vec2(p.x / 700.0, p.y / 210.0) + uWave.zw).x;
-  float lane = smoothstep(-0.12, 0.30, oct(6, p * vec2(0.6, 2.2)).x);
+  float lane = smoothstep(-0.12, 0.30, oct(6, p * vec2(1.0, 2.2)).x);
   float near = 1.0 - smoothstep(60.0, 420.0, d);
   float amp = mix(0.0035, 0.012, lane) * (0.45 + 0.9 * near);
   vec2 uv = gl_FragCoord.xy * uPixel;

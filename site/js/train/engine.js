@@ -22,11 +22,18 @@ const SKIES = { norway: 'sky-no', midwest: 'sky-mw' };
 
 // Why this board will not be asked again before the page reloads: no WebGL2, a
 // software renderer, or a run that could not keep pace at the lowest setting.
-// A lost context is weather rather than climate, so it takes three.
+// A lost context is weather rather than climate, so it takes three, and between
+// them the view stays off the screen for a while: a browser may refuse any new
+// context just after a GPU reset, and that refusal is no verdict on the board.
 let blocked = null;
 let losses = 0;
+let calmAt = 0;
+const CALM_MS = 60 * 1000;
+function lose() {
+  calmAt = Date.now() + CALM_MS;
+  if (++losses >= 3) blocked = 'context lost';
+}
 export const trainBlocked = () => blocked;
-export function resetTrainBlock() { blocked = null; losses = 0; } // for tests
 
 // Only the last of these draws; two at once would halve each other's pace. The
 // settings preview (`front`) covers the screensaver, so it stays last even when
@@ -116,14 +123,25 @@ function noiseTexture(gl, noise) {
   return t;
 }
 
-// A grid that is fine across the view and coarser with distance.
+// A grid that is fine across the view and coarser with distance. Each row's
+// points sit at whole multiples of its spacing along the track, so they stay on
+// the land as the train moves (the shader slides the row back by whole steps);
+// points fixed to the window instead make every ridge line crawl. Spacings are
+// 1, 1.5, 2, 3... so that all of them divide GRID_PERIOD, the distance the
+// shader's position wraps at.
+export const GRID_PERIOD = 3072;
+export function gridSpacing(least) {
+  const two = 2 ** Math.ceil(Math.log2(least));
+  return two * 0.75 >= least ? two * 0.75 : two;
+}
 function landGrid(cols, rows, near, far) {
-  const at = new Float32Array((cols + 1) * (rows + 1) * 2);
+  const at = new Float32Array((cols + 1) * (rows + 1) * 3);
   const index = new Uint32Array(cols * rows * 6);
   let o = 0, k = 0;
   for (let r = 0; r <= rows; r++) {
     const d = near * (far / near) ** (r / rows);
-    for (let c = 0; c <= cols; c++) { at[o++] = (c / cols * 2 - 1) * HALF_FOV * 1.04; at[o++] = d; }
+    const gap = gridSpacing(2 * d * HALF_FOV * 1.04 / (cols - 2));
+    for (let c = 0; c <= cols; c++) { at[o++] = c - cols / 2 + 1; at[o++] = d; at[o++] = gap; }
   }
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const a = r * (cols + 1) + c, b = a + cols + 1;
@@ -174,9 +192,9 @@ function createRenderer(gl, route, noise, art) {
   };
   const empty = gl.createVertexArray();
   const land = plain ? null : (() => {
-    const { at, index } = landGrid(420, 170, 190, 9500);
+    const { at, index } = landGrid(600, 170, 170, 9500);
     return { count: index.length, vao: vao(() => {
-      buffer(at); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      buffer(at); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       buffer(index, gl.ELEMENT_ARRAY_BUFFER);
     }) };
   })();
@@ -197,6 +215,15 @@ function createRenderer(gl, route, noise, art) {
       }
     });
     return live;
+  };
+  // Draw a run of instances from partway into a buffer, which WebGL2 can only
+  // do by pointing the attributes there first.
+  const drawRun = (live, floats, attrs, from, count) => {
+    if (count <= 0) return;
+    gl.bindVertexArray(live.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, live.buf);
+    for (let i = 0; i < attrs; i++) gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, floats * 4, (from * floats + i * 4) * 4);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
   };
   const cards = instanced(scenery.view.cards, CARD_FLOATS, 3);
   const strips = instanced(scenery.view.strips, STRIP_FLOATS, 3);
@@ -262,7 +289,9 @@ function createRenderer(gl, route, noise, art) {
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       if (land) {
-        use(prog.land, mirror); gl.bindVertexArray(land.vao);
+        const u = use(prog.land, mirror);
+        gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
+        gl.bindVertexArray(land.vao);
         gl.drawElements(gl.TRIANGLES, land.count, gl.UNSIGNED_INT, 0);
       }
     };
@@ -272,20 +301,21 @@ function createRenderer(gl, route, noise, art) {
       unit(1, tex.day); unit(2, tex.gold);
       gl.uniform1i(u.uDay, 1); gl.uniform1i(u.uGold, 2);
       gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 2600), plain ? 0 : 1);
+      gl.uniform1f(u.uSunUp, plain ? 0.045 : 0.135);
       gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LESS);
     };
-    const standing = (mirror) => {
+    const standing = (mirror, from, to) => {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       const u = use(prog.cards, mirror);
       unit(1, tex.atlas); unit(2, tex.glow);
       gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit);
-      gl.bindVertexArray(cards.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, scenery.view.cardCount);
+      drawRun(cards, CARD_FLOATS, 3, from, to - from);
     };
 
     if (seen) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo); gl.viewport(0, 0, seen.w, seen.h);
-      backdrop(true); sky(true); standing(true);
+      backdrop(true); sky(true); standing(true, 0, scenery.view.nearCard);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
@@ -308,15 +338,19 @@ function createRenderer(gl, route, noise, art) {
       gl.bindVertexArray(ground.vao); gl.drawArrays(gl.TRIANGLES, 0, ground.count);
     }
     sky(false);
-    standing(false);
-    {
+    const strip = (from, to) => {
       const u = use(prog.strips, false);
-      gl.uniform1i(u.uArt, 1);
-      gl.bindVertexArray(strips.vao);
       unit(1, tex.grass); unit(2, tex.corn ?? tex.grass);
-      gl.uniform1i(u.uCorn, 2);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, scenery.view.stripCount);
-    }
+      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uCorn, 2);
+      drawRun(strips, STRIP_FLOATS, 3, from, to - from);
+    };
+    // Back to front across the bank: far cards, the grass behind the near
+    // trees, those trees, and the grass in front of them.
+    const { nearCard, cardCount, nearStrip, stripCount } = scenery.view;
+    standing(false, 0, nearCard);
+    strip(0, nearStrip);
+    standing(false, nearCard, cardCount);
+    strip(nearStrip, stripCount);
     gl.bindVertexArray(null);
     gl.depthMask(true);
   }
@@ -356,7 +390,7 @@ function createGpuClock(gl) {
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
 export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, front = false, onFail = () => {}, stale = () => false } = {}) {
-  if (blocked) return null;
+  if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const root = document.createElement('div');
   root.className = 'train';
@@ -382,7 +416,10 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   }
 
   const opened = openContext(canvas);
-  if (!opened.gl) { blocked = opened.why; return null; }
+  if (!opened.gl) {
+    if (losses && opened.why === 'no WebGL2') lose(); else blocked = opened.why;
+    return null;
+  }
   const { gl, name } = opened;
 
   let dead = false, handed = false, raf = 0, timer = 0;
@@ -404,7 +441,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   }
   function fail(why) {
     if (dead) return;
-    if (why === 'context lost') { if (++losses >= 3) blocked = why; } else blocked = why;
+    if (why === 'context lost') lose(); else blocked = why;
     console.error(`[signage] train window stopped: ${why}`);
     stop();
     if (handed) onFail(why); // before that, the null createTrain answers says it
@@ -433,7 +470,11 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     // A picture that did not arrive is the network's fault and worth another
     // try later; anything the GPU refused will be refused again.
     console.error('[signage] train window unavailable', err);
-    if (/^train /.test(err?.message ?? '')) blocked = 'shader';
+    // A context lost halfway fails to link too, and says nothing of the shaders.
+    if (!dead) {
+      if (gl.isContextLost()) lose();
+      else if (/^train /.test(err?.message ?? '')) blocked = 'shader';
+    }
     stop();
     return null;
   }

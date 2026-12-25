@@ -21,18 +21,21 @@ const EARLY_MS = 4; // a refresh this close before its time is that frame's own
 const LATE_MS = 12; // past its time by this is a missed refresh, not a screen whose beat falls between
 
 export function createPacer() {
-  let step = 0, last = null, from = 0, frames = 0, late = 0, bad = 0, fps = 0, drawnAt = 0, due = 0;
+  let step = 0, last = null, from = 0, frames = 0, late = 0, bad = 0, stalls = 0, fps = 0, drawnAt = 0, due = 0;
   const restart = (at) => { from = at; frames = 0; late = 0; };
 
   function tick(now) {
     const every = 1000 / STEPS[step].rate;
     const gap = last === null ? null : now - last;
     last = now;
-    // First tick, or the page was hidden or stalled outright: start over.
+    // First tick, or the page was hidden or stalled outright: start over. One
+    // such gap is a page coming back; a run of them is this board's real pace.
     if (gap === null || gap > 1000) {
+      if (gap !== null && ++stalls >= 8) return 'fail';
       restart(now + WARMUP_MS); bad = 0; drawnAt = now; due = now + every;
       return 'draw';
     }
+    stalls = 0;
     if (now + EARLY_MS < due) return 'skip';
     due = now - due > every ? now + every : due + every;
     const since = now - drawnAt;

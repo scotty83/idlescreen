@@ -24,8 +24,8 @@ export const ROUTES = {
 // shadow.
 export const OCTAVES = (() => {
   const out = [];
-  for (let i = 0; i < 6; i++) out.push([0.3 + i * 0.9, (1 / 1500) * 2.07 ** i]);
-  out.push([0.2, 1 / 210], [0.7, 1 / 4300], [1.1, 1 / 15], [0.4, 1 / 850]);
+  for (let i = 0; i < 6; i++) out.push([0.3 + i * 0.9, (1 / 2300) * 2.07 ** i]);
+  out.push([0.2, 1 / 210], [0.7, 1 / 2700], [1.1, 1 / 15], [0.4, 1 / 850]);
   return out.map(([a, f]) => [Math.cos(a) * f / LATTICE, Math.sin(a) * f / LATTICE]);
 })();
 
@@ -42,9 +42,9 @@ export function landHeight(noise, x, d) {
   const low = clamp(a * 0.15, -8, 34);
   if (a < 40) return low;
   let ridge = 0;
-  for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.43) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
+  for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
   const valley = clamp(0.78 + 1.75 * n(7), 0.10, 1.5);
-  return low + smooth(40, 1700, a) * Math.min(d, 6500) * (0.02 + 0.23 * ridge) * valley;
+  return low + smooth(40, 1700, a) * Math.min(d, 6500) * (0.02 + 0.195 * ridge) * valley;
 }
 
 // ---- fields (mirrored in shaders.js, field()) ----
@@ -72,12 +72,12 @@ function lanes(route, noise) {
     return [
       // Forest along the far shore and up the first slopes.
       { len: 60, reach: 1300, fill(x0, r, put) {
-        for (let i = 0; i < 44; i++) {
+        for (let i = 0; i < 58; i++) {
           const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
           // Thick on the slopes, thinner on the meadows by the water.
           // and gathered into stands with open ground between them.
           const stand = sampleNoise(noise, x / 14000, d / 21000 + 0.31);
-          if (h < 1.6 || h > 120 || r() < 0.24 - stand * 2.4 + (h < 9 ? 0.35 : 0)) continue;
+          if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.35 : 0)) continue;
           const birch = h < 14 && r() < 0.4;
           put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, ['spruce1', 'spruce2', 'spruce1', 'pine']),
             x, d, h - 0.6, (birch ? 9 : 13) + r() * 7, 0.62 + r() * 0.26);
@@ -104,10 +104,10 @@ function lanes(route, noise) {
         if (r() < 0.25) return;
         const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
         for (let i = 0; i < n; i++) {
-          const d = 32 + r() * 7;
+          const d = 31.2 + r() * 2.1;
           put(pick(r, ['birch1', 'birch2', 'birch3', 'birch4']), at + i * (3 + r() * 4), d, 3.6 - (d - 30) * 0.12, 7.5 + r() * 3.5, 1);
         }
-        if (r() < 0.6) put('bush', at + 9 + r() * 8, 33 + r() * 4, 3.2, 2 + r(), 1);
+        if (r() < 0.6) put('bush', at + 9 + r() * 8, 31.2 + r() * 2, 3.2, 2 + r(), 1);
       } },
     ];
   }
@@ -161,7 +161,7 @@ export function createScenery(route, noise) {
   const cards = new Float32Array(MAX_CARDS * CARD_FLOATS);
   const strips = new Float32Array(MAX_STRIPS * STRIP_FLOATS);
   const { seed } = ROUTES[route];
-  const view = { cards, strips, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { cards, strips, cardCount: 0, stripCount: 0, nearCard: 0, nearStrip: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -191,6 +191,7 @@ export function createScenery(route, noise) {
         const k = 0.70 + (40 - d) * 0.017;
         strip(x - 60, x + 80, d, y, h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
       }
+      view.nearStrip = 3; // the near trees stand between the third and the fourth
       return;
     }
     // The near field as rows of cards, back to front: corn, or ripe wheat.
@@ -200,12 +201,15 @@ export function createScenery(route, noise) {
       const d = rows[i], half = d * HALF_FOV * 1.1 + 24;
       for (let c = Math.floor((x - half) / FIELD); c <= Math.floor((x + half) / FIELD); c++) {
         const corn = isCorn(c), k = 0.80 + 0.2 * (i * 7 % 5) / 4;
-        strip(Math.max(x - half, c * FIELD + 5), Math.min(x + half, (c + 1) * FIELD - 5), d, corn ? -0.3 + 0.3 * ((i * 5 % 7) / 6) : -0.35, corn ? 2.75 : 1.35, corn ? 6.4 : 5.5,
-          corn ? [k * 0.95, k * 0.95, k * 0.9] : [k * 1.42, k * 1.0, k * 0.62], i * 0.377, corn ? 1 : 0);
+        // Ragged ends, and tassels that lose their orange with distance.
+        const far = Math.min(1, i / rows.length * 1.5), a = 4 + i * 11 % 7 * 0.6, b = 4 + i * 5 % 7 * 0.6;
+        strip(Math.max(x - half, c * FIELD + a), Math.min(x + half, (c + 1) * FIELD - b), d, corn ? -0.3 + 0.3 * ((i * 5 % 7) / 6) : -0.35, corn ? 2.75 : 1.35, corn ? 6.4 : 5.5,
+          corn ? [k * (0.95 - 0.23 * far), k * (0.95 + 0.03 * far), k * 0.86] : [k * 1.24, k * 1.02, k * 0.70], i * 0.377, corn ? 1 : 0);
       }
     }
     strip(x - 60, x + 80, 26, -0.5, 1.25, 8, [0.86, 0.88, 0.8], 0.2);
     strip(x - 60, x + 80, 24.5, -0.35, 1.05, 7, [0.95, 0.96, 0.88], 0.6);
+    view.nearStrip = view.stripCount;
   }
 
   // Bring the buffers up to track position `x`. Answers true when they changed.
@@ -233,6 +237,8 @@ export function createScenery(route, noise) {
       cards[o + 4] = c.u; cards[o + 5] = c.v; cards[o + 6] = c.w; cards[o + 7] = c.th;
       cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = c.wire; cards[o + 11] = 0;
     }
+    view.nearCard = view.cardCount;
+    while (view.nearCard > 0 && cards[(view.nearCard - 1) * CARD_FLOATS + 2] < 45) view.nearCard--;
     writeStrips(x);
     return true;
   }

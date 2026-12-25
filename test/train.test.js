@@ -160,6 +160,7 @@ describe('the pace', () => {
 
   it('gives up on a board that cannot manage even that', () => {
     expect(run(createPacer(), 120000, 90)).toContain('fail');
+    expect(run(createPacer(), 120000, 1100)).toContain('fail');
   });
 
   it('does not count time spent hidden against the board', () => {

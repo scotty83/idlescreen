@@ -87,6 +87,31 @@ describe('a train view', () => {
     expect(engine.trainBlocked()).toBeNull(); // one loss is not a verdict
   });
 
+  it('after a lost context, a refusal is not held against the board, and it recovers', async () => {
+    const onFail = vi.fn(), get = HTMLCanvasElement.prototype.getContext;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1e9);
+    const view = await engine.createTrain(host(), { route: 'norway', onFail });
+    view.el.querySelector('canvas').dispatchEvent(new Event('webglcontextlost'));
+    expect(onFail).toHaveBeenCalledWith('context lost');
+    expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull(); // Art's turn meanwhile
+    now.mockReturnValue(1e9 + 5 * 60 * 1000);
+    HTMLCanvasElement.prototype.getContext = () => null;
+    expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
+    expect(engine.trainBlocked()).toBeNull();
+    HTMLCanvasElement.prototype.getContext = get;
+    now.mockReturnValue(1e9 + 10 * 60 * 1000);
+    expect(await engine.createTrain(host(), { route: 'norway' })).not.toBeNull();
+  });
+
+  it('every spacing of the land grid divides the distance it wraps at', () => {
+    for (let least = 0.3; least < 20; least *= 1.01) {
+      const gap = engine.gridSpacing(least);
+      expect(gap).toBeGreaterThanOrEqual(least);
+      expect(gap).toBeLessThan(least * 1.51);
+      expect(engine.GRID_PERIOD % gap).toBe(0);
+    }
+  });
+
   it('a software renderer is turned away for good', async () => {
     HTMLCanvasElement.prototype.getContext = function () { const g = fakeGl(this); contexts.push(g); return new Proxy(g, { get: (t, k) => (k === 'getParameter' ? () => 'llvmpipe' : t[k]) }); };
     expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
