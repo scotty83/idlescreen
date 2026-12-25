@@ -4,6 +4,7 @@
  * The train view's life, with a stand-in GPU: which of two views draws, and
  * that every way out of one gives its context back.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 let contexts;
@@ -44,6 +45,15 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+describe('its styles', () => {
+  it('leave the rail cards alone, whose rows are .train', async () => {
+    const css = readFileSync('site/css/main.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css.match(/(^|[},])\s*\.train\s*(?=[,{])/g)).toHaveLength(1);
+    const { el } = await engine.createTrain(host(), { route: 'norway', readout: true });
+    for (const node of [el, ...el.querySelectorAll('*')]) for (const c of node.classList) expect(c).not.toMatch(/^train(__|$)/);
+  });
+});
+
 describe('a train view', () => {
   it('the preview goes on drawing when a screensaver starts underneath it', async () => {
     const top = host(), below = host();
@@ -74,17 +84,44 @@ describe('a train view', () => {
     expect(live()).toBe(0);
   });
 
-  it('a context lost while the pictures are still coming answers null and tells nobody else', async () => {
-    let go; HTMLImageElement.prototype.decode = () => new Promise((r) => { go = [...(go ?? []), r]; });
-    const onFail = vi.fn(), h = host();
-    const born = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
-    const pending = engine.createTrain(h, { route: 'norway', onFail });
-    born.mock.contexts[0].dispatchEvent(new Event('webglcontextlost'));
-    go.forEach((r) => r());
+  it('leaving while the pictures are still coming never opens a context', async () => {
+    let go = [], away = false; HTMLImageElement.prototype.decode = () => new Promise((r) => { go.push(r); });
+    const onFail = vi.fn();
+    const pending = engine.createTrain(host(), { route: 'norway', onFail, stale: () => away });
+    await flush();
+    expect(contexts).toHaveLength(0);
+    away = true; go.forEach((r) => r());
     expect(await pending).toBeNull();
+    expect(contexts).toHaveLength(0);
     expect(onFail).not.toHaveBeenCalled();
+    expect(engine.trainBlocked()).toBeNull();
+  });
+
+  it('a frame the GPU refuses later on hands the screen back', async () => {
+    const onFail = vi.fn();
+    const view = await engine.createTrain(host(), { route: 'norway', onFail });
+    expect(view).not.toBeNull();
+    contexts[0].checkFramebufferStatus = () => 'NOPE';
+    let at = 0; // 40 ms frames: late enough to step down, which resizes the target
+    while (!onFail.mock.calls.length && at < 30000) beat(at += 40);
+    expect(onFail).toHaveBeenCalledExactlyOnceWith('refused');
     expect(live()).toBe(0);
-    expect(engine.trainBlocked()).toBeNull(); // one loss is not a verdict
+    expect(beat(at + 40)).toBe(0);
+  });
+
+  it('no triangle of the land joins two spacings, and nothing is left uncovered', () => {
+    const { at, index } = engine.landGrid(600, 170, 40, 14000);
+    const bands = new Map();
+    for (let i = 0; i < index.length; i += 3) {
+      const gaps = new Set([0, 1, 2].map((k) => at[index[i + k] * 3 + 2]));
+      expect(gaps.size).toBe(1);
+      const [gap] = gaps, b = bands.get(gap) ?? [Infinity, 0];
+      for (let k = 0; k < 3; k++) { const d = at[index[i + k] * 3 + 1]; b[0] = Math.min(b[0], d); b[1] = Math.max(b[1], d); }
+      bands.set(gap, b);
+    }
+    const run = [...bands.values()].sort((a, b) => a[0] - b[0]);
+    expect(run[0][0]).toBeCloseTo(40); expect(run.at(-1)[1]).toBeCloseTo(14000, 0);
+    for (let i = 1; i < run.length; i++) expect(run[i][0]).toBeLessThan(run[i - 1][1]);
   });
 
   it('after a lost context, a refusal is not held against the board, and it recovers', async () => {
@@ -101,6 +138,16 @@ describe('a train view', () => {
     HTMLCanvasElement.prototype.getContext = get;
     now.mockReturnValue(1e9 + 10 * 60 * 1000);
     expect(await engine.createTrain(host(), { route: 'norway' })).not.toBeNull();
+  });
+
+  it('one GPU reset that takes the preview and the view under it counts once', async () => {
+    const now = vi.spyOn(Date, 'now');
+    for (const at of [1e9, 2e9]) {
+      now.mockReturnValue(at);
+      const pair = [await engine.createTrain(host(), { route: 'norway' }), await engine.createTrain(host(), { route: 'norway', front: true })];
+      for (const v of pair) v.el.querySelector('canvas').dispatchEvent(new Event('webglcontextlost'));
+      expect(engine.trainBlocked()).toBeNull();
+    }
   });
 
   it('every spacing of the land grid divides the distance it wraps at', () => {

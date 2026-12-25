@@ -17,11 +17,12 @@ export const STEPS = Object.freeze([
 const WARMUP_MS = 3000; // shaders and textures settle in the first moments
 const WINDOW_MS = 4000;
 const LATE_SHARE = 1 / 6;
+const SLOW_SHARE = 0.82; // of the rate asked for; a 50 Hz screen's 50 and 25 pass
 const EARLY_MS = 4; // a refresh this close before its time is that frame's own
 const LATE_MS = 12; // past its time by this is a missed refresh, not a screen whose beat falls between
 
 export function createPacer() {
-  let step = 0, last = null, from = 0, frames = 0, late = 0, bad = 0, stalls = 0, fps = 0, drawnAt = 0, due = 0;
+  let step = 0, last = null, from = 0, frames = 0, late = 0, bad = 0, stalls = 0, steady = 0, fps = 0, drawnAt = 0, due = 0;
   const restart = (at) => { from = at; frames = 0; late = 0; };
 
   function tick(now) {
@@ -29,13 +30,15 @@ export function createPacer() {
     const gap = last === null ? null : now - last;
     last = now;
     // First tick, or the page was hidden or stalled outright: start over. One
-    // such gap is a page coming back; a run of them is this board's real pace.
+    // such gap is a page coming back; a run of them, with never ten good frames
+    // between, is this board's real pace.
     if (gap === null || gap > 1000) {
+      steady = 0;
       if (gap !== null && ++stalls >= 8) return 'fail';
       restart(now + WARMUP_MS); bad = 0; drawnAt = now; due = now + every;
       return 'draw';
     }
-    stalls = 0;
+    if (++steady >= 10) stalls = 0;
     if (now + EARLY_MS < due) return 'skip';
     due = now - due > every ? now + every : due + every;
     const since = now - drawnAt;
@@ -45,7 +48,10 @@ export function createPacer() {
     if (since > every + LATE_MS) late++;
     if (now - from >= WINDOW_MS) {
       fps = frames * 1000 / (now - from);
-      bad = late > frames * LATE_SHARE ? bad + 1 : 0;
+      // Steadily slow without any one frame being late (24 a second, say) is
+      // worth fewer pixels, but never worth taking the view away.
+      const slow = step < STEPS.length - 1 && fps < STEPS[step].rate * SLOW_SHARE;
+      bad = slow || late > frames * LATE_SHARE ? bad + 1 : 0;
       restart(now);
       if (bad >= 2) {
         bad = 0;

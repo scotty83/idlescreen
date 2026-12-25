@@ -48,8 +48,9 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float a = p.y - 320.0 - 150.0 * s.x - 60.0 * b.x;
   vec2 da = vec2(0.0, 1.0) - 150.0 * s.yz - 60.0 * b.yz;
   float raw = a * 0.15;
-  float low = clamp(raw, -8.0, 34.0);
-  vec2 dlow = (raw > -8.0 && raw < 34.0) ? 0.15 * da : vec2(0.0);
+  float knee = clamp(raw - 20.0, 0.0, 28.0); // eases to level: a hard stop shows as a crease
+  float low = clamp(raw, -8.0, 48.0) - knee * knee / 56.0;
+  vec2 dlow = raw > -8.0 ? 0.15 * da * (1.0 - knee / 28.0) : vec2(0.0);
   float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
   for (int i = 0; i < 6; i++) {
     vec3 n = oct(i, p);
@@ -143,13 +144,13 @@ void main() {
   float flatness = 1.0 / sqrt(1.0 + dot(t.yz, t.yz) * 0.75);
   vec3 rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
   rock *= 0.92 + 0.12 * sin(y * 0.10 + broad * 9.0);
-  vec3 wood = mix(vec3(0.075, 0.145, 0.10), vec3(0.22, 0.31, 0.155), clamp(0.36 + 1.15 * grain + 0.45 * broad, 0.0, 1.0));
+  vec3 wood = mix(vec3(0.075, 0.145, 0.10), vec3(0.22, 0.31, 0.155), clamp(0.36 + 0.75 * grain + 0.60 * broad, 0.0, 1.0));
   vec3 meadow = mix(vec3(0.27, 0.36, 0.16), vec3(0.42, 0.47, 0.23), clamp(0.5 + g1 + fine, 0.0, 1.0));
   float trees = smoothstep(0.50, 0.70, flatness + 0.10 * broad) * (1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad));
   vec3 c = mix(rock, wood, trees);
   c = mix(c, meadow, (1.0 - smoothstep(6.0, 15.0, y + 12.0 * broad)) * smoothstep(0.7, 0.9, flatness));
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.9 * g2), c, smoothstep(0.7, 2.6, y + 2.2 * g1)); // wet stone at the waterline
-  float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.46, 0.66, flatness + 0.12 * fine);
+  float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.62, 0.80, flatness + 0.30 * fine + 0.12 * broad);
   c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, oct(9, vP.xy).x);

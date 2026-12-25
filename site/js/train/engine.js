@@ -30,6 +30,7 @@ let losses = 0;
 let calmAt = 0;
 const CALM_MS = 60 * 1000;
 function lose() {
+  if (Date.now() < calmAt) return; // one reset takes the preview and the view under it: one loss
   calmAt = Date.now() + CALM_MS;
   if (++losses >= 3) blocked = 'context lost';
 }
@@ -134,20 +135,29 @@ export function gridSpacing(least) {
   const two = 2 ** Math.ceil(Math.log2(least));
   return two * 0.75 >= least ? two * 0.75 : two;
 }
-function landGrid(cols, rows, near, far) {
-  const at = new Float32Array((cols + 1) * (rows + 1) * 3);
-  const index = new Uint32Array(cols * rows * 6);
-  let o = 0, k = 0;
-  for (let r = 0; r <= rows; r++) {
-    const d = near * (far / near) ** (r / rows);
-    const gap = gridSpacing(2 * d * HALF_FOV * 1.04 / (cols - 2));
-    for (let c = 0; c <= cols; c++) { at[o++] = c - cols / 2 + 1; at[o++] = d; at[o++] = gap; }
+// Neighbouring rows share columns only at one spacing, so where it widens a new
+// band starts, two rows early: the overlap is the same land and leaves no gap.
+export function landGrid(cols, rows, near, far) {
+  const out = (r) => near * (far / near) ** (r / rows);
+  const gapAt = (r) => gridSpacing(2 * out(r) * HALF_FOV * 1.04 / (cols - 2));
+  const at = [], index = [];
+  let lines = 0;
+  for (let r = 0; r <= rows;) {
+    const gap = gapAt(r), start = Math.max(0, r - 2);
+    let end = r;
+    while (end < rows && gapAt(end + 1) === gap) end++;
+    for (let q = start; q <= end; q++, lines++) {
+      const d = out(q);
+      for (let c = 0; c <= cols; c++) {
+        at.push(c - cols / 2 + 1, d, gap);
+        if (q === end || c === cols) continue;
+        const a = lines * (cols + 1) + c, b = a + cols + 1;
+        index.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    r = end + 1;
   }
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const a = r * (cols + 1) + c, b = a + cols + 1;
-    index.set([a, b, a + 1, a + 1, b, b + 1], k); k += 6;
-  }
-  return { at, index };
+  return { at: new Float32Array(at), index: new Uint32Array(index) };
 }
 
 // A sheet running straight out from the window: rows of (distance, height).
@@ -393,12 +403,12 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const root = document.createElement('div');
-  root.className = 'train';
-  root.innerHTML = `<div class="train__stage"><canvas class="train__view"></canvas>
-    <img class="train__cabin" alt="" src="${ART}cabin-day.webp"><img class="train__cabin train__cabin--night" alt="" src="${ART}cabin-night.webp"></div>
-    ${readout ? '<div class="train__readout"></div>' : ''}`;
+  root.className = 'trainwin';
+  root.innerHTML = `<div class="trainwin__stage"><canvas class="trainwin__view"></canvas>
+    <img class="trainwin__cabin" alt="" src="${ART}cabin-day.webp"><img class="trainwin__cabin trainwin__cabin--night" alt="" src="${ART}cabin-night.webp"></div>
+    ${readout ? '<div class="trainwin__readout"></div>' : ''}`;
   const canvas = root.querySelector('canvas');
-  const night = root.querySelector('.train__cabin--night');
+  const night = root.querySelector('.trainwin__cabin--night');
   canvas.style.left = `${(GLASS[0] - 0.003) * 100}%`;
   canvas.style.top = `${(GLASS[1] - 0.005) * 100}%`;
   canvas.style.width = `${(GLASS[2] - GLASS[0] + 0.006) * 100}%`;
@@ -406,7 +416,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
 
   // The stage covers the screen at the plate's own shape, centred. Worked out
   // here rather than with container units, which the oldest boards lack.
-  const stage = root.querySelector('.train__stage');
+  const stage = root.querySelector('.trainwin__stage');
   let glass = [1716, 720];
   function fit() {
     const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
@@ -415,16 +425,9 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     glass = [wide * (GLASS[2] - GLASS[0] + 0.006), tall * (GLASS[3] - GLASS[1] + 0.01)];
   }
 
-  const opened = openContext(canvas);
-  if (!opened.gl) {
-    if (losses && opened.why === 'no WebGL2') lose(); else blocked = opened.why;
-    return null;
-  }
-  const { gl, name } = opened;
-
+  let gl = null, name = '';
   let dead = false, handed = false, raf = 0, timer = 0;
   const lost = (e) => { e.preventDefault(); fail('context lost'); };
-  canvas.addEventListener('webglcontextlost', lost);
 
   function stop() {
     if (dead) return;
@@ -433,11 +436,12 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     cancelAnimationFrame(raf); clearInterval(timer);
     removeEventListener('resize', fit);
     canvas.removeEventListener('webglcontextlost', lost); // our own release is not a loss
-    gl.getExtension('WEBGL_lose_context')?.loseContext(); // frees every buffer and texture at once
+    gl?.getExtension('WEBGL_lose_context')?.loseContext(); // frees every buffer and texture at once
     root.remove();
     const i = running.indexOf(view);
-    if (i >= 0) running.splice(i, 1);
-    running.at(-1)?.resume();
+    if (i < 0) return;
+    running.splice(i, 1);
+    if (i === running.length) running.at(-1)?.resume(); // it was the one on top
   }
   function fail(why) {
     if (dead) return;
@@ -463,6 +467,16 @@ export async function createTrain(host, { route, before = null, loc, tour = null
       ...[...root.querySelectorAll('img')].map(async (img) => ['', await decoded(img)]),
     ]));
     if (gone()) { stop(); return null; }
+    // Only now, with nothing left to wait for: someone leaving while the
+    // pictures load must not leave a context behind for each visit.
+    const opened = openContext(canvas);
+    if (!opened.gl) {
+      if (losses && opened.why === 'no WebGL2') lose(); else blocked = opened.why;
+      stop();
+      return null;
+    }
+    ({ gl, name } = opened);
+    canvas.addEventListener('webglcontextlost', lost);
     paint = createRenderer(gl, route, buildNoise(), art);
     pacer = createPacer();
     gpu = createGpuClock(gl);
@@ -472,7 +486,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     console.error('[signage] train window unavailable', err);
     // A context lost halfway fails to link too, and says nothing of the shaders.
     if (!dead) {
-      if (gl.isContextLost()) lose();
+      if (gl?.isContextLost()) lose();
       else if (/^train /.test(err?.message ?? '')) blocked = 'shader';
     }
     stop();
@@ -514,7 +528,17 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     if (timed) gpu.end();
   }
 
-  const readoutEl = root.querySelector('.train__readout');
+  // Every frame goes through here. A step down makes a new reflection target,
+  // so the GPU can refuse long after the first frame went well.
+  function show(now) {
+    try { frame(now); } catch (err) {
+      console.error('[signage]', err);
+      fail(gl.isContextLost() ? 'context lost' : 'refused');
+    }
+    return !dead;
+  }
+
+  const readoutEl = root.querySelector('.trainwin__readout');
   view.stats = () => ({ ...pacer.stats(), gpuMs: gpu.ms, width: canvas.width, height: canvas.height, mood: moodName(mood), renderer: name, cells: paint.scenery.cellsHeld(), x });
   let toldAt = 0;
   function tell(now) {
@@ -530,7 +554,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     const verdict = pacer.tick(now);
     if (verdict === 'fail') { fail('too slow'); return; }
     if (verdict === 'skip') return;
-    frame(now); tell(now);
+    if (show(now)) tell(now);
   }
   view.resume = () => {
     if (dead || still) return;
@@ -540,7 +564,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   };
   view.pause = () => cancelAnimationFrame(raf);
 
-  try { frame(performance.now()); } catch (err) { console.error('[signage]', err); fail('refused'); return null; }
+  if (!show(performance.now())) return null;
   if (gl.isContextLost()) { fail('context lost'); return null; }
   const over = running.at(-1);
   const under = Boolean(over?.front && !front);
@@ -548,7 +572,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   else { over?.pause(); running.push(view); }
   if (still) {
     // No motion: one frame, repainted only as the light changes.
-    timer = setInterval(() => { last = null; frame(performance.now()); }, 60000);
+    timer = setInterval(() => { last = null; show(performance.now()); }, 60000);
   } else if (!under) view.resume();
   requestAnimationFrame(() => root.classList.add('is-in'));
   handed = true;

@@ -400,7 +400,7 @@ async function acquire(cfg) {
     for (let src = source; src !== from && !CLOCK_SOURCES.has(src); src = fallbackFor(src)) {
       if (TRAIN_SOURCES[src]) {
         const view = await startTrain(src, cfg, stale);
-        if (stale()) return;
+        if (stale()) { view?.stop(); return; }
         if (view) { showTrain(src, view); return; }
         continue;
       }

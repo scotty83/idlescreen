@@ -150,7 +150,7 @@ describe('the pace', () => {
     expect(p.stats().fps).toBeCloseTo(30, 0);
   });
 
-  it.each([[120, 60, 0], [90, 60, 0], [75, 60, 0], [50, 50, 0], [30, 30, 2]])('on a %i Hz screen draws %i a second, at step %i', (hz, want, step) => {
+  it.each([[120, 60, 0], [90, 60, 0], [75, 60, 0], [50, 50, 0], [30, 30, 2], [24, 24, 3]])('on a %i Hz screen draws %i a second, at step %i', (hz, want, step) => {
     const p = createPacer();
     const seen = run(p, 90000, 1000 / hz);
     expect(seen).not.toContain('fail');
@@ -161,6 +161,9 @@ describe('the pace', () => {
   it('gives up on a board that cannot manage even that', () => {
     expect(run(createPacer(), 120000, 90)).toContain('fail');
     expect(run(createPacer(), 120000, 1100)).toContain('fail');
+    const p = createPacer(), seen = [];
+    for (let i = 0, t = 0; i < 60; i++) seen.push(p.tick(t += i % 2 ? 870 : 1130));
+    expect(seen).toContain('fail');
   });
 
   it('does not count time spent hidden against the board', () => {

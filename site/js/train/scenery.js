@@ -39,7 +39,7 @@ export function landHeight(noise, x, d) {
     return sampleNoise(noise, c * x - s * d, s * x + c * d);
   };
   const a = d - 320 - 150 * n(6) - 60 * n(2);
-  const low = clamp(a * 0.15, -8, 34);
+  const low = clamp(a * 0.15, -8, 48) - clamp(a * 0.15 - 20, 0, 28) ** 2 / 56;
   if (a < 40) return low;
   let ridge = 0;
   for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
@@ -100,7 +100,7 @@ function lanes(route, noise) {
         }
       } },
       // Birches on the near bank, in loose groups with open water between.
-      { len: 95, reach: 60, fill(x0, r, put) {
+      { len: 70, reach: 60, fill(x0, r, put) {
         if (r() < 0.25) return;
         const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
         for (let i = 0; i < n; i++) {
