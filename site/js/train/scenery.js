@@ -1,0 +1,235 @@
+// What stands beside the line, and where. The land is endless: it is cut into
+// cells along the track, and each cell's contents are drawn from a generator
+// seeded with that cell's number. Nothing is stored for a cell once it has
+// passed, so a week of travel costs the same memory as a minute.
+//
+// Distances are metres. `x` runs along the track, `d` straight out from the
+// window, and the train moves toward +x, so the view slides to the left.
+
+import { ATLAS } from './atlas.js';
+import { rng, sampleNoise, LATTICE } from './noise.js';
+
+export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
+
+export const ROUTES = {
+  norway: { eye: 9, horizon: 0.56, seed: 1101 },
+  midwest: { eye: 4.6, horizon: 0.63, seed: 2203 },
+};
+
+// ---- the shape of the land (mirrored in shaders.js, terrain()) ----
+
+// Each entry is one read of the noise field: its rotation and scale as a
+// (cos, sin) pair already divided down to tiles per metre. 0-5 are the
+// mountains, 6 the shoreline, 7 which valleys open, 8 forest grain, 9 cloud
+// shadow.
+export const OCTAVES = (() => {
+  const out = [];
+  for (let i = 0; i < 6; i++) out.push([0.3 + i * 0.9, (1 / 1500) * 2.07 ** i]);
+  out.push([0.2, 1 / 210], [0.7, 1 / 4300], [1.1, 1 / 15], [0.4, 1 / 850]);
+  return out.map(([a, f]) => [Math.cos(a) * f / LATTICE, Math.sin(a) * f / LATTICE]);
+})();
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// Height of the far shore at a point, the same answer the vertex shader gives.
+export function landHeight(noise, x, d) {
+  const n = (i) => {
+    const [c, s] = OCTAVES[i];
+    return sampleNoise(noise, c * x - s * d, s * x + c * d);
+  };
+  const a = d - 320 - 150 * n(6) - 60 * n(2);
+  const low = clamp(a * 0.15, -8, 34);
+  if (a < 40) return low;
+  let ridge = 0;
+  for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.43) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
+  const valley = clamp(0.8 + 1.0 * n(7), 0.25, 1.4);
+  return low + smooth(40, 1700, a) * Math.min(d, 6500) * (0.02 + 0.23 * ridge) * valley;
+}
+
+// ---- fields (mirrored in shaders.js, field()) ----
+
+export const FIELD = 320; // metres of track per field
+export function fieldHash(cell, band) {
+  let h = (Math.imul(cell, 73856093) ^ Math.imul(band, 19349663)) >>> 0;
+  h = (h ^ (h >>> 13)) >>> 0;
+  h = Math.imul(h, 0x5bd1e995) >>> 0;
+  return (h ^ (h >>> 15)) >>> 0;
+}
+export const wrapCell = (c) => ((c % 65536) + 65536) % 65536;
+export const isCorn = (cell) => fieldHash(wrapCell(cell), 0) % 10 < 7;
+
+// ---- the cards ----
+
+const pick = (r, list) => list[Math.floor(r() * list.length)];
+
+// One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
+// what keep the pace calm: nothing regular stands nearer than about 30 m, where
+// it would flash past.
+function lanes(route, noise) {
+  const ground = (x, d) => landHeight(noise, x, d);
+  if (route === 'norway') {
+    return [
+      // Forest along the far shore and up the first slopes.
+      { len: 60, reach: 1300, fill(x0, r, put) {
+        for (let i = 0; i < 44; i++) {
+          const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
+          // Thick on the slopes, thinner on the meadows by the water.
+          if (h < 1.6 || h > 120 || (h < 9 && r() < 0.6)) continue;
+          const birch = h < 14 && r() < 0.4;
+          put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, ['spruce1', 'spruce2', 'spruce1', 'pine']),
+            x, d, h - 0.6, (birch ? 9 : 13) + r() * 7, 0.62 + r() * 0.26);
+        }
+      } },
+      // A hamlet at the waterline every so often.
+      { len: 560, reach: 900, fill(x0, r, put) {
+        if (r() < 0.25) return;
+        const names = ['redhouse', 'turfcabin', 'redhouse', 'ochrehouse', 'whitehouse', 'boathouse'];
+        if (r() < 0.3) names.push('church', 'church');
+        const n = 2 + Math.floor(r() * 4), at = x0 + 120 + r() * 300;
+        for (let i = 0, seen = ''; i < n; i++) {
+          const x = at + (i - n / 2) * (19 + r() * 13), name = pick(r, names);
+          if (name === seen && name === 'church') continue;
+          seen = name;
+          let d = 170;
+          const up = name === 'boathouse' ? 0.7 : 2.4 + r() * 3.4;
+          while (d < 620 && ground(x, d) < up) d += 3;
+          put(name, x, d, ground(x, d) - 0.7, name === 'church' ? 17 : name === 'whitehouse' ? 10 : 8.4, 1);
+        }
+      } },
+      // Birches on the near bank, in loose groups with open water between.
+      { len: 95, reach: 60, fill(x0, r, put) {
+        if (r() < 0.25) return;
+        const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
+        for (let i = 0; i < n; i++) {
+          const d = 32 + r() * 7;
+          put(pick(r, ['birch1', 'birch2', 'birch3', 'birch4']), at + i * (3 + r() * 4), d, 3.6 - (d - 30) * 0.12, 7.5 + r() * 3.5, 1);
+        }
+        if (r() < 0.6) put('bush', at + 9 + r() * 8, 33 + r() * 4, 3.2, 2 + r(), 1);
+      } },
+    ];
+  }
+  return [
+    // The line of trees where the plain meets the sky.
+    { len: 240, reach: 3600, fill(x0, r, put) {
+      for (let i = 0; i < 3; i++) {
+        if (r() < 0.42) continue;
+        put(pick(r, ['hedge1', 'hedge2']), x0 + r() * 240, 1500 + r() * 1500, -0.5, 13 + r() * 9, 0.9);
+      }
+    } },
+    // Hedgerows and single shade trees between the fields.
+    { len: 320, reach: 1200, fill(x0, r, put) {
+      const n = Math.floor(r() * 3);
+      for (let i = 0; i < n; i++) put(pick(r, ['hedge1', 'hedge2', 'hedge1']), x0 + r() * 320, 520 + r() * 600, -0.4, 11 + r() * 5, 0.92);
+      if (r() < 0.5) put(pick(r, ['oak', 'maple', 'cottonwood', 'elm']), x0 + r() * 320, 240 + r() * 260, -0.4, 13 + r() * 6, 0.96);
+    } },
+    // A farm: house under its trees, barn, and something tall.
+    { len: 900, reach: 700, fill(x0, r, put) {
+      if (r() < 0.12) return;
+      const x = x0 + 220 + r() * 420, d = 235 + r() * 130, side = r() < 0.5 ? -1 : 1;
+      put(pick(r, ['oak', 'maple']), x - side * 34, d + 16, -0.4, 17, 0.95);
+      put(pick(r, ['elm', 'cottonwood']), x + side * 5, d + 20, -0.4, 16, 0.95);
+      put('farmhouse', x - side * 16, d, -0.2, 11, 1);
+      put('barn', x + side * 24, d - 4, -0.2, 13, 1);
+      put(pick(r, ['silos', 'silos', 'bins']), x + side * 49, d + 5, -0.2, r() < 0.5 ? 19 : 17, 1);
+      if (r() < 0.6) put('windmill', x - side * 58, d - 8, -0.2, 15, 1);
+      if (r() < 0.5) put('shed', x + side * 78, d + 9, -0.2, 6.5, 1);
+      put('shrub', x - side * 27, d - 5, -0.2, 2.6, 1);
+    } },
+    // Utility poles on a road out past the first field: a slow, even beat.
+    { len: 62, reach: 200, fill(x0, r, put) { put('pole', x0 + 20, 142, -0.3, 10.5, 0.95); } },
+  ];
+}
+
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, haze lift, spare
+export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, corn? | tint, spare
+const MAX_CARDS = 1400;
+const MAX_STRIPS = 220;
+
+// The scenery now in view, as two instance buffers written in place. `base` is
+// the track position the x values are measured from: the shader only ever sees
+// small numbers, however far the train has come.
+export function createScenery(route, noise) {
+  const sprites = ATLAS[route];
+  const made = lanes(route, noise);
+  const cells = made.map(() => new Map());
+  const cards = new Float32Array(MAX_CARDS * CARD_FLOATS);
+  const strips = new Float32Array(MAX_STRIPS * STRIP_FLOATS);
+  const { seed } = ROUTES[route];
+  const view = { cards, strips, cardCount: 0, stripCount: 0, base: 0 };
+  let built = null; // the 20 m step the buffers were last written for
+
+  function contents(k, i) {
+    const lane = made[k];
+    const held = cells[k].get(i);
+    if (held) return held;
+    const list = [];
+    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade) => {
+      const [u, v, w, th] = sprites[name];
+      list.push({ x, d, y, h, u, v, w, th, wide: h * (w / th), shade });
+    });
+    cells[k].set(i, list);
+    return list;
+  }
+
+  const strip = (x0, x1, d, y, h, tile, tint, phase, corn = 0) => {
+    if (x1 <= x0 || view.stripCount >= MAX_STRIPS) return;
+    const u = (x0 / tile + phase) % 1;
+    strips.set([x0 - view.base, x1 - view.base, d, y, h, u, 1 / tile, corn, ...tint, 0], view.stripCount++ * STRIP_FLOATS);
+  };
+
+  function writeStrips(x) {
+    view.stripCount = 0;
+    if (route === 'norway') {
+      for (const [d, y, h, p] of [[40, 2.2, 1.6, 0.1], [36.5, 2.8, 1.6, 0.62], [33.5, 3.2, 1.5, 0.43], [31, 3.5, 1.4, 0.71], [29, 3.72, 1.3, 0.27], [27.2, 3.85, 1.2, 0.87], [25.6, 3.9, 1.15, 0.5], [24.2, 3.9, 1.1, 0.15]]) {
+        const k = 0.70 + (40 - d) * 0.017;
+        strip(x - 60, x + 80, d, y, h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
+      }
+      return;
+    }
+    // The near field as rows of cards, back to front: corn, or ripe wheat.
+    const rows = [];
+    for (let d = 27.5; d < 126; d *= 1.052) rows.push(d);
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const d = rows[i], half = d * HALF_FOV * 1.1 + 24;
+      for (let c = Math.floor((x - half) / FIELD); c <= Math.floor((x + half) / FIELD); c++) {
+        const corn = isCorn(c), k = 0.80 + 0.2 * (i * 7 % 5) / 4;
+        strip(Math.max(x - half, c * FIELD + 5), Math.min(x + half, (c + 1) * FIELD - 5), d, corn ? 0 : -0.35, corn ? 2.75 : 1.35, corn ? 6.4 : 5.5,
+          corn ? [k * 0.95, k * 0.95, k * 0.9] : [k * 1.42, k * 1.0, k * 0.62], i * 0.377, corn ? 1 : 0);
+      }
+    }
+    strip(x - 60, x + 80, 26, -0.5, 1.25, 8, [0.86, 0.88, 0.8], 0.2);
+    strip(x - 60, x + 80, 24.5, -0.35, 1.05, 7, [0.95, 0.96, 0.88], 0.6);
+  }
+
+  // Bring the buffers up to track position `x`. Answers true when they changed.
+  function update(x) {
+    const step = Math.floor(x / 20);
+    if (step === built) return false;
+    built = step;
+    view.base = step * 20;
+    const seen = [];
+    made.forEach((lane, k) => {
+      const half = lane.reach * HALF_FOV * 1.08 + 60;
+      const from = Math.floor((x - half) / lane.len), to = Math.floor((x + half + 20) / lane.len);
+      for (const i of cells[k].keys()) if (i < from || i > to) cells[k].delete(i);
+      for (let i = from; i <= to; i++) {
+        for (const c of contents(k, i)) {
+          if (Math.abs(c.x - x) < c.d * HALF_FOV * 1.08 + c.wide + 24) seen.push(c);
+        }
+      }
+    });
+    seen.sort((a, b) => b.d - a.d);
+    view.cardCount = Math.min(seen.length, MAX_CARDS);
+    for (let i = 0; i < view.cardCount; i++) {
+      const c = seen[seen.length - view.cardCount + i], o = i * CARD_FLOATS;
+      cards[o] = c.x - view.base; cards[o + 1] = c.y; cards[o + 2] = c.d; cards[o + 3] = c.h;
+      cards[o + 4] = c.u; cards[o + 5] = c.v; cards[o + 6] = c.w; cards[o + 7] = c.th;
+      cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = 0; cards[o + 11] = 0;
+    }
+    writeStrips(x);
+    return true;
+  }
+
+  return { view, update, cellsHeld: () => cells.reduce((n, m) => n + m.size, 0) };
+}

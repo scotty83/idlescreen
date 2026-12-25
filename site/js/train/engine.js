@@ -1,0 +1,497 @@
+// The train window: a first class seat, and a country going by outside. The
+// cabin is one still picture with the glass cut out of it (the seat never moves
+// relative to the window, so drawing it live would buy nothing), laid over a
+// WebGL canvas exactly the size of the glass.
+//
+// createTrain() answers once a first frame is on the canvas, or null when this
+// board cannot show it, and the caller puts up something else. Whoever creates
+// one owns it and must stop() it; as a backstop it also stops itself the moment
+// its element leaves the page, because the settings preview is closed by
+// removing it (a tap, or Escape) from places that know nothing of a GPU.
+
+import { GLASS, PLATE_ASPECT } from './atlas.js';
+import { buildNoise, mips, SIZE } from './noise.js';
+import { ROUTES, OCTAVES, HALF_FOV, FIELD, CARD_FLOATS, STRIP_FLOATS, createScenery, wrapCell } from './scenery.js';
+import { sunAltitude, moodAt, moodName, lookFor } from './light.js';
+import { createPacer } from './pacer.js';
+import * as S from './shaders.js';
+
+const SPEED = 11; // metres a second. Faster, and the near bank strobes.
+const ART = 'assets/train/';
+const SKIES = { norway: 'sky-no', midwest: 'sky-mw' };
+
+// Why this board will not be asked again before the page reloads: no WebGL2, a
+// software renderer, or a run that could not keep pace at the lowest setting.
+// A lost context is weather rather than climate, so it takes three.
+let blocked = null;
+let losses = 0;
+export const trainBlocked = () => blocked;
+export function resetTrainBlock() { blocked = null; losses = 0; } // for tests
+
+// Only the newest view draws. The settings preview can open over a screensaver
+// that is already running, and two would halve each other's pace.
+const running = [];
+
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+
+function openContext(canvas) {
+  const gl = canvas.getContext('webgl2', {
+    alpha: false, antialias: true, depth: true, stencil: false, powerPreference: 'high-performance',
+  });
+  if (!gl) return { why: 'no WebGL2' };
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+  if (SOFTWARE.test(name)) {
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return { why: 'software rendering' };
+  }
+  return { gl, name };
+}
+
+async function picture(name) {
+  const img = new Image();
+  img.src = `${ART}${name}.webp`;
+  await img.decode();
+  return img;
+}
+
+// Compiles in parallel where the driver can: link everything first, ask after.
+function buildPrograms(gl, sources) {
+  const made = Object.entries(sources).map(([key, { vert, frag }]) => {
+    const p = gl.createProgram();
+    const parts = [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]].map(([type, text]) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s);
+      return s;
+    });
+    gl.linkProgram(p);
+    return { key, p, parts };
+  });
+  const out = {};
+  for (const { key, p, parts } of made) {
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error(`train ${key}: ${parts.map((s) => gl.getShaderInfoLog(s)).join(' ')}${gl.getProgramInfoLog(p)}`);
+    }
+    parts.forEach((s) => gl.deleteShader(s));
+    const u = {};
+    for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+      const name = gl.getActiveUniform(p, i).name.replace('[0]', '');
+      u[name] = gl.getUniformLocation(p, name);
+    }
+    out[key] = { p, u };
+  }
+  return out;
+}
+
+function imageTexture(gl, img, { repeat = false, premultiply = false } = {}) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+function noiseTexture(gl, noise) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  mips(noise).forEach((data, level) =>
+    gl.texImage2D(gl.TEXTURE_2D, level, gl.RGBA16F, SIZE >> level, SIZE >> level, 0, gl.RGBA, gl.FLOAT, data));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+  return t;
+}
+
+// A grid that is fine across the view and coarser with distance.
+function landGrid(cols, rows, near, far) {
+  const at = new Float32Array((cols + 1) * (rows + 1) * 2);
+  const index = new Uint32Array(cols * rows * 6);
+  let o = 0, k = 0;
+  for (let r = 0; r <= rows; r++) {
+    const d = near * (far / near) ** (r / rows);
+    for (let c = 0; c <= cols; c++) { at[o++] = (c / cols * 2 - 1) * HALF_FOV * 1.04; at[o++] = d; }
+  }
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const a = r * (cols + 1) + c, b = a + cols + 1;
+    index.set([a, b, a + 1, a + 1, b, b + 1], k); k += 6;
+  }
+  return { at, index };
+}
+
+// A sheet running straight out from the window: rows of (distance, height).
+function sheet(profile) {
+  const at = [];
+  for (let i = 0; i + 1 < profile.length; i++) {
+    const [d0, y0] = profile[i], [d1, y1] = profile[i + 1], w = HALF_FOV * 1.04;
+    at.push(-w, d0, y0, w, d0, y0, -w, d1, y1, w, d0, y0, w, d1, y1, -w, d1, y1);
+  }
+  return new Float32Array(at);
+}
+
+const frac = (v) => v - Math.floor(v);
+
+function createRenderer(gl, route, noise, art) {
+  const { eye, horizon } = ROUTES[route];
+  const plain = route === 'midwest';
+  const prog = buildPrograms(gl, plain
+    ? { sky: S.SKY, ground: S.GROUND, cards: S.CARDS, strips: S.STRIPS }
+    : { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, cards: S.CARDS, strips: S.STRIPS });
+  const tex = {
+    noise: noiseTexture(gl, noise),
+    day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
+    atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
+    corn: art.corn && imageTexture(gl, art.corn, { repeat: true, premultiply: true }),
+    grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
+  };
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) for (const t of [tex.atlas, tex.corn, tex.grass]) {
+    if (!t) continue;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+  }
+
+  const buffer = (data, kind = gl.ARRAY_BUFFER, use = gl.STATIC_DRAW) => {
+    const b = gl.createBuffer(); gl.bindBuffer(kind, b); gl.bufferData(kind, data, use); return b;
+  };
+  const vao = (fill) => { const v = gl.createVertexArray(); gl.bindVertexArray(v); fill(); gl.bindVertexArray(null); return v; };
+  const flat = (profile) => {
+    const data = sheet(profile);
+    return { count: data.length / 3, vao: vao(() => { buffer(data); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); }) };
+  };
+  const empty = gl.createVertexArray();
+  const land = plain ? null : (() => {
+    const { at, index } = landGrid(420, 170, 190, 9500);
+    return { count: index.length, vao: vao(() => {
+      buffer(at); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      buffer(index, gl.ELEMENT_ARRAY_BUFFER);
+    }) };
+  })();
+  const ground = flat(plain ? [[18, 0], [40, 0], [126, 0], [600, 0], [16000, 0]] : [[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
+  const water = plain ? null : flat([[40, 0], [160, 0], [640, 0]]);
+
+  const scenery = createScenery(route, noise);
+  const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
+  const instanced = (data, floats, attrs) => {
+    const live = { };
+    live.vao = vao(() => {
+      buffer(quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      live.buf = buffer(data, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+      for (let i = 0; i < attrs; i++) {
+        gl.enableVertexAttribArray(i + 1);
+        gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, floats * 4, i * 16);
+        gl.vertexAttribDivisor(i + 1, 1);
+      }
+    });
+    return live;
+  };
+  const cards = instanced(scenery.view.cards, CARD_FLOATS, 3);
+  const strips = instanced(scenery.view.strips, STRIP_FLOATS, 3);
+
+  let width = 0, height = 0, proj = [1, 1, 0];
+  const seen = plain ? null : { fbo: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer(), w: 0, h: 0 };
+
+  function resize(w, h) {
+    if (w === width && h === height) return;
+    width = w; height = h;
+    gl.canvas.width = w; gl.canvas.height = h;
+    const slope = 2 * HALF_FOV * h / w; // the whole glass, as rise over run
+    const top = horizon * slope;
+    proj = [1 / HALF_FOV, 2 / slope, (2 * top - slope) / slope];
+    if (!seen) return;
+    seen.w = Math.max(2, w >> 1); seen.h = Math.max(2, h >> 1);
+    gl.bindTexture(gl.TEXTURE_2D, seen.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, seen.w, seen.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, seen.depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, seen.w, seen.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, seen.tex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, seen.depth);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  const octaves = new Float32Array(40);
+
+  function draw(x, clock, mood) {
+    const look = lookFor(route, mood);
+    if (scenery.update(x)) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, cards.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.cards, 0, scenery.view.cardCount * CARD_FLOATS);
+      gl.bindBuffer(gl.ARRAY_BUFFER, strips.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.strips, 0, scenery.view.stripCount * STRIP_FLOATS);
+    }
+    const shift = scenery.view.base - x;
+    // Travel reaches the shaders only as a position within a repeating tile,
+    // worked out here in double precision, so week two is as sharp as minute one.
+    OCTAVES.forEach(([c, s], i) => octaves.set([c, s, frac(c * x), frac(s * x)], i * 4));
+    // A carriage is never quite still: a couple of millimetres, felt up close.
+    const sway = 0.022 * Math.sin(clock * 1.7) + 0.013 * Math.sin(clock * 2.9 + 1);
+
+    const unit = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); };
+    unit(0, tex.noise);
+    const use = ({ p, u }, mirror) => {
+      gl.useProgram(p);
+      gl.uniform3fv(u.uProj, proj); gl.uniform1f(u.uEye, eye + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
+      gl.uniform3fv(u.uSun, look.sun); gl.uniform3fv(u.uAmb, look.amb); gl.uniform3fv(u.uHaze, look.haze);
+      gl.uniform3fv(u.uCard, look.card); gl.uniform3fv(u.uDir, look.dir); gl.uniform1f(u.uThick, look.thick);
+      if (u.uNoise) gl.uniform1i(u.uNoise, 0);
+      if (u.uOct) gl.uniform4fv(u.uOct, octaves);
+      if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
+      if (u.uShift) gl.uniform1f(u.uShift, shift);
+      if (u.uMood) gl.uniform3f(u.uMood, mood.day, mood.gold, mood.night);
+      return u;
+    };
+
+    const backdrop = (mirror) => {
+      gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      if (land) {
+        use(prog.land, mirror); gl.bindVertexArray(land.vao);
+        gl.drawElements(gl.TRIANGLES, land.count, gl.UNSIGNED_INT, 0);
+      }
+    };
+    const sky = (mirror) => {
+      gl.disable(gl.BLEND); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
+      const u = use(prog.sky, mirror);
+      unit(1, tex.day); unit(2, tex.gold);
+      gl.uniform1i(u.uDay, 1); gl.uniform1i(u.uGold, 2);
+      gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 2600), plain ? 0 : 1);
+      gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.depthFunc(gl.LESS);
+    };
+    const standing = (mirror) => {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      const u = use(prog.cards, mirror);
+      unit(1, tex.atlas); unit(2, tex.glow);
+      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit);
+      gl.bindVertexArray(cards.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, scenery.view.cardCount);
+    };
+
+    if (seen) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo); gl.viewport(0, 0, seen.w, seen.h);
+      backdrop(true); sky(true); standing(true);
+      gl.depthMask(true);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    gl.viewport(0, 0, width, height);
+    backdrop(false);
+    if (water) {
+      const u = use(prog.water, false);
+      unit(1, seen.tex); gl.uniform1i(u.uSeen, 1);
+      gl.uniform2f(u.uPixel, 1 / width, 1 / height);
+      gl.uniform4f(u.uWave, frac(x / 260 + clock / 210), frac(clock / 95), frac(x / 700 - clock / 330), frac(clock / 170));
+      gl.uniform3fv(u.uWater, look.water);
+      gl.bindVertexArray(water.vao); gl.drawArrays(gl.TRIANGLES, 0, water.count);
+    }
+    {
+      const u = use(prog.ground, false);
+      gl.uniform1f(u.uPlain, plain ? 1 : 0);
+      gl.uniform1i(u.uCell, wrapCell(Math.floor(x / FIELD)));
+      gl.uniform1f(u.uInto, x - Math.floor(x / FIELD) * FIELD);
+      gl.uniform1f(u.uRow, x - Math.floor(x / 1.525) * 1.525);
+      gl.bindVertexArray(ground.vao); gl.drawArrays(gl.TRIANGLES, 0, ground.count);
+    }
+    sky(false);
+    standing(false);
+    {
+      const u = use(prog.strips, false);
+      gl.uniform1i(u.uArt, 1);
+      gl.bindVertexArray(strips.vao);
+      unit(1, tex.grass); unit(2, tex.corn ?? tex.grass);
+      gl.uniform1i(u.uCorn, 2);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, scenery.view.stripCount);
+    }
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+  }
+
+  return { resize, draw, scenery };
+}
+
+// How long the GPU itself spends on a frame, where the driver will say. Frame
+// spacing alone cannot show headroom: it reads 16.7 ms at 5% load and at 95%.
+function createGpuClock(gl) {
+  const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  let waiting = null, n = 0, ms = null;
+  return {
+    begin() {
+      if (!ext) return false;
+      if (waiting) {
+        if (!gl.getQueryParameter(waiting, gl.QUERY_RESULT_AVAILABLE)) return false;
+        if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+          const t = gl.getQueryParameter(waiting, gl.QUERY_RESULT) / 1e6;
+          ms = ms === null ? t : ms * 0.8 + t * 0.2;
+        }
+        gl.deleteQuery(waiting); waiting = null;
+      }
+      if (n++ % 20) return false;
+      waiting = gl.createQuery();
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, waiting);
+      return true;
+    },
+    end() { gl.endQuery(ext.TIME_ELAPSED_EXT); },
+    get ms() { return ms; },
+  };
+}
+
+// `loc` is the board's { lat, lon }, for the sun. A number for `tour`
+// runs through day, golden hour and night in turn, from that many seconds in
+// (the settings preview), instead of following it.
+// `readout` adds the small performance line. `onFail` is told, once, if the view
+// has to stop on its own; the element is already gone by then.
+export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, onFail = () => {}, stale = () => false } = {}) {
+  if (blocked) return null;
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const root = document.createElement('div');
+  root.className = 'train';
+  root.innerHTML = `<div class="train__stage"><canvas class="train__view"></canvas>
+    <img class="train__cabin" alt="" src="${ART}cabin-day.webp"><img class="train__cabin train__cabin--night" alt="" src="${ART}cabin-night.webp"></div>
+    ${readout ? '<div class="train__readout"></div>' : ''}`;
+  const canvas = root.querySelector('canvas');
+  const night = root.querySelector('.train__cabin--night');
+  canvas.style.left = `${(GLASS[0] - 0.003) * 100}%`;
+  canvas.style.top = `${(GLASS[1] - 0.005) * 100}%`;
+  canvas.style.width = `${(GLASS[2] - GLASS[0] + 0.006) * 100}%`;
+  canvas.style.height = `${(GLASS[3] - GLASS[1] + 0.01) * 100}%`;
+
+  // The stage covers the screen at the plate's own shape, centred. Worked out
+  // here rather than with container units, which the oldest boards lack.
+  const stage = root.querySelector('.train__stage');
+  let glass = [1716, 720];
+  function fit() {
+    const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
+    const wide = Math.max(w, h * PLATE_ASPECT), tall = wide / PLATE_ASPECT;
+    stage.style.cssText = `width:${wide}px;height:${tall}px;left:${(w - wide) / 2}px;top:${(h - tall) / 2}px`;
+    glass = [wide * (GLASS[2] - GLASS[0] + 0.006), tall * (GLASS[3] - GLASS[1] + 0.01)];
+  }
+
+  const opened = openContext(canvas);
+  if (!opened.gl) { blocked = opened.why; return null; }
+  const { gl, name } = opened;
+
+  let dead = false, raf = 0, timer = 0;
+  const lost = (e) => { e.preventDefault(); fail('context lost'); };
+  canvas.addEventListener('webglcontextlost', lost);
+
+  function stop() {
+    if (dead) return;
+    dead = true;
+    cancelAnimationFrame(raf); clearInterval(timer);
+    removeEventListener('resize', fit);
+    canvas.removeEventListener('webglcontextlost', lost); // our own release is not a loss
+    gl.getExtension('WEBGL_lose_context')?.loseContext(); // frees every buffer and texture at once
+    root.remove();
+    const i = running.indexOf(view);
+    if (i >= 0) running.splice(i, 1);
+    running.at(-1)?.resume();
+  }
+  function fail(why) {
+    if (dead) return;
+    if (why === 'context lost') { if (++losses >= 3) blocked = why; } else blocked = why;
+    console.error(`[signage] train window stopped: ${why}`);
+    stop();
+    onFail(why);
+  }
+  const view = { stop, resume: () => {}, stats: () => null, el: root };
+  const gone = () => dead || stale() || !host.isConnected;
+
+  let paint, pacer, gpu;
+  try {
+    const sky = SKIES[route];
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: route, glow: `${route}-lit`, grass: 'grass' };
+    if (route === 'midwest') names.corn = 'corn';
+    const art = Object.fromEntries(await Promise.all([
+      ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
+      ...[...root.querySelectorAll('img')].map(async (img) => ['', await img.decode()]),
+    ]));
+    if (gone()) { stop(); return null; }
+    paint = createRenderer(gl, route, buildNoise(), art);
+    pacer = createPacer();
+    gpu = createGpuClock(gl);
+  } catch (err) {
+    // A picture that did not arrive is the network's fault and worth another
+    // try later; anything the GPU refused will be refused again.
+    console.error('[signage] train window unavailable', err);
+    if (/^train /.test(err?.message ?? '')) blocked = 'shader';
+    stop();
+    return null;
+  }
+
+  host.insertBefore(root, before);
+  fit();
+  addEventListener('resize', fit);
+  // Somewhere different each time, far enough along to be out of the way of
+  // cell zero.
+  let x = 20000 + Math.random() * 400000;
+  let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9;
+
+  function light(now) {
+    if (tour !== null) {
+      // Hold each look for a while, then dissolve to the next.
+      const leg = 18, t = (toured / leg) % 3, i = Math.floor(t), k = Math.min(1, Math.max(0, (t - i - 0.72) / 0.28));
+      const w = [0, 0, 0]; w[i] = 1 - k; w[(i + 1) % 3] = k;
+      mood = { day: w[0], gold: w[1], night: w[2] };
+    } else if (now - moodAsOf > 20000) {
+      moodAsOf = now;
+      mood = moodAt(sunAltitude(new Date(), loc?.lat ?? 40.75, loc?.lon ?? -73.99));
+    } else return;
+    night.style.opacity = String(Math.round((mood.night + mood.gold * 0.22) * 200) / 200);
+  }
+
+  function size() {
+    paint.resize(...glass.map((v) => Math.max(2, Math.round(v * pacer.scale))));
+  }
+
+  function frame(now) {
+    const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
+    last = now;
+    x += dt * SPEED; clock += dt; toured += dt;
+    light(now); size();
+    const timed = gpu.begin();
+    paint.draw(x, clock, mood);
+    if (timed) gpu.end();
+  }
+
+  const readoutEl = root.querySelector('.train__readout');
+  view.stats = () => ({ ...pacer.stats(), gpuMs: gpu.ms, width: canvas.width, height: canvas.height, mood: moodName(mood), renderer: name, cells: paint.scenery.cellsHeld(), x });
+  let toldAt = 0;
+  function tell(now) {
+    if (!readoutEl || now - toldAt < 1000) return;
+    toldAt = now;
+    const s = view.stats();
+    readoutEl.textContent = [s.mood, s.fps ? `${Math.round(s.fps)} fps` : 'measuring', s.gpuMs === null ? null : `GPU ${s.gpuMs.toFixed(1)} ms`, `${s.width} × ${s.height}`].filter(Boolean).join('   ');
+  }
+
+  function tick(now) {
+    if (dead) return;
+    if (!root.isConnected) { stop(); return; }
+    raf = requestAnimationFrame(tick);
+    const verdict = pacer.tick(now);
+    if (verdict === 'fail') { fail('too slow'); return; }
+    if (verdict === 'skip') return;
+    frame(now); tell(now);
+  }
+  view.resume = () => {
+    if (dead || still) return;
+    cancelAnimationFrame(raf);
+    last = null; pacer.rest();
+    raf = requestAnimationFrame(tick);
+  };
+  view.pause = () => cancelAnimationFrame(raf);
+
+  frame(performance.now());
+  if (gl.isContextLost()) { fail('context lost'); return null; }
+  running.at(-1)?.pause();
+  running.push(view);
+  if (still) {
+    // No motion: one frame, repainted only as the light changes.
+    timer = setInterval(() => { if (!root.isConnected) stop(); else { last = null; frame(performance.now()); } }, 60000);
+  } else view.resume();
+  requestAnimationFrame(() => root.classList.add('is-in'));
+  return view;
+}

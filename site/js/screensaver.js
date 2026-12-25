@@ -33,7 +33,7 @@
 // glass", for anything outside that has to agree with it (the strip's time
 // beside a clock face).
 
-import { CURATED_SOURCES, imageFit } from './config.js';
+import { CURATED_SOURCES, TRAIN_SOURCES, imageFit } from './config.js';
 import { ambientSource } from './modes.js';
 import { createSlideshow, swipeFadeThrough, cancelSwipeFade, loadImageWithin } from './imageshow.js';
 import { startClockFace, CLOCK_SOURCES } from './clockfaces.js';
@@ -67,6 +67,8 @@ let source = null; // the ambient source the config asks for
 let showing = null;
 let slideshow = null;
 let clockface = null; // minute-tick clock screensaver engine (clockfaces.js)
+let train = null; // the live train window (train/engine.js), when that is the source
+let cfgNow = null; // the config the last enter() ran with, for a restart between minute calls
 let clockSrc = null; // which face `clockface` paints, so a different one replaces it
 // Slideshow lifecycle generation, bumped whenever the board leaves ambient or
 // the ambient source changes. Every await below captures it first; a
@@ -215,6 +217,7 @@ export function setMode(mode, cfg) {
 }
 
 function enter(cfg) {
+  cfgNow = cfg;
   $('#strip').hidden = cfg.screensaver?.strip === false;
   // A clock face was asked for: it needs no network and goes straight up.
   if (CLOCK_SOURCES.has(source)) { showClock(source, cfg); return; }
@@ -238,6 +241,7 @@ function leave() {
 // hours ago while it finds its first, and the bitmap they hold is let go.
 function clearScreen() {
   dropSlideshow();
+  dropTrain();
   stopClock();
   applyBackdrop(false);
   showing = null;
@@ -247,6 +251,10 @@ function clearScreen() {
 function dropSlideshow() {
   if (slideshow) { slideshow.stop(); slideshow = null; }
   $('#slideshow').replaceChildren();
+}
+
+function dropTrain() {
+  if (train) { train.stop(); train = null; }
 }
 
 function stopClock() {
@@ -266,6 +274,7 @@ function setShowing(src) {
 // for a source that cannot show anything.
 function showClock(face, cfg) {
   dropSlideshow();
+  dropTrain();
   // Only one face, ever: a different face (the configured one replacing the
   // fallback's Big clock) replaces the running one rather than leaving it
   // painting its own.
@@ -286,6 +295,7 @@ function showClock(face, cfg) {
 // dissolves from the old picture; from a clock, the face goes in the same task
 // the picture goes up.
 function showSlideshow(src, found, cfg) {
+  dropTrain();
   const inPlace = Boolean(slideshow);
   if (slideshow) { slideshow.stop(); slideshow = null; }
   // Each ambient source owns its interval: the chosen photo widget's every for
@@ -320,6 +330,44 @@ function showSlideshow(src, found, cfg) {
   setShowing(src);
 }
 
+// The train window for `src`, drawn and ready, or null when this board cannot
+// show it (the engine remembers a board that never will, so asking again every
+// few minutes costs nothing). Its module and pictures load only when chosen.
+//
+// A view that has to stop by itself hands the screen back through onFail: the
+// glass is empty at that moment, so the search runs again from the top at once.
+async function startTrain(src, cfg, stale) {
+  try {
+    const { createTrain } = await import('./train/engine.js');
+    if (stale()) return null;
+    const view = await createTrain($('#ambient'), {
+      route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, stale,
+      onFail: () => {
+        if (!view || train !== view) return;
+        train = null;
+        showing = null;
+        retriedAt = 0;
+        if (ambient) acquire(cfgNow);
+      },
+    });
+    if (view && stale()) { view.stop(); return null; }
+    return view;
+  } catch (err) {
+    console.error('[signage] train window unavailable', err);
+    return null;
+  }
+}
+
+function showTrain(src, view) {
+  dropSlideshow();
+  stopClock();
+  applyBackdrop(false);
+  $('#slideshow').hidden = true;
+  $('#clockface').hidden = true;
+  train = view;
+  setShowing(src);
+}
+
 // The one path that puts a slideshow on the glass, whether on entering ambient
 // or taking the screen back from a fallback. It walks the chain from the
 // preferred source down to (not including) the one showing now: with nothing
@@ -349,6 +397,12 @@ async function acquire(cfg) {
     : null;
   try {
     for (let src = source; src !== from && !CLOCK_SOURCES.has(src); src = fallbackFor(src)) {
+      if (TRAIN_SOURCES[src]) {
+        const view = await startTrain(src, cfg, stale);
+        if (stale()) return;
+        if (view) { showTrain(src, view); return; }
+        continue;
+      }
       const found = await probe(src, stale);
       if (stale()) return;
       if (found) { showSlideshow(src, found, cfg); return; }

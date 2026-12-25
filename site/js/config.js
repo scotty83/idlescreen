@@ -186,8 +186,16 @@ export const CURATED_SOURCES = Object.freeze({
 // painting, and a personal album is full of portraits).
 export const imageFit = (id) => (CURATED_SOURCES[id] ? 'cover' : 'contain');
 
+// The train window: a live view from a first class seat, one source per route
+// (train/engine.js draws it). Offered on staging hosts only for now, through
+// BETA_ONLY below.
+export const TRAIN_SOURCES = Object.freeze({
+  trainnorway: Object.freeze({ label: 'Train window: Norway', route: 'norway' }),
+  trainmidwest: Object.freeze({ label: 'Train window: Midwest', route: 'midwest' }),
+});
+
 export const SCREENSAVER_SOURCES = Object.freeze([
-  'art', 'photos', 'gdrivephotos', ...Object.keys(CURATED_SOURCES), 'clock', 'worldclocks', 'clockrow',
+  'art', 'photos', 'gdrivephotos', ...Object.keys(CURATED_SOURCES), ...Object.keys(TRAIN_SOURCES), 'clock', 'worldclocks', 'clockrow',
 ]);
 
 // Curated folder of photos shown behind the clock-face screensavers when the
@@ -252,7 +260,9 @@ export function normalizeConfig(raw) {
     const markers = raw.screensaver?.markers !== false;
     // backdrop = optional daily photo behind the clock faces, default off.
     const backdrop = raw.screensaver?.backdrop === true;
-    if (s && SCREENSAVER_SOURCES.includes(s.source)) return { source: s.source, strip: s.strip !== false, markers, backdrop };
+    // A source still in beta that reaches production (a setup code made on
+    // beta) reads as unknown there and lands on the default, Art.
+    if (s && SCREENSAVER_SOURCES.includes(s.source) && isLaunched(s.source)) return { source: s.source, strip: s.strip !== false, markers, backdrop };
     if (raw.photos?.screensaver === true && photos.album) return { source: 'photos', strip: true, markers, backdrop };
     if (raw.gdrivephotos?.screensaver === true && gdrivephotos.album) return { source: 'gdrivephotos', strip: true, markers, backdrop };
     // Legacy single-source Drive block: {photos:{source:'gdrive',screensaver}}
@@ -693,7 +703,7 @@ export const isRetired = (id, nowMs = Date.now(), table = RETIRED_AFTER) =>
 // and the pickers/settings nav hide the id until launch.
 // A card that is already PLACED still renders everywhere, so a beta-configured
 // board never breaks by visiting prod.
-const BETA_ONLY = Object.freeze(['iptv']);
+const BETA_ONLY = Object.freeze(['iptv', 'trainnorway', 'trainmidwest']);
 // The list is of PRODUCTION hosts, and everything else is staging by default.
 // idlescreen.app, unsleep.app and roomboard.app all serve production, so none
 // of them may count as a staging host; the beta hosts (beta.idlescreen.app,

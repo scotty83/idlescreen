@@ -814,6 +814,16 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
   transition: opacity 2.5s ease-in-out;
 }
 .slide[data-active] { opacity: 1; }
+/* The train window screensaver: the cabin picture and the canvas behind its
+   glass share one stage, which covers the screen at the plate's own shape on
+   any panel, so the horizon and the window can never drift apart. */
+.train { position: absolute; inset: 0; overflow: hidden; background: #000; opacity: 0; transition: opacity 1.6s ease-in-out; }
+.train.is-in { opacity: 1; }
+.train__stage { position: absolute; } /* sized and centred by train/engine.js */
+.train__view { position: absolute; display: block; }
+.train__cabin { position: absolute; inset: 0; width: 100%; height: 100%; }
+.train__cabin--night { opacity: 0; }
+.train__readout { position: absolute; top: 24px; right: 32px; padding: 8px 16px; border-radius: 8px; background: rgba(0, 0, 0, .65); color: var(--ink); font-size: 20px; font-variant-numeric: tabular-nums; white-space: pre; }
 /* A swiped slide flips with NO transition: the flip happens in the dark, mid
    swipeFadeThrough (the stage is faded out), where a dissolve would only
    bleed the old photo into the rise. The ambient advance keeps the slow

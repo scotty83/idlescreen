@@ -2,7 +2,7 @@
 // sections; every control is a ≥56px touch target; no typing anywhere
 // (setup codes use the on-page keypad, names come from the companion page).
 
-import { isLaunched, isAdvancedHidden, normalizeConfig, encodeConfig, ART_CATS, NJT_LINES, CURATED_SOURCES } from '../config.js';
+import { isLaunched, isAdvancedHidden, normalizeConfig, encodeConfig, ART_CATS, NJT_LINES, CURATED_SOURCES, TRAIN_SOURCES } from '../config.js';
 import { WIDGET_LABELS } from '../catalog.js';
 import { loadCache, markPendingEdit, takePendingEdit, applyConfig } from '../store.js';
 import { saveButton } from '../savebutton.js';
@@ -1454,6 +1454,18 @@ async function openSsPreview(source) {
         if (url) { ov.style.backgroundImage = `url("${String(url).replaceAll('\\', '%5C').replaceAll('"', '%22')}")`; ov.classList.add('ss-backdrop'); }
       }
       ov.innerHTML = clockFaceHtml(source, state.cfg) + hint;
+    } else if (TRAIN_SOURCES[source]) {
+      // The real thing, running: it steps through day, golden hour and night,
+      // and says how the board is coping. It stops itself once the preview is
+      // taken off the page, however that happens.
+      ov.innerHTML = hint;
+      const { createTrain } = await import('../train/engine.js');
+      if (!ov.isConnected) return;
+      const view = await createTrain(ov, {
+        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, tour: 0, readout: true,
+        onFail: () => { ov.innerHTML = '<div class="ss-preview__hint">This board could not keep the train window running. Tap to close.</div>'; },
+      });
+      if (!view && ov.isConnected) ov.innerHTML = '<div class="ss-preview__hint">This board cannot show the train window. It would show the Art slideshow instead. Tap to close.</div>';
     } else if (source === 'art') {
       const man = await fetchJSON('data/art-manifest.json');
       const p = man[Math.floor(Math.random() * man.length)];
@@ -1483,6 +1495,7 @@ async function renderScreensaver() {
   const OPTIONS = [
     ['art', 'Art slideshow', ''],
     ...Object.entries(CURATED_SOURCES).map(([id, s]) => [id, s.label, 'curated slideshow']),
+    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, 'live view, beta']),
     ['photos', 'iCloud Photos', state.cfg.photos.album ? '' : 'no album connected yet'],
     ['gdrivephotos', 'GDrive Photos', state.cfg.gdrivephotos.album ? '' : 'no folder connected yet'],
     ['clock', 'Big clock', ''],

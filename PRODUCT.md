@@ -36,4 +36,4 @@ Calm utility. Quiet, glanceable, professional — information first, zero flash.
 - Touch targets ≥ 56 px on the settings surfaces (standing user, arm's length).
 - Color is never the only signal (route letters inside bullets, ▲/▼ plus sign on market deltas).
 - Reduced-motion users: crossfades are the only animation; all are removable via prefers-reduced-motion without losing content.
-- Web engine constraint (gen1 Board Pro): animate only transform/opacity; no WebGL, filters, or heavy shadows on animated elements.
+- Web engine constraint (gen1 Board Pro): animate only transform/opacity; no WebGL, filters, or heavy shadows on animated elements. One exception, in beta: the train window screensaver draws with WebGL2, and a board without it, or too slow for it, gets the Art slideshow instead.
