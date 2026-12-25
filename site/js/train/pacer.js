@@ -1,39 +1,45 @@
-// Keeps the view smooth by asking less of a board that cannot keep up. Every
-// screen refresh is one tick; when too many arrive late, it steps down once
-// (fewer pixels, then every second refresh, then fewer pixels again) and never
-// back up, because a picture that keeps changing its mind is worse than a plain
-// one. Past the last step the board is told it is too slow.
+// Keeps the view smooth by asking less of a board that cannot keep up. Frames
+// are timed against the clock, not counted in screen refreshes, so the target
+// is 60 a second on a 60, 90 or 120 Hz screen alike. When too many arrive late
+// it steps down (fewer pixels, then 30 a second, then fewer pixels again) and
+// never back up, because a picture that keeps changing its mind is worse than a
+// plain one. Past the last step the board is told it is too slow.
 //
 // A late frame now and then is the dashboard's own work landing, not the GPU,
 // so it takes a sixth of a window late, two windows running.
 
 export const STEPS = Object.freeze([
-  Object.freeze({ scale: 1, every: 1 }),
-  Object.freeze({ scale: 0.8, every: 1 }),
-  Object.freeze({ scale: 0.8, every: 2 }),
-  Object.freeze({ scale: 0.6, every: 2 }),
+  Object.freeze({ scale: 1, rate: 60 }),
+  Object.freeze({ scale: 0.8, rate: 60 }),
+  Object.freeze({ scale: 0.8, rate: 30 }),
+  Object.freeze({ scale: 0.6, rate: 30 }),
 ]);
 const WARMUP_MS = 3000; // shaders and textures settle in the first moments
 const WINDOW_MS = 4000;
 const LATE_SHARE = 1 / 6;
+const EARLY_MS = 4; // a refresh this close before its time is that frame's own
+const LATE_MS = 12; // past its time by this is a missed refresh, not a screen whose beat falls between
 
-export function createPacer({ refresh = 1000 / 60 } = {}) {
-  let step = 0, last = null, from = null, frames = 0, late = 0, bad = 0, n = 0, fps = 0, drawnAt = null;
-  const restart = (now) => { from = now; frames = 0; late = 0; };
+export function createPacer() {
+  let step = 0, last = null, from = 0, frames = 0, late = 0, bad = 0, fps = 0, drawnAt = 0, due = 0;
+  const restart = (at) => { from = at; frames = 0; late = 0; };
 
   function tick(now) {
+    const every = 1000 / STEPS[step].rate;
     const gap = last === null ? null : now - last;
     last = now;
     // First tick, or the page was hidden or stalled outright: start over.
-    if (gap === null || gap > 1000) { restart(now + WARMUP_MS); bad = 0; drawnAt = now; return 'draw'; }
-    const { every } = STEPS[step];
-    n = (n + 1) % every;
-    if (n !== 0) return 'skip';
+    if (gap === null || gap > 1000) {
+      restart(now + WARMUP_MS); bad = 0; drawnAt = now; due = now + every;
+      return 'draw';
+    }
+    if (now + EARLY_MS < due) return 'skip';
+    due = now - due > every ? now + every : due + every;
     const since = now - drawnAt;
     drawnAt = now;
     if (now < from) return 'draw';
     frames++;
-    if (since > refresh * every * 1.5) late++;
+    if (since > every + LATE_MS) late++;
     if (now - from >= WINDOW_MS) {
       fps = frames * 1000 / (now - from);
       bad = late > frames * LATE_SHARE ? bad + 1 : 0;

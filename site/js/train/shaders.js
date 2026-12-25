@@ -26,7 +26,7 @@ vec4 place(float x, float y, float d) {
 const AIR = `
 vec3 air(vec3 c, float d, float y) {
   float f = 1.0 - exp(-d * uThick * (0.55 + 0.45 * exp(-max(y, 0.0) / 420.0)));
-  f = max(f, 0.30 * exp(-max(y, 0.0) / 16.0) * smoothstep(160.0, 700.0, d));
+  f = max(f, 0.40 * exp(-max(y, 0.0) / 20.0) * smoothstep(160.0, 700.0, d));
   return mix(c, uHaze, clamp(f, 0.0, 1.0));
 }`;
 
@@ -57,7 +57,7 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
     dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz;
     amp *= 0.43;
   }
-  float v = clamp(0.8 + oct(7, p).x, 0.25, 1.4);
+  float v = clamp(0.78 + 1.75 * oct(7, p).x, 0.10, 1.5);
   float t = clamp((a - 40.0) / 1660.0, 0.0, 1.0);
   float m = t * t * (3.0 - 2.0 * t), dm = 6.0 * t * (1.0 - t) / 1660.0;
   float w = min(p.y, 6500.0) * v, q = 0.02 + 0.23 * r;
@@ -76,7 +76,7 @@ float star(vec2 p) {
   vec2 c = floor(p), f = fract(p) - 0.5;
   uvec2 q = uvec2(ivec2(c) + 4096); uint h = q.x * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
   float a = float(h & 1023u) / 1023.0, b = float((h >> 10) & 1023u) / 1023.0, m = float((h >> 20) & 1023u) / 1023.0;
-  return smoothstep(0.11, 0.0, length(f - (vec2(a, b) - 0.5) * 0.7)) * step(0.86, m) * (0.35 + 0.65 * a);
+  return (1.0 - smoothstep(0.0, 0.11, length(f - (vec2(a, b) - 0.5) * 0.7))) * step(0.86, m) * (0.35 + 0.65 * a);
 }
 void main() {
   float s = (vN.y + uProj.z) / uProj.y; // slope above the horizon
@@ -89,7 +89,7 @@ void main() {
   float x = vN.x / uProj.x;
   c += uMood.y * vec3(1.0, 0.62, 0.28) * (0.55 * exp(-length(vec2(x + 0.40, (s - 0.045) * 1.6)) * 7.0));
   c += uMood.y * vec3(0.9, 0.7, 0.4) * exp(-length(vec2(x + 0.40, s - 0.045)) * 34.0);
-  float sunDisc = uMood.y * smoothstep(0.0155, 0.0135, length(vec2(x + 0.40, s - 0.045)));
+  float sunDisc = uMood.y * (1.0 - smoothstep(0.0135, 0.0155, length(vec2(x + 0.40, s - 0.045))));
   if (uMood.z > 0.001) {
     float cloud = smoothstep(0.55, 1.0, dot(day, vec3(0.5, 0.35, 0.15)));
     vec3 n = mix(vec3(0.085, 0.15, 0.27), vec3(0.012, 0.027, 0.075), pow(up, 0.75));
@@ -98,7 +98,7 @@ void main() {
     n = mix(n, vec3(0.13, 0.19, 0.31), cloud * 0.55);
     vec2 mo = vec2(x + 0.31, s - 0.19);
     n += vec3(0.30, 0.38, 0.52) * exp(-length(mo) * 15.0) * 0.6;
-    n = mix(n, vec3(0.93, 0.95, 0.90), smoothstep(0.0125, 0.0112, length(mo)));
+    n = mix(n, vec3(0.93, 0.95, 0.90), 1.0 - smoothstep(0.0112, 0.0125, length(mo)));
     if (uSkyAt.w > 0.0) {
       float w1 = texture(uNoise, vec2(x * 0.035 + uSkyAt.z, 0.31)).x, w2 = texture(uNoise, vec2(x * 0.13 - uSkyAt.z * 2.0, 0.73)).x;
       float edge = 0.125 + 0.07 * w1 + 0.022 * w2;
@@ -223,7 +223,8 @@ void main() {
   float mirror = mix(0.90, 0.58, smoothstep(0.02, 0.17, graze)) - 0.10 * lane;
   vec3 c = mix(uWater, seen * 0.95, mirror);
   float glint = smoothstep(0.30, 0.62, a + 0.5 * b + 0.25 * lane);
-  float path = exp(-pow((x / d + 0.40) * 5.5, 2.0)) * uMood.y + 0.6 * exp(-pow((x / d + 0.31) * 9.0, 2.0)) * uMood.z;
+  float ps = (x / d + 0.40) * 5.5, pm = (x / d + 0.31) * 9.0;
+  float path = exp(-ps * ps) * uMood.y + 0.6 * exp(-pm * pm) * uMood.z;
   c += uSun * glint * (0.04 + 0.75 * path);
   o = vec4(mix(c, uHaze, 0.22 * smoothstep(180.0, 600.0, d)), 1.0);
 }`,
@@ -235,19 +236,26 @@ export const CARDS = {
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aMore;
 uniform float uShift;
-out vec2 vUv; out vec4 vM;
+out vec2 vUv; out vec4 vM; out vec3 vW;
 void main() {
+  vW = vec3(aCorner, aMore.z);
   float y = aAt.y + aCorner.y * aAt.w;
   vUv = aCut.xy + vec2(aCorner.x, 1.0 - aCorner.y) * aCut.zw;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   gl_Position = place(aAt.x + uShift + (aCorner.x - 0.5) * aMore.x, y, aAt.z);
 }`,
   frag: `${HEAD}${AIR}
-in vec2 vUv; in vec4 vM; out vec4 o;
+in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;
 uniform sampler2D uArt, uGlow; uniform float uLit;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
   vec4 t = texture(uArt, vUv, -0.4);
+  float wide = fwidth(vW.y) * 0.75;
+  if (vW.z > 0.5) { // a wire hung between two poles
+    float a = 0.62 * (1.0 - smoothstep(0.0, wide * 1.6, abs(vW.y - 1.0 + wide + 3.4 * vW.x * (1.0 - vW.x) * 0.9)));
+    o = vec4(air(vec3(0.16, 0.15, 0.15) * uCard, vM.x, vM.y) * a, a);
+    return;
+  }
   if (t.a < 0.01) discard;
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
   float g = texture(uGlow, vUv).r;

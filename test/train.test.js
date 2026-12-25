@@ -144,10 +144,18 @@ describe('the pace', () => {
     const p = createPacer();
     let t = 0, step = 0;
     // This board manages 30: every full-rate frame takes two refreshes.
-    while (t < 60000) { p.tick(t); t += STEPS[p.stats().step].every === 1 ? 33.4 : 1000 / 60; step = Math.max(step, p.stats().step); }
+    while (t < 60000) { p.tick(t); t += STEPS[p.stats().step].rate === 60 ? 33.4 : 1000 / 60; step = Math.max(step, p.stats().step); }
     expect(step).toBe(2);
-    expect(STEPS[2].every).toBe(2);
+    expect(STEPS[2].rate).toBe(30);
     expect(p.stats().fps).toBeCloseTo(30, 0);
+  });
+
+  it.each([[120, 60, 0], [90, 60, 0], [75, 60, 0], [50, 50, 0], [30, 30, 2]])('on a %i Hz screen draws %i a second, at step %i', (hz, want, step) => {
+    const p = createPacer();
+    const seen = run(p, 90000, 1000 / hz);
+    expect(seen).not.toContain('fail');
+    expect(p.stats().step).toBe(step);
+    expect(Math.abs(p.stats().fps - want)).toBeLessThan(want * 0.04);
   });
 
   it('gives up on a board that cannot manage even that', () => {

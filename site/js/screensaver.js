@@ -340,7 +340,8 @@ async function startTrain(src, cfg, stale) {
   try {
     const { createTrain } = await import('./train/engine.js');
     if (stale()) return null;
-    const view = await createTrain($('#ambient'), {
+    let view = null;
+    view = await createTrain($('#ambient'), {
       route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, stale,
       onFail: () => {
         if (!view || train !== view) return;

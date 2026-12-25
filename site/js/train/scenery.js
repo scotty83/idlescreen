@@ -43,7 +43,7 @@ export function landHeight(noise, x, d) {
   if (a < 40) return low;
   let ridge = 0;
   for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.43) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
-  const valley = clamp(0.8 + 1.0 * n(7), 0.25, 1.4);
+  const valley = clamp(0.78 + 1.75 * n(7), 0.10, 1.5);
   return low + smooth(40, 1700, a) * Math.min(d, 6500) * (0.02 + 0.23 * ridge) * valley;
 }
 
@@ -75,7 +75,9 @@ function lanes(route, noise) {
         for (let i = 0; i < 44; i++) {
           const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
           // Thick on the slopes, thinner on the meadows by the water.
-          if (h < 1.6 || h > 120 || (h < 9 && r() < 0.6)) continue;
+          // and gathered into stands with open ground between them.
+          const stand = sampleNoise(noise, x / 14000, d / 21000 + 0.31);
+          if (h < 1.6 || h > 120 || r() < 0.24 - stand * 2.4 + (h < 9 ? 0.35 : 0)) continue;
           const birch = h < 14 && r() < 0.4;
           put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, ['spruce1', 'spruce2', 'spruce1', 'pine']),
             x, d, h - 0.6, (birch ? 9 : 13) + r() * 7, 0.62 + r() * 0.26);
@@ -137,11 +139,14 @@ function lanes(route, noise) {
       put('shrub', x - side * 27, d - 5, -0.2, 2.6, 1);
     } },
     // Utility poles on a road out past the first field: a slow, even beat.
-    { len: 62, reach: 200, fill(x0, r, put) { put('pole', x0 + 20, 142, -0.3, 10.5, 0.95); } },
+    { len: 62, reach: 200, fill(x0, r, put) {
+      put('pole', x0 + 20, 142, -0.3, 10.5, 0.95);
+      put('wire', x0 + 20 + 31, 141.9, 8.4, 1.75, 1);
+    } },
   ];
 }
 
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, haze lift, spare
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, wire?, spare
 export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, corn? | tint, spare
 const MAX_CARDS = 1400;
 const MAX_STRIPS = 220;
@@ -165,8 +170,9 @@ export function createScenery(route, noise) {
     if (held) return held;
     const list = [];
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade) => {
-      const [u, v, w, th] = sprites[name];
-      list.push({ x, d, y, h, u, v, w, th, wide: h * (w / th), shade });
+      const wire = name === 'wire';
+      const [u, v, w, th] = wire ? [0, 0, 0, 0] : sprites[name];
+      list.push({ x, d, y, h, u, v, w, th, wide: wire ? lane.len : h * (w / th), shade, wire: wire ? 1 : 0 });
     });
     cells[k].set(i, list);
     return list;
@@ -194,7 +200,7 @@ export function createScenery(route, noise) {
       const d = rows[i], half = d * HALF_FOV * 1.1 + 24;
       for (let c = Math.floor((x - half) / FIELD); c <= Math.floor((x + half) / FIELD); c++) {
         const corn = isCorn(c), k = 0.80 + 0.2 * (i * 7 % 5) / 4;
-        strip(Math.max(x - half, c * FIELD + 5), Math.min(x + half, (c + 1) * FIELD - 5), d, corn ? 0 : -0.35, corn ? 2.75 : 1.35, corn ? 6.4 : 5.5,
+        strip(Math.max(x - half, c * FIELD + 5), Math.min(x + half, (c + 1) * FIELD - 5), d, corn ? -0.3 + 0.3 * ((i * 5 % 7) / 6) : -0.35, corn ? 2.75 : 1.35, corn ? 6.4 : 5.5,
           corn ? [k * 0.95, k * 0.95, k * 0.9] : [k * 1.42, k * 1.0, k * 0.62], i * 0.377, corn ? 1 : 0);
       }
     }
@@ -225,7 +231,7 @@ export function createScenery(route, noise) {
       const c = seen[seen.length - view.cardCount + i], o = i * CARD_FLOATS;
       cards[o] = c.x - view.base; cards[o + 1] = c.y; cards[o + 2] = c.d; cards[o + 3] = c.h;
       cards[o + 4] = c.u; cards[o + 5] = c.v; cards[o + 6] = c.w; cards[o + 7] = c.th;
-      cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = 0; cards[o + 11] = 0;
+      cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = c.wire; cards[o + 11] = 0;
     }
     writeStrips(x);
     return true;

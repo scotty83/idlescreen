@@ -5,8 +5,8 @@
 //
 // createTrain() answers once a first frame is on the canvas, or null when this
 // board cannot show it, and the caller puts up something else. Whoever creates
-// one owns it and must stop() it; as a backstop it also stops itself the moment
-// its element leaves the page, because the settings preview is closed by
+// one owns it and must stop() it; as a backstop it also stops itself as soon as
+// its host leaves the page, because the settings preview is closed by
 // removing it (a tap, or Escape) from places that know nothing of a GPU.
 
 import { GLASS, PLATE_ASPECT } from './atlas.js';
@@ -28,8 +28,9 @@ let losses = 0;
 export const trainBlocked = () => blocked;
 export function resetTrainBlock() { blocked = null; losses = 0; } // for tests
 
-// Only the newest view draws. The settings preview can open over a screensaver
-// that is already running, and two would halve each other's pace.
+// Only the last of these draws; two at once would halve each other's pace. The
+// settings preview (`front`) covers the screensaver, so it stays last even when
+// the schedule starts a screensaver underneath it.
 const running = [];
 
 const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render/i;
@@ -48,11 +49,19 @@ function openContext(canvas) {
   return { gl, name };
 }
 
-async function picture(name) {
+// A picture that never answers must not hold the screen's search open.
+const PICTURE_MS = 20000;
+function decoded(img) {
+  let timer;
+  return Promise.race([
+    img.decode(),
+    new Promise((_, no) => { timer = setTimeout(() => no(new Error('picture timed out')), PICTURE_MS); }),
+  ]).then(() => img).finally(() => clearTimeout(timer));
+}
+function picture(name) {
   const img = new Image();
   img.src = `${ART}${name}.webp`;
-  await img.decode();
-  return img;
+  return decoded(img);
 }
 
 // Compiles in parallel where the driver can: link everything first, ask after.
@@ -212,7 +221,9 @@ function createRenderer(gl, route, noise, art) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, seen.tex, 0);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, seen.depth);
+    const whole = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!whole && !gl.isContextLost()) throw new Error('train reflection target refused');
   }
 
   const octaves = new Float32Array(40);
@@ -344,7 +355,7 @@ function createGpuClock(gl) {
 // (the settings preview), instead of following it.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, front = false, onFail = () => {}, stale = () => false } = {}) {
   if (blocked) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const root = document.createElement('div');
@@ -374,13 +385,14 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   if (!opened.gl) { blocked = opened.why; return null; }
   const { gl, name } = opened;
 
-  let dead = false, raf = 0, timer = 0;
+  let dead = false, handed = false, raf = 0, timer = 0;
   const lost = (e) => { e.preventDefault(); fail('context lost'); };
   canvas.addEventListener('webglcontextlost', lost);
 
   function stop() {
     if (dead) return;
     dead = true;
+    watch.disconnect();
     cancelAnimationFrame(raf); clearInterval(timer);
     removeEventListener('resize', fit);
     canvas.removeEventListener('webglcontextlost', lost); // our own release is not a loss
@@ -395,9 +407,13 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     if (why === 'context lost') { if (++losses >= 3) blocked = why; } else blocked = why;
     console.error(`[signage] train window stopped: ${why}`);
     stop();
-    onFail(why);
+    if (handed) onFail(why); // before that, the null createTrain answers says it
   }
-  const view = { stop, resume: () => {}, stats: () => null, el: root };
+  // Not left to the frame loop: a paused view, or one holding still for reduced
+  // motion, has no next frame to notice in.
+  const watch = new MutationObserver(() => { if (!host.isConnected) stop(); });
+  watch.observe(document.body, { childList: true });
+  const view = { stop, front, resume: () => {}, stats: () => null, el: root };
   const gone = () => dead || stale() || !host.isConnected;
 
   let paint, pacer, gpu;
@@ -407,7 +423,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     if (route === 'midwest') names.corn = 'corn';
     const art = Object.fromEntries(await Promise.all([
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
-      ...[...root.querySelectorAll('img')].map(async (img) => ['', await img.decode()]),
+      ...[...root.querySelectorAll('img')].map(async (img) => ['', await decoded(img)]),
     ]));
     if (gone()) { stop(); return null; }
     paint = createRenderer(gl, route, buildNoise(), art);
@@ -469,7 +485,6 @@ export async function createTrain(host, { route, before = null, loc, tour = null
 
   function tick(now) {
     if (dead) return;
-    if (!root.isConnected) { stop(); return; }
     raf = requestAnimationFrame(tick);
     const verdict = pacer.tick(now);
     if (verdict === 'fail') { fail('too slow'); return; }
@@ -484,14 +499,17 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   };
   view.pause = () => cancelAnimationFrame(raf);
 
-  frame(performance.now());
+  try { frame(performance.now()); } catch (err) { console.error('[signage]', err); fail('refused'); return null; }
   if (gl.isContextLost()) { fail('context lost'); return null; }
-  running.at(-1)?.pause();
-  running.push(view);
+  const over = running.at(-1);
+  const under = Boolean(over?.front && !front);
+  if (under) running.splice(-1, 0, view);
+  else { over?.pause(); running.push(view); }
   if (still) {
     // No motion: one frame, repainted only as the light changes.
-    timer = setInterval(() => { if (!root.isConnected) stop(); else { last = null; frame(performance.now()); } }, 60000);
-  } else view.resume();
+    timer = setInterval(() => { last = null; frame(performance.now()); }, 60000);
+  } else if (!under) view.resume();
   requestAnimationFrame(() => root.classList.add('is-in'));
+  handed = true;
   return view;
 }
