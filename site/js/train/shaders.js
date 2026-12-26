@@ -287,15 +287,18 @@ out vec4 vP; out vec2 vSlope;
 void main() { float x = aAt.x + uShift; vP = vec4(x, aAt.z, aAt.y, aAt.w); vSlope = aSlope; gl_Position = place(x, aAt.y, aAt.z); }`,
   frag: `${HEAD}${NOISE}${AIR}
 in vec4 vP; in vec2 vSlope; out vec4 o;
+uniform vec2 uGrain;
 void main() {
   float d = vP.y, y = vP.z;
   if (y < -0.5) discard;
   float fine = oct(8, vP.xy).x, broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
-  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.7 * fine + 0.6 * broad, 0.0, 1.0));
-  vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine)); // needles on the ground
+  // Scrub and litter underfoot, drawn out in depth or the low angle would average it away.
+  float tuft = texture(uNoise, vec2(3.0 * (vP.x / 290.0 + uGrain.y), d / 240.0 + 0.3)).x;
+  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.9 * tuft, 0.0, 1.0));
+  vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine + 0.5 * tuft)); // needles on the ground
   c = mix(c, vec3(0.30, 0.38, 0.14), 1.0 - smoothstep(40.0, 52.0, d + 14.0 * fine)); // grass where the light gets in
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.4 * fine), c, smoothstep(0.4, 1.6, y + 2.0 * fine));
-  c = mix(c, vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad), uSnow * smoothstep(0.2, 0.9, y + fine));
+  c = mix(c, vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.10 * tuft), uSnow * smoothstep(0.2, 0.9, y + fine));
   vec3 n = normalize(vec3(-vSlope.x, 1.0, vSlope.y));
   float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
   c *= uAmb * 0.92 + uSun * 0.52 * lit * shade;
@@ -396,7 +399,12 @@ void main() {
   vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
-  gl_Position = own * uMirror > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : place(x, y, aAt.z);
+  if (aMore.z > 6.5) { // a shadow lying on the slope, counted a little nearer than the ground it is on
+    vec2 off = (aCorner - 0.5) * vec2(aMore.x, aAt.w);
+    gl_Position = place(x, aAt.y + dot(off, aCut.xy) + uRaise, aAt.z + off.y);
+    gl_Position.z -= 0.8;
+  } else gl_Position = place(x, y, aAt.z);
+  if (own * uMirror > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`,
   frag: `${HEAD}${AIR}
 in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;

@@ -183,5 +183,9 @@ export function growTrees(winter = false) {
     near1: leafy(41, near), near2: leafy(42, { ...near, stems: 2, limbs: 9 }), near3: leafy(43, { ...near, spread: 0.7 }), near4: leafy(44, { ...near, clear: 0.34 }),
     nearspruce: spruce(6, { whorls: 40, boughs: 15, wide: 0.22, broad: 0.27 }),
     nearbush: leafy(45, winter ? { ...BUSH, bare: true, sheets: 2, size: 0.2 } : { ...BUSH, forks: 2, size: 0.12 }),
+    // Between the two: spruce in the woods on our own side, forty to eighty metres off.
+    ...Object.fromEntries([0.21, 0.27, 0.24].map((wide, i) => [`near-mid${i + 1}`, spruce(31 + i, { whorls: 25, boughs: 9, wide, broad: 0.36 })])),
+    // The undergrowth of the woods, too small for more to show.
+    nearshrub: leafy(46, winter ? { ...BUSH, bare: true, sheets: 1, size: 0.2, trim: 0.02 } : { ...BUSH, limbs: 4, sheets: 2, size: 0.19, trim: 0.02 }),
   };
 }

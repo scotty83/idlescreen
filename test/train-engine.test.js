@@ -179,3 +179,19 @@ describe('a train view', () => {
     expect(live()).toBe(0);
   });
 });
+
+describe('the light setting', () => {
+  it('holds in the preview too: only the day cycle is shown as a tour', async () => {
+    vi.setSystemTime(new Date('2026-06-21T05:00:00Z')); // the middle of the night in New York
+    try {
+      const loc = { lat: 40.7, lon: -74 }, seen = {};
+      for (const light of ['cycle', 'real', 'night']) {
+        const v = await engine.createTrain(host(), { route: 'norway', front: true, tour: 0, loc, light });
+        beat(0);
+        seen[light] = v.stats().mood;
+        v.stop();
+      }
+      expect(seen).toEqual({ cycle: 'Day', real: 'Night', night: 'Night' });
+    } finally { vi.useRealTimers(); }
+  });
+});

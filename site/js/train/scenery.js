@@ -75,7 +75,7 @@ export function woodHeight(noise, x, d) {
   const w = wooded(x, d);
   if (w <= 0) return -5;
   const swell = sampleNoise(noise, x / 15000, 0.61 + d / 21000), knoll = sampleNoise(noise, x / 2300, d / 2300 + 0.2);
-  const y = 2.6 + (8 + 9 * swell) * (smooth(WOOD_FROM, 98, d) - 1.5 * smooth(100, WOOD_TO, d)) + 2.2 * knoll * smooth(WOOD_FROM, 60, d);
+  const y = 2.6 + (10 + 9 * swell) * (smooth(WOOD_FROM, 98, d) - 1.5 * smooth(100, WOOD_TO, d)) + 2.2 * knoll * smooth(WOOD_FROM, 60, d);
   return -5 + w * (y + 5);
 }
 
@@ -206,19 +206,23 @@ function lanes(noise, sprites) {
       if (wooded(x0 + 15, WOOD_FROM) <= 0) return;
       const home = i % 9 === 0 && r() < 0.75 ? { x: x0 + 15, d: 66 + r() * 10, name: pick(r, ['darkcabin', 'turfcabin', 'ochrehouse', 'redhouse']) } : null;
       if (home && wooded(home.x, home.d) > 0.98) put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) - 0.5, HOMES[home.name][0], 1, true, r() < 0.5);
-      for (let n = 0; n < 58; n++) {
-        const x = x0 + r() * 30, d = 43 + r() * 88, y = woodHeight(noise, x, d), birch = r() < 0.16;
+      const feet = [];
+      for (let n = 0; n < 40; n++) { // none past the brow, where they would only be hidden
+        const x = x0 + r() * 30, d = 43 + r() * 70, y = woodHeight(noise, x, d), birch = r() < 0.16;
         const stand = sampleNoise(noise, x / 9000, d / 9000 + 0.13);
         if (y < 1.2 || r() < 0.22 - stand * 2.2) continue;
         // Open ground before the cabins, whichever stretch they fall in.
         const c = Math.round(x0 / 30 / 9) * 270 + 15;
         if (Math.abs(x - c) < 13 + (76 - d) * 0.35 && d < 80) continue;
-        put(d < 62 && r() < 0.4 ? 'nearspruce' : `near-${birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE)}`,
+        const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
+        if (d < 75) feet.push([x, d]);
+        put(d < 56 && r() < 0.25 ? 'nearspruce' : d < 80 && kind.startsWith('spruce') ? pick(r, ['near-mid1', 'near-mid2', 'near-mid3']) : `near-${kind}`,
           x, d, y - 0.4, (birch ? 8 : 9) + r() * 9, 0.66 + r() * 0.32, true);
       }
-      for (let n = 0; n < 11; n++) {
-        const x = x0 + r() * 30, d = 41 + r() ** 1.4 * 44, y = woodHeight(noise, x, d);
-        if (y > 1.2) put('nearbush', x, d, y - 0.15, 0.5 + r() ** 2 * 1.5, 0.80 + r() * 0.25);
+      for (let n = 0; n < 9; n++) { // undergrowth, mostly about the feet of the trees
+        const foot = r() < 0.75 && feet.length ? pick(r, feet) : [x0 + r() * 30, 41 + r() * 40];
+        const x = foot[0] + (r() - 0.5) * 5, d = Math.max(41, foot[1] - r() * 3), y = woodHeight(noise, x, d), h = 0.9 + r() ** 2 * 1.3;
+        if (y > 1.2) put('nearshrub', x, d, y - 0.15 * h, h, 0.80 + r() * 0.25, true);
       }
     } },
     // Birches on the near bank, in loose groups with open water between.
@@ -241,12 +245,12 @@ const MAX_MOVERS = 64;
 const CRAFT = { ship: 17, ferry: 13, trawler: 11, sjark: 7, yacht: 13, rowboat: 2.7 };
 const FLEET = {
   summer: [
-    { len: 620, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 1100, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
     { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'yacht'], seed: 23 },
     { len: 430, speed: 0.7, d: 166, crafts: ['rowboat', 'sjark'], seed: 37 },
   ],
   winter: [
-    { len: 620, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 1100, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
     { len: 900, speed: -2.6, d: 186, crafts: ['trawler'], seed: 23 },
     { len: 640, speed: 0.7, d: 166, crafts: ['sjark'], seed: 37 },
   ],
@@ -305,7 +309,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * 24 * 6 * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodCorners: 0, dry: false, falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -319,9 +323,11 @@ export function createScenery(route, noise, winter = false, solid = []) {
       const [u, v, w, th] = !sprites[name] ? [0, 0, 0, 0] : sprites[name];
       const wide = tree ? h * 0.8 : h * (w / th);
       // Something standing in the open throws a soft shadow away from the sun.
-      // A building's lies before its door, where the ground meets the wall, and
-      // so does a tree's in our own woods.
-      if (grounded && (own || HOMES[name])) list.push({ x: x + wide * 0.05, d: d - 2, y: (own ? woodHeight : landHeight)(noise, x, d - 2) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * (name.includes('birch') ? 0.6 : 1.3), shade: 1, kind: 2 + own, hue: 0 });
+      // A building's lies before its door, where the ground meets the wall.
+      if (own && grounded) { // laid on the ground as it slopes: `u` and `v` are how it rises, along and out
+        const y0 = woodHeight(noise, x, d);
+        list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? 0.8 : 1.35), shade: 1, kind: 7, hue: 0 });
+      } else if (grounded && HOMES[name]) list.push({ x: x + wide * 0.05, d: d - 2, y: landHeight(noise, x, d - 2) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.3, shade: 1, kind: 2, hue: 0 });
       else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
@@ -359,6 +365,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
       }
     }
     view.woodCorners = n;
+    // Whether they hide all the water: nothing then needs reflecting in it.
+    view.dry = Array.from({ length: 16 }, (_, k) => view.base - 65 + k * 10).every((at) => woodHeight(noise, at, 98) > 9.6);
   }
 
   // At most one stream to a stretch of line, laid out as triangles once.
@@ -413,7 +421,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
       for (const i of cells[k].keys()) if (i < from || i > to) cells[k].delete(i);
       for (let i = from; i <= to; i++) {
         for (const c of contents(k, i)) {
-          if (Math.abs(c.x - x) < c.d * HALF_FOV * 1.08 + c.wide + 24) (c.tree ? byKind.get(c.tree) : seen).push(c);
+          if (Math.abs(c.x - view.base - 10) < c.d * HALF_FOV * 1.02 + c.wide + 12) (c.tree ? byKind.get(c.tree) : seen).push(c);
         }
       }
     });

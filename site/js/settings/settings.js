@@ -1462,7 +1462,7 @@ async function openSsPreview(source) {
       const { createTrain } = await import('../train/engine.js');
       if (!ov.isConnected) return;
       const view = await createTrain(ov, {
-        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, light: state.cfg.screensaver.light, tour: state.cfg.screensaver.light === 'night' ? 36 : 0, readout: true, front: true,
+        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, light: state.cfg.screensaver.light, tour: 0, readout: true, front: true,
         onFail: () => { ov.innerHTML = '<div class="ss-preview__hint">This board could not keep the train window running. Tap to close.</div>'; },
       });
       if (!view && ov.isConnected) ov.innerHTML = '<div class="ss-preview__hint">This board cannot show the train window. It would show the Art slideshow instead. Tap to close.</div>';
