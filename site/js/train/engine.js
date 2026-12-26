@@ -207,6 +207,10 @@ function createRenderer(gl, route, noise, art, winter) {
     return { count: data.length / 3, vao: vao(() => { buffer(data); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); }) };
   };
   const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES)), smoothed = samples > 1;
+  // The hills face the window, so they can do without the costlier filtering the
+  // level water and fields need.
+  const flatNoise = gl.createSampler();
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.samplerParameteri(flatNoise, k, v);
   const empty = gl.createVertexArray();
   const slopes = (cols, rows) => {
     const { at, index } = landGrid(cols, rows, 170, 9500);
@@ -363,10 +367,12 @@ function createRenderer(gl, route, noise, art, winter) {
       if (land) {
         const u = use(prog.land, mirror);
         unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
+        gl.bindSampler(0, flatNoise);
         gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
         const { vao: grid, count } = mirror ? landSeen : land;
         gl.bindVertexArray(grid);
         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+        gl.bindSampler(0, null);
       }
     };
     const wood = (mirror) => {
@@ -517,7 +523,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     <img class="trainwin__cabin" alt="" src="${ART}cabin-day${cabin}.webp"><img class="trainwin__cabin trainwin__cabin--night" alt="" src="${ART}cabin-night${cabin}.webp"></div>
     ${readout ? '<div class="trainwin__readout"></div>' : ''}`;
   const canvas = root.querySelector('canvas');
-  const night = root.querySelector('.trainwin__cabin--night');
+  const [day, night] = root.querySelectorAll('.trainwin__cabin');
   canvas.style.left = `${(GLASS[0] - 0.003) * 100}%`;
   canvas.style.top = `${(GLASS[1] - 0.005) * 100}%`;
   canvas.style.width = `${(GLASS[2] - GLASS[0] + 0.006) * 100}%`;
@@ -609,7 +615,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   // Somewhere different each time, far enough along to be out of the way of
   // cell zero.
   let x = 20000 + Math.random() * 400000;
-  let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9;
+  let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
 
   function light(now) {
     if (tour !== null) {
@@ -621,7 +627,14 @@ export async function createTrain(host, { route, before = null, loc, tour = null
       moodAsOf = now;
       mood = moodAt(sunAltitude(new Date(), loc?.lat ?? 40.75, loc?.lon ?? -73.99));
     } else return;
-    night.style.opacity = String(Math.round((mood.night + mood.gold * 0.22) * 200) / 200);
+    const dark = Math.round((mood.night + mood.gold * 0.22) * 200) / 200;
+    if (dark === shaded) return;
+    shaded = dark;
+    night.style.opacity = String(dark);
+    // Each cabin is a picture the size of the screen for the browser to lay over
+    // every frame, on the same GPU: never one that cannot be seen.
+    night.style.visibility = dark === 0 ? 'hidden' : '';
+    day.style.visibility = dark === 1 ? 'hidden' : '';
   }
 
   function size() {
