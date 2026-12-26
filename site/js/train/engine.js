@@ -11,7 +11,7 @@
 
 import { GLASS, PLATE_ASPECT } from './atlas.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, OCTAVES, HALF_FOV, FIELD, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, createScenery, wrapCell } from './scenery.js';
+import { ROUTES, OCTAVES, HALF_FOV, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, createScenery, arm, armsNear, lift } from './scenery.js';
 import { sunAltitude, moodAt, moodName, isWinter, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
@@ -29,7 +29,7 @@ const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen 
 // for the same reason, so that most of what they do is fall.
 const FLAKES = [[26, 1.75], [38, 2.2], [60, 2.9], [90, 3.7]];
 const DRIFT = 0.42; // how much of the train's speed a flake passes at
-const SKIES = { norway: 'sky-no', midwest: 'sky-mw' };
+const SKIES = { norway: 'sky-no' };
 
 // Why this board will not be asked again before the page reloads: no WebGL2, a
 // software renderer, or a run that could not keep pace at the lowest setting.
@@ -186,21 +186,16 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter) {
   const { eye, horizon } = ROUTES[route];
-  const plain = route === 'midwest';
-  const prog = buildPrograms(gl, plain
-    ? { sky: S.SKY, ground: S.GROUND, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, shutter: S.SHUTTER }
-    : { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
     atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
-    foliage: imageTexture(gl, art.foliage), canopy: art.canopy && imageTexture(gl, art.canopy, { repeat: true, both: true }),
-    corn: art.corn && imageTexture(gl, art.corn, { repeat: true, premultiply: true }),
+    foliage: imageTexture(gl, art.foliage), canopy: imageTexture(gl, art.canopy, { repeat: true, both: true }),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const t of [tex.canopy, tex.atlas, tex.foliage, tex.corn, tex.grass]) {
-    if (!t) continue;
+  if (aniso) for (const t of [tex.canopy, tex.atlas, tex.foliage, tex.grass]) {
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
   }
@@ -226,11 +221,11 @@ function createRenderer(gl, route, noise, art, winter) {
       buffer(index, gl.ELEMENT_ARRAY_BUFFER);
     }) };
   };
-  const land = plain ? null : slopes(380, 150), landSeen = plain ? null : slopes(220, 80); // ripples hide the difference
-  const ground = flat(plain ? [[18, 0], [40, 0], [126, 0], [600, 0], [16000, 0]] : [[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
-  const water = plain ? null : flat([[40, 0], [160, 0], [640, 0]]);
+  const land = slopes(380, 150), landSeen = slopes(220, 80); // ripples hide the difference
+  const ground = flat([[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
+  const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
 
-  const models = growTrees(route, winter);
+  const models = growTrees(winter);
   const scenery = createScenery(route, noise, winter, Object.keys(models).sort((a, b) => b.startsWith('near') - a.startsWith('near')));
   const standing3d = buffer(scenery.view.stands, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
   const trees = Object.fromEntries(Object.entries(models).map(([name, { at, index }]) => [name, { count: index.length, vao: vao(() => {
@@ -263,10 +258,16 @@ function createRenderer(gl, route, noise, art, winter) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
   };
   const cards = instanced(scenery.view.cards, CARD_FLOATS, 3);
+  const falls = { };
+  falls.vao = vao(() => {
+    falls.buf = buffer(scenery.view.falls, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+    for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, FALL_FLOATS * 4, i * 16); }
+  });
+  const movers = instanced(scenery.view.movers, CARD_FLOATS, 3);
   const strips = instanced(scenery.view.strips, STRIP_FLOATS, 3);
 
   let width = 0, height = 0, proj = [1, 1, 0];
-  const seen = plain ? null : { fbo: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer(), w: 0, h: 0 };
+  const seen = { fbo: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer(), w: 0, h: 0 };
 
   // The view is drawn many-sampled, then settled into plain pictures (colour,
   // and distance) for the shutter to read.
@@ -302,7 +303,6 @@ function createRenderer(gl, route, noise, art, winter) {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, flatView.depth, 0);
     whole('shutter');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (!seen) return;
     seen.w = Math.max(2, w >> 1); seen.h = Math.max(2, h >> 1);
     target(seen.tex, gl.RGBA8, gl.RGBA, seen.w, seen.h, gl.UNSIGNED_BYTE, gl.LINEAR);
     gl.bindRenderbuffer(gl.RENDERBUFFER, seen.depth);
@@ -314,7 +314,7 @@ function createRenderer(gl, route, noise, art, winter) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  const octaves = new Float32Array(40);
+  const octaves = new Float32Array(40), arms = new Float32Array(20);
 
   // How hard it is snowing at this point of the line, 0 to 1: showers a few
   // minutes long with clear sky between, for the northern lights.
@@ -326,10 +326,8 @@ function createRenderer(gl, route, noise, art, winter) {
   function draw(x, clock, mood, moved = 0, fall = winter ? snowing(x) : 0) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
-    if (!plain) { // the lights overhead catch the snow a little
-      const lights = mood.night * (1 - fall);
-      look.amb[1] += 0.045 * lights; look.amb[2] += 0.02 * lights;
-    }
+    const lights = mood.night * (1 - fall); // the lights overhead catch the snow a little
+    look.amb[1] += 0.045 * lights; look.amb[2] += 0.02 * lights;
     if (winter) look.water = look.water.map((v) => v * 0.8);
     const fresh = scenery.update(x);
     if (fresh) {
@@ -341,7 +339,15 @@ function createRenderer(gl, route, noise, art, winter) {
     if (fresh) {
       gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.stands);
+      gl.bindBuffer(gl.ARRAY_BUFFER, falls.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.falls, 0, scenery.view.fallCorners * FALL_FLOATS);
     }
+    scenery.move(x, clock, mood.night < 0.4 && fall < 0.6);
+    gl.bindBuffer(gl.ARRAY_BUFFER, movers.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.movers, 0, scenery.view.moverCount * CARD_FLOATS);
+    armsNear(x).forEach((a, i) => arms.set([a.x - x, a.wide, a.long, a.turn], i * 4));
+    // Our own bank climbs with the train, so for it nothing changes.
+    const above = eye + lift(x);
     const shift = scenery.view.base - x;
     // Travel reaches the shaders only as a position within a repeating tile,
     // worked out here in double precision, so week two is as sharp as minute one.
@@ -353,13 +359,14 @@ function createRenderer(gl, route, noise, art, winter) {
     unit(0, tex.noise);
     const use = ({ p, u }, mirror) => {
       gl.useProgram(p);
-      gl.uniform3fv(u.uProj, proj); gl.uniform1f(u.uEye, eye + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
+      gl.uniform3fv(u.uProj, proj); gl.uniform1f(u.uEye, above + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
       gl.uniform3fv(u.uSun, look.sun); gl.uniform3fv(u.uAmb, look.amb); gl.uniform3fv(u.uHaze, look.haze);
       gl.uniform3fv(u.uCard, look.card); gl.uniform3fv(u.uDir, look.dir); gl.uniform1f(u.uThick, look.thick);
       if (u.uSnow) gl.uniform1f(u.uSnow, winter ? 1 : 0);
       if (u.uFalling) gl.uniform1f(u.uFalling, fall);
       if (u.uNoise) gl.uniform1i(u.uNoise, 0);
       if (u.uOct) gl.uniform4fv(u.uOct, octaves);
+      if (u.uArm) gl.uniform4fv(u.uArm, arms);
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
       if (u.uShift) gl.uniform1f(u.uShift, shift);
       if (u.uMood) gl.uniform3f(u.uMood, mood.day, mood.gold, mood.night);
@@ -371,16 +378,15 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
     };
     const backdrop = (mirror) => {
-      if (land) {
-        const u = use(prog.land, mirror);
-        unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
-        gl.bindSampler(0, flatNoise);
-        gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
-        const { vao: grid, count } = mirror ? landSeen : land;
-        gl.bindVertexArray(grid);
-        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
-        gl.bindSampler(0, null);
-      }
+      const u = use(prog.land, mirror);
+      unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
+      gl.bindSampler(0, flatNoise);
+      gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
+      gl.uniform1f(u.uStreaks, frac(x / 1300)); gl.uniform1f(u.uMist, frac(x / 5200 + clock / 1900));
+      const { vao: grid, count } = mirror ? landSeen : land;
+      gl.bindVertexArray(grid);
+      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+      gl.bindSampler(0, null);
     };
     const wood = (mirror) => {
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
@@ -388,9 +394,10 @@ function createRenderer(gl, route, noise, art, winter) {
       const u = use(prog.trees, mirror);
       unit(1, tex.foliage); gl.uniform1i(u.uArt, 1); gl.uniform1f(u.uHard, mirror || !smoothed ? 1 : 0);
       gl.uniform1f(u.uWind, (clock * 1.3) % (Math.PI * 20000));
-      gl.uniform3fv(u.uGain, plain ? [1.12, 1.12, 1.05] : [1.0, 0.98, 1.0]);
+      gl.uniform3fv(u.uGain, [1.0, 0.98, 1.0]);
       for (const { name, from, count } of scenery.view.runs) {
         if (mirror && name.startsWith('near')) continue; // on our own bank, too close to be in the water
+        gl.uniform1f(u.uEye, (name.startsWith('near') ? eye : above) + sway);
         gl.bindVertexArray(trees[name].vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
         for (const i of [0, 1]) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, STAND_FLOATS * 4, (from * STAND_FLOATS + i * 4) * 4);
@@ -403,28 +410,33 @@ function createRenderer(gl, route, noise, art, winter) {
       const u = use(prog.sky, mirror);
       unit(1, tex.day); unit(2, tex.gold);
       gl.uniform1i(u.uDay, 1); gl.uniform1i(u.uGold, 2);
-      gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 900), plain ? 0 : 1);
-      gl.uniform1f(u.uSunUp, plain ? 0.045 : 0.135);
+      gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 900), 1);
+      gl.uniform1f(u.uSunUp, 0.135);
       gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LESS);
     };
     const standing = (mirror) => {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      if (scenery.view.fallCorners) {
+        const u = use(prog.falls, mirror);
+        gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width)); gl.uniform1f(u.uFlow, winter ? 0 : frac(-clock / 34));
+        gl.bindVertexArray(falls.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.fallCorners);
+      }
       const u = use(prog.cards, mirror);
       unit(1, tex.atlas); unit(2, tex.glow);
       gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit);
       drawRun(cards, CARD_FLOATS, 3, 0, scenery.view.cardCount);
+      gl.uniform1f(u.uShift, 0); // these are placed from the train itself
+      drawRun(movers, CARD_FLOATS, 3, 0, scenery.view.moverCount);
     };
 
-    if (seen) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo); gl.viewport(0, 0, seen.w, seen.h);
-      // Only as much as the water can show: from the near bank up to the far shore.
-      const row = (slope) => Math.round((slope * proj[1] - proj[2] + 1) / 2 * seen.h);
-      const low = Math.max(0, row(-0.25));
-      gl.enable(gl.SCISSOR_TEST); gl.scissor(0, low, seen.w, Math.max(1, row(0.004) - low));
-      wipe(); wood(true); backdrop(true); sky(true); standing(true);
-      gl.depthMask(true); gl.disable(gl.SCISSOR_TEST);
-    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo); gl.viewport(0, 0, seen.w, seen.h);
+    // Only as much as the water can show: from the near bank up to the far shore.
+    const row = (slope) => Math.round((slope * proj[1] - proj[2] + 1) / 2 * seen.h);
+    const low = Math.max(0, row(-0.21));
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(0, low, seen.w, Math.max(1, row(0.004) - low));
+    wipe(); wood(true); backdrop(true); sky(true); standing(true);
+    gl.depthMask(true); gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, raw.fbo);
     gl.viewport(0, 0, width, height);
     // Nearest first, so the costly hillsides are not worked out behind a tree.
@@ -432,12 +444,12 @@ function createRenderer(gl, route, noise, art, winter) {
     if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     {
       const u = use(prog.strips, false);
-      unit(1, tex.grass); unit(2, tex.corn ?? tex.grass);
-      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uCorn, 2);
+      gl.uniform1f(u.uEye, eye + sway);
+      unit(1, tex.grass); gl.uniform1i(u.uArt, 1);
       drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount);
     }
     wood(false);
-    if (water) {
+    {
       const u = use(prog.water, false);
       unit(1, seen.tex); gl.uniform1i(u.uSeen, 1);
       gl.uniform2f(u.uPixel, 1 / width, 1 / height);
@@ -447,10 +459,7 @@ function createRenderer(gl, route, noise, art, winter) {
     }
     {
       const u = use(prog.ground, false);
-      gl.uniform1f(u.uPlain, plain ? 1 : 0); gl.uniform1f(u.uDrift, frac(x / 420));
-      gl.uniform1i(u.uCell, wrapCell(Math.floor(x / FIELD)));
-      gl.uniform1f(u.uInto, x - Math.floor(x / FIELD) * FIELD);
-      gl.uniform1f(u.uRow, x - Math.floor(x / 1.525) * 1.525);
+      gl.uniform1f(u.uEye, eye + sway); gl.uniform1f(u.uDrift, frac(x / 420));
       gl.bindVertexArray(ground.vao); gl.drawArrays(gl.TRIANGLES, 0, ground.count);
     }
     backdrop(false);
@@ -465,9 +474,9 @@ function createRenderer(gl, route, noise, art, winter) {
     const { p, u } = prog.shutter;
     gl.useProgram(p);
     unit(1, flatView.color); unit(2, flatView.depth);
-    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, proj); gl.uniform1f(u.uWet, water ? 1 : 0);
+    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, proj); 
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
-    gl.uniform4f(u.uSmear, smear, smear / 24, 1 / width, eye + sway);
+    gl.uniform4f(u.uSmear, smear, smear / 24, 1 / width, above + sway);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Snow last: it brings its own smear, and must not take that of the hill behind.
     if (prog.flakes && fall > 0.01) {
@@ -517,9 +526,10 @@ function createGpuClock(gl) {
 // `loc` is the board's { lat, lon }, for the sun. A number for `tour`
 // runs through day, golden hour and night in turn, from that many seconds in
 // (the settings preview), instead of following it.
+// `from` is where along the line to start, in metres.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, front = false, winter = route === 'norway' && isWinter(new Date()), onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, front = false, from = null, winter = route === 'norway' && isWinter(new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
@@ -582,8 +592,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage' };
-    if (route === 'midwest') names.corn = 'corn'; else names.canopy = 'canopy';
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy' };
     const art = Object.fromEntries(await Promise.all([
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
       ...[...root.querySelectorAll('img')].map(async (img) => ['', await decoded(img)]),
@@ -621,7 +630,8 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   addEventListener('resize', fit);
   // Somewhere different each time, far enough along to be out of the way of
   // cell zero.
-  let x = 20000 + Math.random() * 400000;
+  // The preview is short, so it starts where a fjord is about to open.
+  let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : arm(10 + Math.floor(Math.random() * 200)).x - 330);
   let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
 
   function light(now) {

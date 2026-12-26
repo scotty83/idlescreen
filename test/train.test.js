@@ -7,8 +7,8 @@
  * screensaver putting it up, taking it down and falling back.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { buildNoise, sampleNoise, SIZE } from '../site/js/train/noise.js';
-import { createScenery, hamlet, farm, landHeight, isCorn, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
+import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
+import { createScenery, hamlet, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, sunAltitude, moodAt, lookFor } from '../site/js/train/light.js';
 import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
@@ -41,7 +41,7 @@ describe('the land', () => {
   it('keeps open water in front of the far shore, and mountains behind it', () => {
     for (let x = 0; x < 60000; x += 530) {
       expect(landHeight(noise, x, 90)).toBeLessThan(0);
-      expect(landHeight(noise, x, 5000)).toBeGreaterThan(50);
+      expect(landHeight(noise, x, 8000)).toBeGreaterThan(30);
     }
   });
 });
@@ -82,10 +82,47 @@ describe('the scenery', () => {
     });
   }
 
-  it('plants more corn than wheat, but not only corn', () => {
-    const corn = Array.from({ length: 400 }, (_, i) => isCorn(i - 200)).filter(Boolean).length;
-    expect(corn).toBeGreaterThan(200);
-    expect(corn).toBeLessThan(360);
+  it('opens a fjord every couple of kilometres, deep water with high walls, and climbs to look down on it', () => {
+    const noise = buildNoise();
+    for (let i = -20; i < 20; i++) {
+      const a = arm(i);
+      for (const d of [900, 1500]) {
+        expect(landHeight(noise, armMiddle(a, d), d)).toBeLessThan(0);
+        expect(Math.max(...[-1, 1].map((s) => landHeight(noise, armMiddle(a, d) + s * (a.wide + 450), d)))).toBeGreaterThan(60);
+      }
+      expect(arm(i + 1).x - a.x).toBeGreaterThan(1100);
+      expect(lift(a.x)).toBeGreaterThan(17);
+    }
+    // The climb itself is too gradual to feel.
+    for (let x = 0; x < 20 * ARM; x += 50) expect(Math.abs(lift(x + 50) - lift(x))).toBeLessThan(3);
+  });
+
+  it('runs every waterfall downhill from start to the water', () => {
+    const noise = buildNoise(), r = rng(5);
+    let found = 0;
+    for (let x = 0; x < 40000; x += 200) {
+      const path = stream(noise, x, r);
+      if (!path) continue;
+      found++;
+      for (let k = 1; k < path.length; k++) expect(path[k][1]).toBeLessThan(path[k - 1][1]);
+      expect(path.at(-1)[1]).toBeLessThan(0.5);
+    }
+    expect(found).toBeGreaterThan(20);
+  });
+
+  it('keeps its boats on the water and lets them travel without a jump', () => {
+    const noise = buildNoise();
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', noise, winter), at = (x, clock) => { s.move(x, clock, true); return Array.from({ length: s.view.moverCount }, (_, i) => [...s.view.movers.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS)]); };
+      for (let t = 0; t < 4000; t += 7) {
+        const x = 5e5 + t * 6.5, now = at(x, 9e4 + t), next = at(x, 9e4 + t + 0.02);
+        expect(now.length).toBeLessThan(64);
+        for (const m of now.filter((c) => c[10] === 0)) {
+          expect(landHeight(noise, x + m[0], m[2])).toBeLessThan(0);
+          if (Math.abs(m[0]) < 100) expect(next.some((c) => c[10] === 0 && Math.abs(c[0] - m[0]) < 0.2 && c[2] === m[2])).toBe(true);
+        }
+      }
+    }
   });
 
   it('every picture sits inside its sheet, and the glass inside the plate', () => {
@@ -115,7 +152,7 @@ describe('the light', () => {
     expect(moodAt(2).gold).toBe(1);
     expect(moodAt(-20).night).toBe(1);
     expect(lookFor('norway', moodAt(40)).lit).toBe(0); // windows are dark by day
-    expect(lookFor('midwest', moodAt(-20)).lit).toBe(1);
+    expect(lookFor('norway', moodAt(-20)).lit).toBe(1);
   });
 });
 
@@ -226,16 +263,17 @@ describe('buildings', () => {
       expect(hamlet(i).length).toBeGreaterThanOrEqual(2);
       expect(new Set(pair).size).toBe(pair.length);
       pair.forEach((name) => met.add(name));
-      expect(farm(i).house).not.toBe(farm(i + 1).house);
-      expect(farm(i).barn).not.toBe(farm(i + 1).barn);
     }
-    expect(met.size).toBe(12);
+    expect(met.size).toBe(16);
     for (const name of met) for (const sheet of ['norway', 'norway-winter']) expect(ATLAS[sheet][name], name).toBeDefined();
-    for (let i = 0; i < 6; i++) for (const name of Object.values(farm(i))) expect(ATLAS.midwest[name], name).toBeDefined();
   });
 });
 
 describe('beta gating', () => {
+  it('a board saved on the old Midwest route gets a screensaver that exists', () => {
+    expect(SCREENSAVER_SOURCES).toContain(normalizeConfig({ v: 3, screensaver: { source: 'trainmidwest' } }).screensaver.source);
+  });
+
   it('is a known source everywhere and offered on staging only', () => {
     for (const id of Object.keys(TRAIN_SOURCES)) {
       expect(SCREENSAVER_SOURCES).toContain(id);
@@ -292,11 +330,8 @@ describe('as a screensaver', () => {
     expect(shownSource()).toBe(null);
   });
 
-  it('gives the glass to a clock picked in its place, and to the other route', async () => {
+  it('gives the glass to a clock picked in its place', async () => {
     setMode('ambient', TRAIN); await flush();
-    setMode('ambient', { ...TRAIN, screensaver: { source: 'trainmidwest', strip: true } }); await flush();
-    expect(live()).toBe(1);
-    expect(engine.views.at(-1).opts.route).toBe('midwest');
     setMode('ambient', CLOCK); await flush();
     expect(live()).toBe(0);
     expect(shownSource()).toBe('clock');
@@ -330,7 +365,7 @@ describe('as a screensaver', () => {
 });
 
 describe('the 3D trees', () => {
-  const all = [['norway', false], ['norway', true], ['midwest', false]].map(([route, winter]) => ({ route, winter, set: growTrees(route, winter) }));
+  const all = [false, true].map((winter) => ({ route: 'norway', winter, set: growTrees(winter) }));
 
   it('are whole: every corner is a number, every face points at a corner, each about a unit tall', () => {
     for (const { set } of all) for (const [name, { at, index }] of Object.entries(set)) {
@@ -346,7 +381,7 @@ describe('the 3D trees', () => {
   });
 
   it('grow the same every time', () => {
-    expect(growTrees('norway').near1.at).toEqual(all[0].set.near1.at);
+    expect(growTrees().near1.at).toEqual(all[0].set.near1.at);
   });
 
   it('stand wherever the scenery puts a near tree, and nowhere it has a picture for the far ones', () => {

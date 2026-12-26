@@ -60,7 +60,7 @@ const facing = (r) => { // two half-edges of a sheet turned any way, but more up
 };
 
 // Spruce: whorls of boughs, each a ridge with its twigs hanging either side.
-function spruce(seed, { whorls, boughs, wide }) {
+function spruce(seed, { whorls, boughs, wide, broad = 0.50 }) {
   const r = rng(seed), m = mesh();
   m.limb([[[0, -0.03, 0], 0.017], [[0, 0.5, 0], 0.010], [[0, 0.99, 0], 0.002]], CELL.bark, 5);
   for (let i = 0; i < whorls; i++) {
@@ -70,7 +70,7 @@ function spruce(seed, { whorls, boughs, wide }) {
     for (let k = 0; k < n; k++) {
       const a = turn + (k + (r() - 0.5) * 0.7) / n * TAU, long = reach * (0.74 + 0.42 * r());
       const out = heading(a), side = heading(a + Math.PI / 2), foot = h + (r() - 0.5) * 0.02;
-      const half = long * 0.50 + 0.012, hang = 0.78, droop = 0.42 - 0.62 * t + (r() - 0.5) * 0.14;
+      const half = long * broad + 0.012, hang = 0.78, droop = 0.42 - 0.62 * t + (r() - 0.5) * 0.14;
       // Along the ridge: down from the trunk, lifting again at the tip.
       const ridge = [[0.02, 0], [0.55, -0.66 * droop], [1, -0.80 * droop]].map(([q, y]) => add([0, foot + y * long, 0], out, q * long));
       let before = null;
@@ -93,7 +93,7 @@ function spruce(seed, { whorls, boughs, wide }) {
 // A crown lit as one body: `c` its middle, `s` its half-size each way.
 const crown = (c, s) => (p) => {
   const q = [(p[0] - c[0]) / s[0], (p[1] - c[1]) / s[1], (p[2] - c[2]) / s[2]], far = Math.hypot(...q);
-  return { n: unit([q[0], q[1] + 0.25, q[2]]), shade: 0.42 + 0.58 * Math.min(1, far) ** 1.4 * (0.80 + 0.20 * Math.min(1, Math.max(-1, q[1]))), snow: Math.max(0, 0.35 + 0.65 * q[1]) };
+  return { n: unit([q[0], q[1] + 0.25, q[2]]), shade: 0.50 + 0.50 * Math.min(1, far) ** 1.4 * (0.80 + 0.20 * Math.min(1, Math.max(-1, q[1]))), snow: Math.max(0, 0.35 + 0.65 * q[1]) };
 };
 
 // Pine: a bare leaning trunk and flat-topped cushions of needles.
@@ -170,14 +170,10 @@ const BIRCH = { bark: CELL.birchBark, leaf: CELL.birch, spread: 0.62, clear: 0.2
 const NEAR = { ...BIRCH, forks: 3, limbs: 14, size: 0.035, sheets: 2, thick: 0.013 };
 const NEAR_BARE = { ...NEAR, bare: true, sheets: 1, size: 0.058, forks: 3 };
 const FAR = { ...BIRCH, forks: 2, limbs: 9, size: 0.056, sheets: 2, thick: 0.013, trim: 0.002 };
-const SHADE = { bark: CELL.bark, leaf: CELL.broad, spread: 0.98, clear: 0.20, forks: 3, limbs: 10, size: 0.058, sheets: 1, thick: 0.030, trim: 0.004 };
 const BUSH = { bark: CELL.bark, leaf: CELL.broad, spread: 1.5, clear: 0.03, forks: 1, limbs: 6, size: 0.17, sheets: 3, stems: 4, thick: 0.014, dim: 0.72 };
 const CONIFER = { whorls: 15, boughs: 7 };
 
-export function growTrees(route, winter = false) {
-  if (route === 'midwest') {
-    return { oak: leafy(31, SHADE), maple: leafy(32, { ...SHADE, spread: 0.84, clear: 0.24 }), elm: leafy(33, { ...SHADE, spread: 0.9, clear: 0.28 }), cottonwood: leafy(34, { ...SHADE, spread: 0.74, clear: 0.22 }) };
-  }
+export function growTrees(winter = false) {
   const near = winter ? NEAR_BARE : NEAR, far = winter ? { ...FAR, bare: true, forks: 2, size: 0.10, sheets: 1, trim: 0 } : FAR;
   return {
     spruce1: spruce(1, { ...CONIFER, wide: 0.205 }), spruce2: spruce(2, { ...CONIFER, wide: 0.29 }), spruce3: spruce(3, { ...CONIFER, wide: 0.25, boughs: 6 }),
@@ -185,7 +181,7 @@ export function growTrees(route, winter = false) {
     pine1: pine(11, { cushions: 13, sheets: 5 }), pine2: pine(12, { cushions: 16, sheets: 5 }), pine3: pine(13, { cushions: 14, sheets: 5 }),
     birch1: leafy(21, far), birch2: leafy(22, far), birch3: leafy(23, far), birch4: leafy(24, far),
     near1: leafy(41, near), near2: leafy(42, { ...near, stems: 2, limbs: 9 }), near3: leafy(43, { ...near, spread: 0.7 }), near4: leafy(44, { ...near, clear: 0.34 }),
-    nearspruce: spruce(6, { whorls: 26, boughs: 10, wide: 0.24 }),
+    nearspruce: spruce(6, { whorls: 40, boughs: 15, wide: 0.22, broad: 0.27 }),
     nearbush: leafy(45, winter ? { ...BUSH, bare: true, sheets: 2, size: 0.2 } : { ...BUSH, forks: 2, size: 0.12 }),
   };
 }

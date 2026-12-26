@@ -13,7 +13,6 @@ export const HALF_FOV = 0.53; // tan of half the horizontal view across the glas
 
 export const ROUTES = {
   norway: { eye: 9, horizon: 0.56, seed: 1101 },
-  midwest: { eye: 4.6, horizon: 0.63, seed: 2203 },
 };
 
 // ---- the shape of the land (mirrored in shaders.js, terrain()) ----
@@ -32,32 +31,41 @@ export const OCTAVES = (() => {
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+// ---- the fjords ----
+
+// Every couple of kilometres an arm of the water runs back into the mountains
+// between steep walls. `x` is where its middle meets the shore; it narrows all
+// the way to `long`, and winds a little as it goes.
+export const ARM = 2000;
+const ARM_STEEP = 4.4, ARM_TALL = 0.11; // mirrored in shaders.js, terrain()
+export function arm(i) {
+  const r = rng((Math.imul(i, 0x2545f491) ^ 0x6a09) >>> 0);
+  return { x: i * ARM + 600 + r() * 800, wide: 150 + r() * 110, long: 3400 + r() * 3600, turn: r() * Math.PI * 2 };
+}
+export const armMiddle = (a, d) => a.x + 0.10 * d * Math.sin(d / 1100 + a.turn);
+// The five that can be in view from track position `x`.
+export const armsNear = (x) => [-2, -1, 0, 1, 2].map((k) => arm(Math.floor(x / ARM) + k));
+// The line climbs along the mountainside to pass one, and the water opens out
+// below: how far above its usual height the train is.
+export const lift = (x) => 18 * (1 - armsNear(x).reduce((p, a) => p * smooth(250, 1000, Math.abs(x - a.x)), 1));
+
 // Height of the far shore at a point, the same answer the vertex shader gives.
 export function landHeight(noise, x, d) {
   const n = (i) => {
     const [c, s] = OCTAVES[i];
     return sampleNoise(noise, c * x - s * d, s * x + c * d);
   };
-  const a = d - 320 - 150 * n(6) - 60 * n(2);
+  let e = 1e9;
+  for (const m of armsNear(x)) e = Math.min(e, Math.abs(x - armMiddle(m, d)) - m.wide * (1 - d / m.long));
+  const by = 1 - smooth(250, 1500, e); // how much a fjord's wall this is
+  const a = Math.min((d - 320 - 150 * n(6) - 60 * n(2)) * (1 + 1.5 * by), ARM_STEEP * e);
   const low = clamp(a * 0.15, -8, 48) - clamp(a * 0.15 - 20, 0, 28) ** 2 / 56;
   if (a < 40) return low;
   let ridge = 0;
   for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
-  const valley = clamp(0.78 + 1.75 * n(7), 0.10, 1.5);
-  return low + smooth(40, 1700, a) * Math.min(d, 6500) * (0.02 + 0.195 * ridge) * valley;
+  const open = clamp(0.78 + 1.75 * n(7), 0.10, 1.5), valley = open + (Math.max(open, 1) - open) * by;
+  return low + smooth(40, 1700, a) * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley;
 }
-
-// ---- fields (mirrored in shaders.js, field()) ----
-
-export const FIELD = 320; // metres of track per field
-export function fieldHash(cell, band) {
-  let h = (Math.imul(cell, 73856093) ^ Math.imul(band, 19349663)) >>> 0;
-  h = (h ^ (h >>> 13)) >>> 0;
-  h = Math.imul(h, 0x5bd1e995) >>> 0;
-  return (h ^ (h >>> 15)) >>> 0;
-}
-export const wrapCell = (c) => ((c % 65536) + 65536) % 65536;
-export const isCorn = (cell) => fieldHash(wrapCell(cell), 0) % 10 < 7;
 
 // ---- the cards ----
 
@@ -67,6 +75,7 @@ const pick = (r, list) => list[Math.floor(r() * list.length)];
 // belongs on the water.
 const HOMES = {
   whitehouse: [10], redhouse: [8.4], ochrehouse: [8], turfcabin: [6.6], boathouse: [7, true], church: [17],
+  stavechurch: [16], rorbuer: [7.6, true], sauna: [6.6, true], redbarn: [10.5],
   yellowhouse: [10.4], bluecabin: [7.4], storehouse: [7.8], greybarn: [6.8], greenhouse: [8.4], darkcabin: [7.4],
 };
 const draw = (r, from, n) => {
@@ -83,116 +92,114 @@ export function hamlet(i) {
   const taken = [...hamlet(i - 1), ...hamlet(i + 1)];
   return draw(r, all.filter((name) => !taken.includes(name)), n);
 }
-export function farm(i) {
-  const at = (n) => ((i % n) + n) % n;
-  return { house: ['farmhouse', 'brickhouse', 'yellowfarm'][at(3)], barn: ['barn', 'whitebarn'][at(2)] };
-}
 
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
 // what keep the pace calm: nothing regular stands nearer than about 30 m, where
 // it would flash past.
-function lanes(route, noise) {
+function lanes(noise) {
   const SPRUCE = ['spruce1', 'spruce2', 'spruce5', 'spruce1', 'spruce4', 'spruce2', 'spruce3', 'pine1', 'pine2', 'pine3'];
   const ground = (x, d) => landHeight(noise, x, d);
-  if (route === 'norway') {
-    return [
-      // Forest along the far shore and up the first slopes.
-      { len: 60, reach: 1300, fill(x0, r, put) {
-        for (let i = 0; i < 58; i++) {
-          const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
-          // Thick on the slopes, thinner on the meadows by the water.
-          // and gathered into stands with open ground between them.
-          const stand = sampleNoise(noise, x / 14000, d / 21000 + 0.31);
-          if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.35 : 0)) continue;
-          const birch = h < 14 && r() < 0.4;
-          put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE),
-            x, d, h - 0.6, (birch ? 9 : 12) + r() * 8, 0.66 + r() * 0.30, h < 30);
-        }
-      } },
-      // A hamlet at the waterline every so often.
-      { len: 560, reach: 900, fill(x0, r, put, i) {
-        if (r() < 0.25) return;
-        const names = hamlet(i);
-        let x = x0 + 100 + r() * 280;
-        for (const name of names) {
-          const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 2.4 + r() * 4.6;
-          let d = 170;
-          while (d < 620 && ground(x, d) < up) d += 3;
-          put(name, x, d, ground(x, d) - 0.7, tall * (0.95 + r() * 0.1), 1, false, r() < 0.5);
-          x += 17 + r() * 16;
-        }
-      } },
-      // Birches on the near bank, in loose groups with open water between.
-      { len: 70, reach: 60, fill(x0, r, put) {
-        if (r() < 0.25) return;
-        const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
-        for (let i = 0; i < n; i++) {
-          const d = 31.2 + r() * 2.1;
-          put(pick(r, ['near1', 'near2', 'near3', 'near4', 'near1', 'near3', 'nearspruce']), at + i * (3.4 + r() * 4.5), d, 3.5 - (d - 30) * 0.12, 8 + r() * 4, 0.94 + r() * 0.1);
-        }
-        if (r() < 0.6) put('nearbush', at + 9 + r() * 8, 31.2 + r() * 2, 3.2, 1.8 + r(), 1);
-      } },
-    ];
-  }
   return [
-    // The line of trees where the plain meets the sky.
-    { len: 240, reach: 3600, fill(x0, r, put) {
-      for (let i = 0; i < 3; i++) {
-        if (r() < 0.42) continue;
-        put(pick(r, ['hedge1', 'hedge2']), x0 + r() * 240, 1500 + r() * 1500, -0.5, 13 + r() * 9, 0.9);
+    // Forest along the far shore and up the first slopes.
+    { len: 60, reach: 1300, fill(x0, r, put) {
+      for (let i = 0; i < 58; i++) {
+        const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
+        // Thick on the slopes, thinner on the meadows by the water.
+        // and gathered into stands with open ground between them.
+        const stand = sampleNoise(noise, x / 14000, d / 21000 + 0.31);
+        if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.35 : 0)) continue;
+        const birch = h < 14 && r() < 0.4;
+        put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE),
+          x, d, h - 0.6, (birch ? 9 : 12) + r() * 8, 0.66 + r() * 0.30, h < 30);
       }
     } },
-    // Hedgerows and single shade trees between the fields.
-    { len: 320, reach: 1200, fill(x0, r, put) {
-      const n = Math.floor(r() * 3);
-      for (let i = 0; i < n; i++) put(pick(r, ['hedge1', 'hedge2', 'hedge1']), x0 + r() * 320, 520 + r() * 600, -0.4, 11 + r() * 5, 0.92);
-      if (r() < 0.5) put(pick(r, ['oak', 'maple', 'cottonwood', 'elm']), x0 + r() * 320, 240 + r() * 260, -0.4, 13 + r() * 6, 0.96, true);
-    } },
-    // A farm: house under its trees, barn, and something tall. Now and then a
-    // country church or a grain elevator stands there instead.
-    { len: 900, reach: 700, fill(x0, r, put, i) {
-      const what = r();
-      if (what < 0.10) return;
-      const x = x0 + 220 + r() * 420, d = 235 + r() * 130, side = r() < 0.5 ? -1 : 1;
-      const flip = () => r() < 0.5;
-      if (what < 0.20) {
-        put('chapel', x, d, -0.2, 16, 1, false, flip());
-        put(pick(r, ['oak', 'maple']), x - side * 19, d + 12, -0.4, 15, 0.95);
-        put('elm', x + side * 24, d + 18, -0.4, 17, 0.95);
-        put('shrub', x + side * 11, d - 4, -0.2, 2.2, 1);
-        return;
+    // A hamlet at the waterline every so often.
+    { len: 560, reach: 900, fill(x0, r, put, i) {
+      if (r() < 0.25) return;
+      const names = hamlet(i);
+      let x = x0 + 100 + r() * 280;
+      for (const name of names) {
+        x += 17 + r() * 16;
+        const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 2.4 + r() * 4.6;
+        let d = 170;
+        while (d < 620 && ground(x, d) < up) d += 3;
+        if (ground(x, d) < up) continue; // the mouth of a fjord
+        put(name, x, d, onWater ? -0.5 : ground(x, d) - 0.7, tall * (0.95 + r() * 0.1), 1, false, r() < 0.5);
       }
-      if (what < 0.30) {
-        put('elevator', x, d + 40, -0.2, 31, 1, false, flip());
-        put('bins', x + side * 38, d + 34, -0.2, 14, 1, false, flip());
-        put('machineshed', x - side * 40, d + 20, -0.2, 8, 1);
-        return;
-      }
-      // Neighbours never share a house, nor a barn.
-      const { house, barn } = farm(i);
-      put(pick(r, ['oak', 'maple']), x - side * (30 + r() * 10), d + 16, -0.4, 15 + r() * 4, 0.95);
-      if (r() < 0.8) put(pick(r, ['elm', 'cottonwood']), x + side * 5, d + 20, -0.4, 14 + r() * 4, 0.95);
-      put(house, x - side * 16, d, -0.2, 11, 1, false, flip());
-      put(barn, x + side * (22 + r() * 8), d - 4 + r() * 12, -0.2, 13, 1, false, flip());
-      const tall = pick(r, ['silos', 'bins', 'silos', null]);
-      if (tall) put(tall, x + side * (51 + r() * 6), d + 5, -0.2, tall === 'silos' ? 19 : 14, 1, false, flip());
-      if (r() < 0.45) put('windmill', x - side * 58, d - 8, -0.2, 15, 1);
-      if (r() < 0.6) put(pick(r, ['shed', 'machineshed']), x + side * (80 + r() * 10), d + 9, -0.2, 7, 1);
-      put('shrub', x - side * 27, d - 5, -0.2, 2.6, 1);
     } },
-    // Utility poles on a road out past the first field: a slow, even beat.
-    { len: 62, reach: 200, fill(x0, r, put) {
-      put('pole', x0 + 20, 142, -0.3, 10.5, 0.95);
-      put('wire', x0 + 20 + 31, 141.9, 8.4, 1.75, 1);
+    // Rocks standing out of the water, with a light or a pair of pines on them.
+    { len: 760, reach: 230, fill(x0, r, put) {
+      const x = x0 + r() * 700, d = 208 + r() * 8;
+      if (r() < 0.45 || ground(x, d) > -1.5) return;
+      const light = r() < 0.45;
+      put(light ? 'lighthouse' : 'pineislet', x, d, -0.4, light ? 17 : 8 + r() * 3, 1, false, r() < 0.5);
+    } },
+    // And something out in the fjord to give it its size.
+    { len: ARM, reach: 1500, fill(x0, r, put, i) {
+      const a = arm(i), d = 620 + r() * 420, x = armMiddle(a, d) + (r() - 0.5) * a.wide * 0.9;
+      if (ground(x, d) > -3) return;
+      put(pick(r, ['ship', 'lighthouse', 'ship', 'pineislet']), x, d, -0.4, r() < 0.5 ? 17 : 14, 1, false, r() < 0.5);
+    } },
+    // Birches on the near bank, in loose groups with open water between.
+    { len: 70, reach: 60, fill(x0, r, put) {
+      if (r() < 0.25) return;
+      const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
+      for (let i = 0; i < n; i++) {
+        const d = 31.2 + r() * 2.1;
+        put(pick(r, ['near1', 'near2', 'near3', 'near4', 'near1', 'near3', 'nearspruce']), at + i * (3.4 + r() * 4.5), d, 3.5 - (d - 30) * 0.12, 8 + r() * 4, 0.94 + r() * 0.1);
+      }
+      if (r() < 0.6) put('nearbush', at + 9 + r() * 8, 31.2 + r() * 2, 3.2, 1.8 + r(), 1);
     } },
   ];
 }
 
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 wire, 2 ground shadow), hue
+const MAX_MOVERS = 64;
+// Boats by height, metres, and how they keep company: ships that nearly match
+// the train, ones that meet it, and small craft going about their day.
+const CRAFT = { ship: 17, ferry: 13, trawler: 11, sjark: 7, yacht: 13, rowboat: 2.7 };
+const FLEET = {
+  summer: [
+    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry', 'yacht'], seed: 11 },
+    { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'yacht', 'sjark', 'ferry'], seed: 23 },
+    { len: 430, speed: 0.7, d: 166, crafts: ['rowboat', 'sjark', 'yacht', 'rowboat'], seed: 37 },
+  ],
+  winter: [
+    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry', 'ship'], seed: 11 },
+    { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'ferry', 'sjark'], seed: 23 },
+    { len: 640, speed: 0.7, d: 166, crafts: ['sjark', 'trawler'], seed: 37 },
+  ],
+};
+
+// Where a stream comes down the far side between two points of the line: from
+// high on the first wall behind the shore, always the steepest way, to the
+// water. Null where the ground holds it up or is too gentle to fall from.
+export function stream(noise, x, r) {
+  const h = (a, b) => landHeight(noise, a, b), high = 90 + r() * 330;
+  let d = 260;
+  while (d < 3600 && h(x, d) < high) d += 20 + d * 0.01;
+  if (d >= 3600) return null;
+  const path = [[x, h(x, d), d]];
+  let long = 0, flat = 0;
+  for (let i = 0; i < 90; i++) {
+    const [px, py, pd] = path[path.length - 1], e = 16;
+    const gx = (h(px + e, pd) - h(px - e, pd)) / (2 * e), gd = (h(px, pd + e) - h(px, pd - e)) / (2 * e), g = Math.hypot(gx, gd);
+    if (g < 0.02) return null;
+    if (g < 0.35) flat += 12;
+    const nx = px - gx / g * 12, nd = pd - gd / g * 12, ny = Math.min(py - 0.1, h(nx, nd));
+    long += 12;
+    path.push([nx, ny, nd]);
+    if (ny < 0.5) return high / long > 0.5 && high > 1.15 * Math.abs(nx - x) && flat < long * 0.3 ? path : null;
+  }
+  return null;
+}
+export const FALL_FLOATS = 8; // x, y, d, side | way across, metres down, half-width, strength
+const MAX_FALLS = 2600; // corners
+
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 2 ground shadow, 3 gull, 4 wake), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
 const MAX_STANDS = 1100;
-export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, corn? | tint, spare
+export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, spare | tint, spare
 const MAX_CARDS = 1400;
 const MAX_STRIPS = 220;
 
@@ -204,14 +211,15 @@ const MAX_STRIPS = 220;
 // `stands`, grouped by kind, with `runs` saying where each kind starts.
 export function createScenery(route, noise, winter = false, solid = []) {
   const sprites = ATLAS[winter ? `${route}-winter` : route];
-  const made = lanes(route, noise);
+  const made = lanes(noise);
   const cells = made.map(() => new Map());
   const cards = new Float32Array(MAX_CARDS * CARD_FLOATS);
   const strips = new Float32Array(MAX_STRIPS * STRIP_FLOATS);
   const { seed } = ROUTES[route];
   const stands = new Float32Array(MAX_STANDS * STAND_FLOATS);
   const byKind = new Map(solid.map((name) => [name, []]));
-  const view = { cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
+  const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
+  const view = { falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -220,50 +228,65 @@ export function createScenery(route, noise, winter = false, solid = []) {
     if (held) return held;
     const list = [];
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false, flip = false) => {
-      const wire = name === 'wire';
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;
-      const [u, v, w, th] = wire || !sprites[name] ? [0, 0, 0, 0] : sprites[name];
-      const wide = wire ? lane.len : tree ? h * 0.8 : h * (w / th);
+      const [u, v, w, th] = !sprites[name] ? [0, 0, 0, 0] : sprites[name];
+      const wide = tree ? h * 0.8 : h * (w / th);
       // Something standing in the open throws a soft shadow away from the sun.
       if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
-      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: wire ? 1 : 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
+      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }, i);
     cells[k].set(i, list);
     return list;
   }
 
-  const strip = (x0, x1, d, y, h, tile, tint, phase, corn = 0) => {
+  const strip = (x0, x1, d, y, h, tile, tint, phase) => {
     if (x1 <= x0 || view.stripCount >= MAX_STRIPS) return;
     const u = (x0 / tile + phase) % 1;
-    strips.set([x0 - view.base, x1 - view.base, d, y, h, u, 1 / tile, corn, ...tint, 0], view.stripCount++ * STRIP_FLOATS);
+    strips.set([x0 - view.base, x1 - view.base, d, y, h, u, 1 / tile, 0, ...tint, 0], view.stripCount++ * STRIP_FLOATS);
   };
 
   function writeStrips(x) {
     view.stripCount = 0;
-    if (route === 'norway') {
-      for (const [d, y, h, p] of [[24.2, 3.9, 1.1, 0.15], [25.6, 3.9, 1.15, 0.5], [27.2, 3.85, 1.2, 0.87], [29, 3.72, 1.3, 0.27], [31, 3.5, 1.4, 0.71], [33.5, 3.2, 1.5, 0.43], [36.5, 2.8, 1.6, 0.62], [40, 2.2, 1.6, 0.1]]) {
-        const k = 0.70 + (40 - d) * 0.017;
-        strip(x - 60, x + 80, d, y, winter ? h * 0.62 : h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
-      }
-      return;
+    for (const [d, y, h, p] of [[24.2, 3.9, 1.1, 0.15], [25.6, 3.9, 1.15, 0.5], [27.2, 3.85, 1.2, 0.87], [29, 3.72, 1.3, 0.27], [31, 3.5, 1.4, 0.71], [33.5, 3.2, 1.5, 0.43], [36.5, 2.8, 1.6, 0.62], [40, 2.2, 1.6, 0.1]]) {
+      const k = 0.70 + (40 - d) * 0.017;
+      strip(x - 60, x + 80, d, y, winter ? h * 0.62 : h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
     }
-    // Nearest first, so that what each row hides is never drawn.
-    strip(x - 60, x + 80, 24.5, -0.35, 1.05, 7, [0.95, 0.96, 0.88], 0.6);
-    strip(x - 60, x + 80, 26, -0.5, 1.25, 8, [0.86, 0.88, 0.8], 0.2);
-    // The near field as rows of cards: corn, or ripe wheat.
-    const rows = [];
-    for (let d = 27.5; d < 126; d *= 1.052) rows.push(d);
-    for (let i = 0; i < rows.length; i++) {
-      const d = rows[i], half = d * HALF_FOV * 1.1 + 24;
-      for (let c = Math.floor((x - half) / FIELD); c <= Math.floor((x + half) / FIELD); c++) {
-        const corn = isCorn(c), k = 0.80 + 0.2 * (i * 7 % 5) / 4;
-        // Ragged ends, and tassels that lose their orange with distance.
-        const far = Math.min(1, i / rows.length * 1.5), a = 4 + i * 11 % 7 * 0.6, b = 4 + i * 5 % 7 * 0.6;
-        strip(Math.max(x - half, c * FIELD + a), Math.min(x + half, (c + 1) * FIELD - b), d, corn ? -0.3 + 0.3 * ((i * 5 % 7) / 6) : -0.35, corn ? 2.75 : 1.35, corn ? 6.4 : 5.5,
-          corn ? [k * (0.95 - 0.23 * far), k * (0.95 + 0.03 * far), k * 0.86] : [k * 1.24, k * 1.02, k * 0.70], i * 0.377, corn ? 1 : 0);
+  }
+
+  // Up to two streams to every stretch of line, laid out as triangles once.
+  const REACH = 420;
+  function streams(i) {
+    let list = runs.get(i);
+    if (list) return list;
+    runs.set(i, list = []);
+    const r = rng((Math.imul(i, 0x2c1b3c6d) ^ 0x77) >>> 0);
+    for (let tries = 0; tries < 5 && list.length < 2; tries++) {
+      const path = stream(noise, (i + r()) * REACH, r), body = 1.3 + r() * 2.2;
+      if (!path) continue;
+      const step = path.map(() => 0.65 + 0.7 * r()); // over ledges it spreads, in clefts it closes up
+      const corners = path.map(([x, y, d], k) => {
+        const a = path[Math.max(0, k - 1)], b = path[Math.min(path.length - 1, k + 1)], q = k / (path.length - 1);
+        const across = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2;
+        return [x, y, d, across, k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.94 ? 1.6 : 0)) * (1 + d / 2600), Math.min(1, q * 8) * (q > 0.97 ? 0.7 : 1)];
+      });
+      list.push({ x: path[0][0], d: Math.min(...path.map((p) => p[2])), corners });
+    }
+    return list;
+  }
+  function writeFalls(x) {
+    let n = 0;
+    const half = 3600 * HALF_FOV + 100, from = Math.floor((x - half) / REACH), to = Math.floor((x + half) / REACH);
+    for (const i of runs.keys()) if (i < from || i > to) runs.delete(i);
+    for (let i = from; i <= to; i++) for (const { x: at, d, corners } of streams(i)) {
+      if (Math.abs(at - x) > (d + 300) * HALF_FOV * 1.1 + 120 || n + corners.length * 6 > MAX_FALLS) continue;
+      const put = ([px, y, pd, a, down, wide, k], side) => falls.set([px - view.base, y, pd, side, a, down, wide, k], n++ * FALL_FLOATS);
+      for (let k = 0; k + 1 < corners.length; k++) {
+        const a = corners[k], b = corners[k + 1];
+        put(a, -1); put(a, 1); put(b, -1); put(b, -1); put(a, 1); put(b, 1);
       }
     }
+    view.fallCorners = n;
   }
 
   // Bring the buffers up to track position `x`. Answers true when they changed.
@@ -305,8 +328,45 @@ export function createScenery(route, noise, winter = false, solid = []) {
     }
     view.runs.sort((a, b) => a.d - b.d);
     writeStrips(x);
+    writeFalls(x);
     return true;
   }
 
-  return { view, update, cellsHeld: () => cells.reduce((n, m) => n + m.size, 0) };
+  // What moves by itself: boats on the water and gulls over it. Each kind keeps
+  // one speed, so a line of them can be worked out from the clock alone, and
+  // nothing has to be remembered. Written afresh every frame.
+  const movers = new Float32Array(MAX_MOVERS * CARD_FLOATS);
+  view.movers = movers; view.moverCount = 0;
+  function move(x, clock, gulls) {
+    let n = 0;
+    const add = (...v) => { if (n < MAX_MOVERS) movers.set(v, n++ * CARD_FLOATS); };
+    for (const { len, speed, d, crafts, seed: s } of winter ? FLEET.winter : FLEET.summer) {
+      const half = d * HALF_FOV * 1.1 + 40, from = x - speed * clock;
+      for (let i = Math.floor((from - half) / len); i <= Math.floor((from + half) / len); i++) {
+        const r = rng((Math.imul(i, 0x9e3779b1) ^ s) >>> 0);
+        if (r() < 0.2) continue;
+        const name = pick(r, crafts), [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
+        const at = i * len + r() * (len - 60) + speed * clock - x, bob = 0.05 * Math.sin(clock * 1.1 + i * 2);
+        const right = speed > 0; // they are painted heading left
+        add(at - Math.sign(speed) * wide * 0.75, 0, d, 0.55 + Math.abs(speed) * 0.06, 0, 0, 0, 0, wide * 2.3, right ? 1 : -1, 4, 0);
+        add(at, -0.18 + bob, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, 0);
+      }
+    }
+    if (gulls) {
+      const len = 300, speed = 3.4, from = x - speed * clock;
+      for (let i = Math.floor((from - 110) / len); i <= Math.floor((from + 110) / len); i++) {
+        const r = rng((Math.imul(i, 0x85ebca6b) ^ 0x91) >>> 0);
+        if (r() < 0.3) continue;
+        const flock = 2 + Math.floor(r() * 4), mid = i * len + r() * len + speed * clock - x, high = 13 + r() * 13, d = 95 + r() * 40;
+        for (let k = 0; k < flock; k++) {
+          const a = r() * 6.28, b = r() * 6.28;
+          add(mid + (r() - 0.5) * 34 + 5 * Math.sin(clock * 0.31 + a), high + (r() - 0.5) * 9 + 1.6 * Math.sin(clock * 0.43 + b), d + k * 2, 1.5,
+            0, 0, 0, 0, 1.9, 1, 3, Math.sin(clock * (4.2 + r()) + a) * (0.45 + 0.55 * Math.sin(clock * 0.37 + b) ** 2));
+        }
+      }
+    }
+    view.moverCount = n;
+  }
+
+  return { view, update, move, cellsHeld: () => cells.reduce((n, m) => n + m.size, runs.size) };
 }

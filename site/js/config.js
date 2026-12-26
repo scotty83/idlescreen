@@ -191,7 +191,6 @@ export const imageFit = (id) => (CURATED_SOURCES[id] ? 'cover' : 'contain');
 // BETA_ONLY below.
 export const TRAIN_SOURCES = Object.freeze({
   trainnorway: Object.freeze({ label: 'Train window: Norway', route: 'norway' }),
-  trainmidwest: Object.freeze({ label: 'Train window: Midwest', route: 'midwest' }),
 });
 
 export const SCREENSAVER_SOURCES = Object.freeze([
@@ -703,7 +702,7 @@ export const isRetired = (id, nowMs = Date.now(), table = RETIRED_AFTER) =>
 // and the pickers/settings nav hide the id until launch.
 // A card that is already PLACED still renders everywhere, so a beta-configured
 // board never breaks by visiting prod.
-const BETA_ONLY = Object.freeze(['iptv', 'trainnorway', 'trainmidwest']);
+const BETA_ONLY = Object.freeze(['iptv', 'trainnorway']);
 // The list is of PRODUCTION hosts, and everything else is staging by default.
 // idlescreen.app, unsleep.app and roomboard.app all serve production, so none
 // of them may count as a staging host; the beta hosts (beta.idlescreen.app,

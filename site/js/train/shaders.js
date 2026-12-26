@@ -42,14 +42,26 @@ vec3 oct(int i, vec2 p) {
 
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 const TERRAIN = `
+uniform vec4 uArm[5]; // the fjords: middle, half-width at the shore, length, turn
 // The slope's slow parts, for the land's fragments to finish: the first three
 // octaves as read, the slope without its ridges, and what the ridges weigh.
-vec3 gOct[3]; vec2 gLow, gRise; float gWeigh;
+vec3 gOct[3]; vec2 gLow, gRise; float gWeigh, gWall;
 vec3 terrain(vec2 p) { // height, d/dx, d/dd
   vec3 s = oct(6, p);
   vec3 b = oct(2, p);
   float a = p.y - 320.0 - 150.0 * s.x - 60.0 * b.x;
   vec2 da = vec2(0.0, 1.0) - 150.0 * s.yz - 60.0 * b.yz;
+  float e = 1e9; vec2 de = vec2(0.0); // how far outside the nearest fjord
+  for (int i = 0; i < 5; i++) {
+    vec4 m = uArm[i];
+    float at = p.y / 1100.0 + m.w, off = p.x - m.x - 0.10 * p.y * sin(at);
+    float q = abs(off) - m.y * (1.0 - p.y / m.z);
+    if (q < e) { e = q; de = vec2(sign(off), -sign(off) * 0.10 * (sin(at) + p.y / 1100.0 * cos(at)) + m.y / m.z); }
+  }
+  float k0 = clamp((e - 250.0) / 1250.0, 0.0, 1.0), by = 1.0 - k0 * k0 * (3.0 - 2.0 * k0);
+  vec2 dby = -6.0 * k0 * (1.0 - k0) / 1250.0 * de;
+  da = da * (1.0 + 1.5 * by) + 1.5 * a * dby; a *= 1.0 + 1.5 * by;
+  if (4.4 * e < a) { a = 4.4 * e; da = 4.4 * de; }
   float raw = a * 0.15;
   float knee = clamp(raw - 20.0, 0.0, 28.0); // eases to level: a hard stop shows as a crease
   float low = clamp(raw, -8.0, 48.0) - knee * knee / 56.0;
@@ -64,11 +76,12 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
     amp *= 0.36;
   }
   float v = clamp(0.78 + 1.75 * oct(7, p).x, 0.10, 1.5);
+  v = mix(v, max(v, 1.0), by);
   float t = clamp((a - 40.0) / 1660.0, 0.0, 1.0);
   float m = t * t * (3.0 - 2.0 * t), dm = 6.0 * t * (1.0 - t) / 1660.0;
-  float w = min(p.y, 6500.0) * v, q = 0.02 + 0.195 * r;
-  gLow = dlow; gRise = dm * w * da; gWeigh = m * w * 0.195;
-  return vec3(low + m * w * q, dlow + m * w * 0.195 * dr + dm * w * q * da);
+  float w = min(p.y, 6500.0) * v, q = 0.02 + 0.195 * r + 0.11 * by;
+  gWall = 0.11 * by; gLow = dlow + m * w * 0.11 * dby; gRise = dm * w * da; gWeigh = m * w * 0.195;
+  return vec3(low + m * w * q, gLow + m * w * 0.195 * dr + dm * w * q * da);
 }`;
 
 export const SKY = {
@@ -147,13 +160,14 @@ void main() {
   // fewer of them than pixels.
   vec2 p = vec2(aGrid.x * aGrid.z - mod(uAlong, aGrid.z), aGrid.y);
   float h = terrain(p).x;
-  vA = vec4(gOct[0], gWeigh); vB = vec4(gOct[1], oct(9, p).x); vC = vec4(gOct[2], 0.0); vD = vec4(gLow, gRise);
+  vA = vec4(gOct[0], gWeigh); vB = vec4(gOct[1], oct(9, p).x); vC = vec4(gOct[2], gWall); vD = vec4(gLow, gRise);
   vP = vec3(p, h);
   gl_Position = place(p.x, h, p.y);
 }`,
   frag: `${HEAD}${NOISE}${AIR}
 in vec3 vP; in vec4 vA, vB, vC, vD; out vec4 o;
 uniform vec2 uGrain; uniform sampler2D uCanopy;
+uniform float uStreaks, uMist;
 void main() {
   float y = vP.z, d = vP.y;
   if (y < 0.0) discard;
@@ -164,7 +178,7 @@ void main() {
     float k = max(0.0, 1.0 - 1.7 * abs(n.x));
     r += amp * k * k; dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz; amp *= 0.36;
   }
-  vec3 t = vec3(y, vD.xy + vA.w * dr + vD.zw * (0.02 + 0.195 * r));
+  vec3 t = vec3(y, vD.xy + vA.w * dr + vD.zw * (0.02 + 0.195 * r + vC.w));
   // Toward the viewer is -d. Far slopes are lit more softly: at full strength
   // their detail reads as crumpled metal.
   float soft = mix(0.85, 0.50, smoothstep(700.0, 4200.0, d)) * mix(0.22, 1.0, smoothstep(30.0, 190.0, y));
@@ -174,11 +188,16 @@ void main() {
   float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = n3.x, fine = n5.x;
   float flatness = 1.0 / sqrt(1.0 + dot(t.yz, t.yz) * 0.75);
   vec3 rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
+  // Weather draws a bare wall down in streaks.
+  rock *= 1.0 + 0.62 * texture(uNoise, vec2((vP.x + 0.8 * d) / 1300.0 + uStreaks, y / 9000.0)).x * smoothstep(0.35, 0.8, length(t.yz));
   rock *= 0.94 + 0.07 * sin(y * 0.055 + broad * 16.0 + fine * 9.0) + 0.55 * oct(8, vP.xy).x * (1.0 - smoothstep(1500.0, 5000.0, d)) + 0.20 * g2;
   // The wood is a picture of crowns behind crowns, hung on the slope. The share
   // of distance keeps it from drawing out into streaks where the ground is level.
+  // On a fjord's sides the slope runs across the view, and the picture with it.
+  float steep = length(t.yz) + 1e-4, side = smoothstep(0.55, 0.85, abs(t.y) / steep);
   vec2 crowns = texture(uCanopy, vec2(vP.x / 320.0 + 2.0 * uGrain.x, -(y * 1.25 + d * 0.10) / 320.0)).rg;
-  crowns = mix(vec2(0.36, 0.42), crowns, smoothstep(0.10, 0.26, t.z)); // on the level stand real ones
+  crowns = mix(crowns, texture(uCanopy, vec2(d / 320.0, -(y * 1.25) / 320.0)).rg, side);
+  crowns = mix(vec2(0.36, 0.42), crowns, smoothstep(0.10, 0.26, steep)); // on the level stand real ones
   vec3 wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
   vec3 meadow = mix(vec3(0.27, 0.36, 0.16), vec3(0.42, 0.47, 0.23), clamp(0.5 + g1 + fine, 0.0, 1.0));
   float trees = smoothstep(0.50, 0.70, flatness + 0.10 * broad) * (1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad));
@@ -194,12 +213,16 @@ void main() {
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
-  o = vec4(air(c, d, y), 1.0);
+  c = air(c, d, y);
+  // Scarves of mist lying along the walls.
+  float scarf = texture(uNoise, vec2(vP.x / 5200.0 + uMist, d / 9000.0 + y / 2600.0)).x;
+  float bank = (y - 0.055 * d - 40.0 * n3.x) / (0.020 * d);
+  c = mix(c, uHaze, 0.46 * exp(-bank * bank) * smoothstep(0.0, 0.36, scarf) * smoothstep(700.0, 1700.0, d));
+  o = vec4(c, 1.0);
 }`,
 };
 
-// The ground on our side of the view: the near bank in Norway, the whole plain
-// in the Midwest.
+// The near bank, on our side of the water.
 export const GROUND = {
   vert: `${HEAD}${PLACE}
 layout(location=0) in vec3 aAt; // across the view (-1..1), distance, height
@@ -207,38 +230,16 @@ out vec3 vP;
 void main() { vec2 p = vec2(aAt.x * aAt.y, aAt.y); vP = vec3(p, aAt.z); gl_Position = place(p.x, aAt.z, p.y); }`,
   frag: `${HEAD}${NOISE}${AIR}
 in vec3 vP; out vec4 o;
-uniform int uCell; uniform float uInto; uniform float uPlain; uniform float uDrift; uniform float uRow;
-uint hash(int c, int b) {
-  uint h = (uint(c & 65535) * 73856093u) ^ (uint(b) * 19349663u);
-  h ^= h >> 13; h *= 0x5bd1e995u; return h ^ (h >> 15);
-}
+uniform float uDrift;
 void main() {
   float x = vP.x, d = vP.y;
   float fine = oct(8, vP.xy).x, broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
   vec3 grass = mix(vec3(0.22, 0.29, 0.10), vec3(0.37, 0.43, 0.17), clamp(0.5 + 0.6 * fine + 0.5 * broad, 0.0, 1.0));
   vec3 c = grass;
-  if (uPlain > 0.5) {
-    int band = d < 126.0 ? 0 : d < 215.0 ? 1 : d < 400.0 ? 2 : d < 720.0 ? 3 : d < 1400.0 ? 4 : 5;
-    float fx = x + uInto + float(band) * 97.0;
-    float cell = floor(fx / 320.0), at = fx - cell * 320.0;
-    uint h = hash(int(cell) + uCell, band) % 10u;
-    vec3 crop = h < 4u || (band == 0 && h < 7u) ? vec3(0.36, 0.42, 0.16) : h < 6u ? vec3(0.29, 0.40, 0.17) : h < 8u ? vec3(0.72, 0.59, 0.32) : h < 9u ? grass : vec3(0.44, 0.35, 0.25);
-    if (band == 0 && h < 7u) crop = vec3(0.10, 0.14, 0.05); // the shade under the corn
-    else if (band == 0) crop = vec3(0.50, 0.38, 0.17); // and under the wheat
-    // Rows run straight out from the line and close up toward the horizon.
-    float w = fwidth(x) * 0.55 + 0.02, period = 1.525;
-    float rowx = (x + uRow) / period;
-    float line = 0.5 + 0.5 * sin(rowx * 6.2831853);
-    float seen = (1.0 - smoothstep(0.16, 0.48, w / period)) * (h < 9u ? 1.0 : 0.6);
-    crop *= mix(0.98, 0.80 + 0.34 * line, seen);
-    crop *= 0.94 + 0.16 * broad + 0.10 * fine * (1.0 - smoothstep(200.0, 900.0, d));
-    float edge = min(at, 320.0 - at);
-    c = mix(grass * 0.92, crop, smoothstep(2.5, 4.5 + w, edge));
-  }
   c = mix(c, vec3(0.80, 0.86, 0.96) * (0.95 + 0.10 * fine + 0.06 * broad) * (0.93 + 0.30 * texture(uNoise, vec2(vP.x / 420.0 + uDrift, vP.y / 90.0)).x), uSnow);
   float shade = 0.80 + 0.40 * smoothstep(-0.20, 0.20, shadow);
   c *= uAmb + uSun * (0.24 + 0.36 * uDir.y) * shade;
-  o = vec4(air(c, d, 0.0 + (1.0 - uPlain) * 60.0), 1.0);
+  o = vec4(air(c, d, 60.0), 1.0);
 }`,
 };
 
@@ -269,7 +270,7 @@ void main() {
   float ps = (x / d + 0.40) * 5.5, pm = (x / d + 0.31) * 9.0;
   float path = exp(-ps * ps) * uMood.y + 0.6 * exp(-pm * pm) * uMood.z;
   c += uSun * glint * (0.04 + 0.75 * path);
-  o = vec4(mix(c, uHaze, 0.22 * smoothstep(180.0, 600.0, d)), 1.0);
+  o = vec4(mix(c, uHaze, 0.22 * smoothstep(180.0, 600.0, d) + 0.34 * smoothstep(600.0, 5000.0, d)), 1.0);
 }`,
 };
 
@@ -342,6 +343,20 @@ flat in float vHue;
 uniform sampler2D uArt, uGlow; uniform float uLit;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
+  if (vW.z > 3.5) { // the water a boat leaves white
+    float along = vM.z > 0.0 ? 1.0 - vW.x : vW.x; // 0 at the bow
+    float a = 0.60 * smoothstep(0.0, 0.10, along) * (1.0 - smoothstep(0.25, 1.0, along)) * (1.0 - smoothstep(0.1, 1.0, vW.y));
+    o = vec4(min(uAmb + uSun * 0.5, 1.0) * a, a);
+    return;
+  }
+  if (vW.z > 2.5) { // a gull, its wings at vHue: 1 raised, -1 down
+    vec2 q = (vW.xy - 0.5) * 2.0; float r = abs(q.x);
+    float wing = vHue * 0.75 * r * (1.25 - 0.45 * r) + 0.16 * sin(r * 3.1), px = fwidth(q.y);
+    float a = 1.0 - smoothstep(0.0, px * 1.4, abs(q.y - wing) - 0.13 * (1.0 - r) - 0.035);
+    a = max(a, 1.0 - smoothstep(0.0, px * 1.4, length(q * vec2(2.6, 1.0)) - 0.24)) * step(r, 0.97);
+    o = vec4(min(uAmb * 1.1 + uSun * 0.45, 1.0) * mix(0.95, 0.42, smoothstep(0.62, 0.95, r)) * a, a);
+    return;
+  }
   if (vW.z > 1.5) { // a shadow lying on the ground
     if (uMirror > 0.5) discard;
     vec2 q = (vW.xy - 0.5) * 2.0;
@@ -351,12 +366,6 @@ void main() {
   }
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
   vec4 t = textureGrad(uArt, vUv, gx * 0.76, gy * 0.76);
-  float wide = fwidth(vW.y) * 0.75;
-  if (vW.z > 0.5) { // a wire hung between two poles
-    float a = 0.62 * (1.0 - smoothstep(0.0, wide * 1.6, abs(vW.y - 1.0 + wide + 3.4 * vW.x * (1.0 - vW.x) * 0.9)));
-    o = vec4(air(vec3(0.16, 0.15, 0.15) * uCard, vM.x, vM.y) * a, a);
-    return;
-  }
   if (t.a < 0.01) discard;
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
   c *= 1.0 + vec3(0.11, 0.05, -0.05) * vHue * (1.0 - uSnow);
@@ -367,7 +376,32 @@ void main() {
 }`,
 };
 
-// Corn rows and trackside grass: one picture repeated along the line.
+// Falling water: a ribbon laid down the slope, along the way a stream would run.
+export const FALLS = {
+  vert: `${HEAD}${PLACE}
+layout(location=0) in vec4 aAt; layout(location=1) in vec4 aMore; // x, y, distance, side | way across, metres down it, half its width, strength
+uniform float uShift, uPx;
+out vec4 vM; out vec2 vAir;
+void main() {
+  float d = aAt.z * 0.985, wide = max(aMore.z, d * uPx * 0.8), a = aMore.x; // stands a little off the rock
+  vM = vec4(aAt.w, aMore.y, wide, aMore.w * min(1.0, 0.35 + 0.65 * aMore.z / wide));
+  vAir = vec2(d, aAt.y);
+  gl_Position = place(aAt.x + uShift + cos(a) * aAt.w * wide, aAt.y + 1.5 + sin(a) * aAt.w * wide, d);
+}`,
+  frag: `${HEAD}${AIR}
+in vec4 vM; in vec2 vAir; out vec4 o;
+uniform sampler2D uNoise; uniform float uFlow;
+void main() {
+  if (vAir.y < 0.0) discard;
+  float across = vM.x * vM.z;
+  float strand = texture(uNoise, vec2(across / 90.0, vM.y / 1500.0 + uFlow)).x + 0.6 * texture(uNoise, vec2(across / 42.0 + 0.4, vM.y / 640.0 + 2.0 * uFlow)).x;
+  float a = (1.0 - smoothstep(0.35, 1.0, abs(vM.x) + 0.45 * strand)) * vM.w;
+  vec3 c = mix(vec3(0.90, 0.95, 0.98), vec3(0.62, 0.78, 0.90), uSnow) * (0.95 + 0.35 * strand) * (uAmb + uSun * 0.42);
+  o = vec4(air(c, vAir.x, vAir.y) * a, a);
+}`,
+};
+
+// Trackside grass: one picture repeated along the line.
 export const STRIPS = {
   vert: `${HEAD}${PLACE}
 layout(location=0) in vec2 aCorner;
@@ -383,10 +417,10 @@ void main() {
 }`,
   frag: `${HEAD}${AIR}
 in vec2 vUv; in vec3 vM; flat in vec4 vT; out vec4 o;
-uniform sampler2D uArt, uCorn;
+uniform sampler2D uArt;
 void main() {
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
-  vec4 t = vT.w > 0.5 ? textureGrad(uCorn, vUv, gx, gy) : textureGrad(uArt, vUv, gx, gy);
+  vec4 t = textureGrad(uArt, vUv, gx, gy);
   float a = clamp((t.a - 0.42) / max(fwidth(t.a), 0.18) + 0.5, 0.0, 1.0);
   if (a < 0.06) discard;
   vec3 k = min(t.rgb / t.a * vT.rgb, 1.0);
@@ -436,11 +470,11 @@ precision highp sampler2D;
 in vec2 vN; out vec4 o;
 uniform sampler2D uSeen, uDeep;
 uniform vec4 uSmear; // half the smear of something one metre off, its limit, a pixel, then the eye's height
-uniform vec3 uProj; uniform float uWet;
+uniform vec3 uProj;
 float reach(vec2 uv) {
   float w = texture(uDeep, uv).r, d = 10.0 / max(1.0 - w, 1e-6); // place(), undone
   float s = ((uv.y * 2.0 - 1.0) + uProj.z) / uProj.y;
-  if (uWet > 0.5 && uSmear.w + s * d < 0.4) return 0.0; // water: what shows in it is far away
+  if (uSmear.w + s * d < 0.4) return 0.0; // water: what shows in it is far away
   return min(uSmear.x / d, uSmear.y);
 }
 void main() {

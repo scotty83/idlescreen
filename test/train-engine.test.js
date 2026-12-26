@@ -57,7 +57,7 @@ describe('its styles', () => {
 describe('a train view', () => {
   it('the preview goes on drawing when a screensaver starts underneath it', async () => {
     const top = host(), below = host();
-    const preview = await engine.createTrain(top, { route: 'midwest', front: true, tour: 0 });
+    const preview = await engine.createTrain(top, { route: 'norway', front: true, tour: 0 });
     beat(0);
     const saver = await engine.createTrain(below, { route: 'norway' });
     beat(1000); beat(2000);
