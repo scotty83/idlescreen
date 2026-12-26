@@ -138,6 +138,10 @@ void main() {
   vec2 uv = vec2(vN.x * 0.5 * uSkyAt.y + uSkyAt.x, 1.0 - clamp(s / 0.42, 0.004, 0.996));
   vec3 day = texture(uDay, uv).rgb, gold = texture(uGold, uv).rgb;
   float up = clamp(s / 0.28, 0.0, 1.0);
+  // Evening settles over the painted clouds: peach low down, toward the sun.
+  float west = exp(-abs(vN.x / uProj.x + 0.40) * 1.5);
+  gold = mix(vec3(dot(gold, vec3(0.35, 0.45, 0.20))), gold, 0.62) * vec3(1.02, 0.99, 0.97);
+  gold = mix(gold, mix(vec3(0.80, 0.73, 0.80), vec3(1.0, 0.83, 0.62), west), 0.80 * exp(-max(s, 0.0) * 8.0));
   vec3 c = day * uMood.x + gold * uMood.y;
   // Low sun on the left at golden hour.
   float x = vN.x / uProj.x;
@@ -182,7 +186,7 @@ void main() {
 }`,
   frag: `${HEAD}${NOISE}${AIR}
 in vec4 vP; in vec4 vA, vB, vC, vD; out vec4 o;
-uniform vec2 uGrain; uniform sampler2D uCanopy;
+uniform vec2 uGrain; uniform sampler2D uCanopy, uRock;
 uniform float uStreaks, uMist;
 void main() {
   float y = vP.z, d = vP.y;
@@ -216,17 +220,10 @@ void main() {
   float sheet = floor(log(d) * 13.0 + 0.9 * n4.x + 0.8 * g2), at = exp((sheet + 0.5) / 13.0), u = vP.x / d * at, v = (y - uEye) / d * at + uEye;
   vec3 rock = vec3(0.0), wood = vec3(0.0); vec2 crowns = vec2(0.36, 0.42);
   if (trees < 0.99) {
-    rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
-    // Weather draws a bare wall down in streaks, and it breaks along ledges.
-    float streak = textureGrad(uNoise, vec2(vP.x / 1300.0 + uStreaks, y / 5200.0), vec2(px.x / 1300.0, hx / 5200.0), vec2(py.x / 1300.0, hy / 5200.0)).x;
-    float ledge = textureGrad(uNoise, vec2(vP.x / 2600.0 + 0.5 * uStreaks, (y + 26.0 * n4.x) / 1150.0 + d / 21000.0), vec2(px.x / 2600.0, hx / 1150.0), vec2(py.x / 2600.0, hy / 1150.0)).x;
-    rock *= 1.0 + smoothstep(0.35, 0.8, steep) * (0.20 * streak + 0.46 * ledge - 0.22 * smoothstep(0.16, 0.42, -streak - 0.3 * ledge));
-    vec4 g = uOct[8];
-    float grit = d > 5000.0 ? 0.0 : textureGrad(uNoise, vec2(g.x * vP.x - g.y * d, g.y * vP.x + g.x * d) + g.zw, vec2(g.x * px.x - g.y * px.y, g.y * px.x + g.x * px.y), vec2(g.x * py.x - g.y * py.y, g.y * py.x + g.x * py.y)).x;
-    // Where the noise crosses nothing there is a crack: fine lines, for an edge.
-    float crack = (1.0 - smoothstep(0.0, 0.10, abs(ledge + 0.5 * grit))) + 0.7 * (1.0 - smoothstep(0.0, 0.09, abs(streak + 0.4 * n4.x)));
-    rock *= 1.0 - 0.26 * crack * smoothstep(0.30, 0.7, steep) * (1.0 - smoothstep(2500.0, 6000.0, d));
-    rock *= 0.94 + 0.07 * sin(y * 0.055 + broad * 16.0 + fine * 9.0) + 0.55 * grit * (1.0 - smoothstep(1500.0, 5000.0, d)) + 0.20 * g2;
+    // A painted rock face, hung as the treetops are: seen straight on, it neither
+    // leans nor smears however the ground lies.
+    vec3 face = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks, -y / 1050.0), vec2(px.x / 1300.0, -hx / 1050.0), vec2(py.x / 1300.0, -hy / 1050.0)).rgb;
+    rock = face * (0.98 + 0.30 * broad + 0.22 * fine + 0.12 * g2);
   }
   if (trees > 0.01) {
     vec2 hung = textureGrad(uCanopy, vec2(u / 320.0 + 2.0 * uGrain.x + 0.37 * sheet, -v / 256.0 + 0.61 * sheet), vec2(ax * at / 320.0, 0.0), vec2(0.0, -ay * at / 256.0)).rg;
@@ -551,7 +548,7 @@ precision highp sampler2D;
 in vec2 vN; out vec4 o;
 uniform sampler2D uSeen, uDeep;
 uniform vec4 uSmear; // half the smear of something one metre off, its limit, a pixel, then the eye's height
-uniform vec3 uProj;
+uniform vec3 uProj, uMood;
 float reach(vec2 uv) {
   float w = texture(uDeep, uv).r, d = 10.0 / max(1.0 - w, 1e-6); // place(), undone
   float s = ((uv.y * 2.0 - 1.0) + uProj.z) / uProj.y;
@@ -569,6 +566,16 @@ void main() {
     float w = far < 0.5 * px ? 0.0 : clamp((far - abs(off)) / px + 0.5, 0.0, 1.0);
     if (w > 0.0) { sum += textureLod(uSeen, at, 0.0).rgb * w; all += w; }
   }
-  o = vec4(sum / all, 1.0);
+  vec3 c = sum / all;
+  // Settled like a photograph: deeper darks, and at golden hour the air itself
+  // lit from the low sun on the left, fading to cool on the far side.
+  float x = vN.x / uProj.x, s = (vN.y + uProj.z) / uProj.y;
+  float near = exp(-length(vec2(x + 0.40, (s - 0.10) * 1.5)) * 2.6);
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.30 * uMood.x + 0.42 * uMood.y);
+  c += uMood.y * near * vec3(0.40, 0.25, 0.10) * (1.0 - c);
+  c *= mix(vec3(1.0), mix(vec3(0.93, 0.97, 1.07), vec3(1.05, 1.0, 0.92), near), uMood.y);
+  float g = dot(c, vec3(0.3, 0.55, 0.15));
+  c = mix(vec3(g), c, 1.0 + 0.10 * (uMood.x + uMood.y));
+  o = vec4(c, 1.0);
 }`,
 };

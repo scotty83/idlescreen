@@ -194,6 +194,7 @@ function createRenderer(gl, route, noise, art, winter) {
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
     atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
     foliage: imageTexture(gl, art.foliage), canopy: imageTexture(gl, art.canopy, { repeat: true, both: true }),
+    rock: imageTexture(gl, art.rock, { repeat: true, both: true }),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -394,7 +395,7 @@ function createRenderer(gl, route, noise, art, winter) {
     };
     const backdrop = (mirror) => {
       const u = use(prog.land, mirror);
-      unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
+      unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1); unit(2, tex.rock); gl.uniform1i(u.uRock, 2);
       gl.bindSampler(0, flatNoise);
       gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
       gl.uniform1f(u.uStreaks, 2 * frac(x / 2600)); gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
@@ -497,7 +498,8 @@ function createRenderer(gl, route, noise, art, winter) {
     const { p, u } = prog.shutter;
     gl.useProgram(p);
     unit(1, flatView.color); unit(2, flatView.depth);
-    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, proj); 
+    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, proj);
+    gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall), mood.night);
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
     gl.uniform4f(u.uSmear, smear, smear / 24, 1 / width, above + sway);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -640,7 +642,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy' };
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock' };
     const [first, ...pictures] = await Promise.all([
       loadCabin(cabin in CABINS ? cabin : 'birch', picture, big, on),
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
