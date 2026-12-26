@@ -61,6 +61,7 @@ export function wood(i) {
   return r() < 0.22 || half < 190 ? null : { x: (a + b) / 2, half };
 }
 let woodsAt = null, near = null;
+export const BROW = 98; // how far out the woods stand highest
 export const WOOD_FROM = 36, WOOD_TO = 150; // metres out from the window
 // How much of the wood's ground there is at a point, 0 to 1. Its far side comes
 // in later and leaves sooner, so its ends run down to the water on a slant.
@@ -316,7 +317,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * 24 * 6 * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, dry: false, falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -372,8 +373,11 @@ export function createScenery(route, noise, winter = false, solid = []) {
       }
     }
     view.woodCorners = n;
-    // Whether they hide all the water: nothing then needs reflecting in it.
-    view.dry = Array.from({ length: 16 }, (_, k) => view.base - 65 + k * 10).every((at) => woodHeight(noise, at, 98) > 9.6);
+    // Between which points of their brow, from `base`, the water still shows, with
+    // some to spare: only there is anything reflected, and nothing if they hide it all.
+    const open = Array.from({ length: 16 }, (_, k) => k * 10 - 65).filter((at) => woodHeight(noise, view.base + at, BROW) <= 9.6);
+    view.dry = !open.length;
+    view.wet = [open[0] - 12, open.at(-1) + 12];
   }
 
   // At most one stream to a stretch of line, laid out as triangles once.

@@ -11,7 +11,7 @@
 
 import { GLASS, PLATE_ASPECT } from './atlas.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, OCTAVES, HALF_FOV, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift } from './scenery.js';
+import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift } from './scenery.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
@@ -448,7 +448,8 @@ function createRenderer(gl, route, noise, art, winter) {
       // Only as much as the water can show: from the near bank up to the far shore.
       const row = (slope) => Math.round((slope * proj[1] - proj[2] + 1) / 2 * seen.h);
       const low = Math.max(0, row(-0.21));
-      gl.enable(gl.SCISSOR_TEST); gl.scissor(0, low, seen.w, Math.max(1, row(0.004) - low));
+      const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
       wipe(); wood(true); backdrop(true); sky(true); standing(true);
       gl.depthMask(true); gl.disable(gl.SCISSOR_TEST);
     }

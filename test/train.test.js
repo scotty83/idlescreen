@@ -582,6 +582,24 @@ describe('the light setting', () => {
   });
 });
 
+describe('the reflection', () => {
+  it('is drawn wherever the water shows past a wood, and across the whole view where there is none', () => {
+    const noise = buildNoise(), s = createScenery('norway', noise);
+    let some = 0;
+    for (let x = 51000; x < 53000; x += 7) {
+      s.update(x);
+      const { base, dry, wet } = s.view, open = [];
+      for (let at = x - 52; at <= x + 52; at += 2) if (woodHeight(noise, at, 98) < 9) open.push(at - base);
+      if (dry) { expect(open, x).toEqual([]); continue; }
+      if (open.length) { expect(wet[0]).toBeLessThan(open[0] - 1); expect(wet[1]).toBeGreaterThan(open.at(-1) + 1); }
+      if (wet[1] - wet[0] < 90) some++;
+    }
+    expect(some).toBeGreaterThan(5);
+    s.update(arm(6).x);
+    expect(s.view.wet).toEqual([-77, 97]);
+  });
+});
+
 describe('the snow setting', () => {
   it('follows the season unless told always or never', () => {
     const jan = new Date(2026, 0, 10), jul = new Date(2026, 6, 10);
