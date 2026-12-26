@@ -296,16 +296,16 @@ void main() {
   // Scrub and litter underfoot, drawn out in depth or the low angle would average it away.
   // Read across the pattern's own grain, which would otherwise show as rows.
   vec2 at = vec2(vP.x / 290.0 + uGrain.y, d / 240.0);
-  float tuft = texture(uNoise, vec2(3.0 * at.x + at.y + 0.3, at.y - 2.0 * at.x)).x;
-  float blade = texture(uNoise, vec2(13.0 * at.x + 4.0 * at.y, 5.0 * at.y - 9.0 * at.x) + 0.10 * vec2(fine, broad)).x;
-  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.9 * tuft + 0.7 * blade, 0.0, 1.0));
-  vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine + 0.5 * tuft)); // needles on the ground
+  float tuft = texture(uNoise, vec2(at.x + 0.5 * at.y + 0.3, 0.5 * at.y - at.x)).x;
+  float blade = texture(uNoise, vec2(13.0 * at.x + 4.0 * at.y, 5.0 * at.y - 9.0 * at.x) + 0.05 * vec2(tuft, fine)).x * (1.0 - smoothstep(45.0, 85.0, d));
+  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.55 * tuft + 0.42 * blade, 0.0, 1.0));
+  vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine + 0.35 * tuft)); // needles on the ground
   c = mix(c, vec3(0.30, 0.38, 0.14), 1.0 - smoothstep(40.0, 52.0, d + 14.0 * fine)); // grass where the light gets in
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.4 * fine), c, smoothstep(0.4, 1.6, y + 2.0 * fine));
   c = mix(c, vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.10 * tuft), uSnow * smoothstep(0.2, 0.9, y + fine));
   vec3 n = normalize(vec3(-vSlope.x, 1.0, vSlope.y));
   float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
-  c *= (uAmb * 0.92 + uSun * 0.52 * lit * shade) * (1.0 + (0.30 - 0.15 * uSnow) * (1.0 - smoothstep(55.0, 100.0, d)) * blade);
+  c *= (uAmb * 0.92 + uSun * 0.52 * lit * shade) * (1.0 + (0.20 - 0.10 * uSnow) * blade);
   o = vec4(air(c, d, 60.0), 1.0);
 }`,
 };
