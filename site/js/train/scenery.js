@@ -133,13 +133,16 @@ const draw = (r, from, n) => {
   return out;
 };
 // Who stands in hamlet `i`: nobody twice, and nobody the hamlets on either side
-// have. The even ones choose freely and the odd ones from what those two leave.
+// have. Every one has a red house, as they do. The even ones have just the one,
+// which leaves some for the odd ones between them.
+const REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'];
 export function hamlet(i) {
   const r = rng((Math.imul(i, 0x9e3779b1) ^ 0x51ed) >>> 0), n = 2 + Math.floor(r() * 3);
-  const all = Object.keys(HOMES);
-  if (i % 2 === 0) return draw(r, all, n);
-  const taken = [...hamlet(i - 1), ...hamlet(i + 1)];
-  return draw(r, all.filter((name) => !taken.includes(name)), n);
+  const all = Object.keys(HOMES), odd = i % 2 !== 0, taken = odd ? [...hamlet(i - 1), ...hamlet(i + 1)] : [];
+  const [red] = draw(r, REDS.filter((name) => !taken.includes(name)), 1);
+  const rest = draw(r, all.filter((name) => name !== red && !taken.includes(name) && (odd || !REDS.includes(name))), n - 1);
+  rest.splice(Math.floor(r() * n), 0, red);
+  return rest;
 }
 
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
@@ -172,9 +175,9 @@ function lanes(noise, sprites) {
       const names = hamlet(i);
       let x = x0 + 60 + r() * 220;
       for (const name of names) {
-        x += 17 + r() * 16;
-        const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 2.4 + r() * 4.6;
-        const [, , w, h] = sprites[name] ?? [0, 0, 1, 1], size = tall * (0.95 + r() * 0.1), flip = r() < 0.5;
+        x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here
+        const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 1.9 + r() * 2.6;
+        const [, , w, h] = sprites[name] ?? [0, 0, 1, 1], size = tall * (tall < 12 ? 1.32 : 1) * (0.95 + r() * 0.1), flip = r() < 0.5;
         for (let tries = 0; tries < 5; tries++, x += 9) {
           let d = 170;
           while (d < 620 && ground(x, d) < up) d += 3;
@@ -230,16 +233,26 @@ function lanes(noise, sprites) {
         if (y > 1.2) put('nearshrub', x, d, y - 0.15 * h, h, 0.80 + r() * 0.25, true);
       }
     } },
-    // Birches on the near bank, in loose groups with open water between.
-    { len: 70, reach: 60, fill(x0, r, put) {
-      if (r() < 0.25) return;
+    // Birches on the near bank, tall enough to reach out of the top of the glass,
+    // in loose groups with open water between.
+    { len: 84, reach: 60, fill(x0, r, put) {
+      if (r() < 0.3) return;
       const at = x0 + r() * 60, some = 1 + Math.floor(r() * 3);
       const n = wooded(at, 48) > 0.5 ? 1 : some; // before a wood one is enough, and all there is time to draw
+      let x = at;
       for (let i = 0; i < n; i++) {
-        const d = 31.2 + r() * 2.1;
-        put(pick(r, ['near1', 'near2', 'near3', 'near4', 'near1', 'near3', 'nearspruce']), at + i * (3.4 + r() * 4.5), d, 3.5 - (d - 30) * 0.12, 8 + r() * 4, 0.94 + r() * 0.1);
+        const d = 30.8 + r() * 2.6;
+        put(pick(r, ['near1', 'near2', 'near3', 'near4']), x, d, 3.5 - (d - 30) * 0.12, 13 + r() * 5, 0.94 + r() * 0.1);
+        x += 1.6 + r() * 5;
       }
-      if (r() < 0.6) put('nearbush', at + 9 + r() * 8, 31.2 + r() * 2, 3.2, 1.8 + r(), 1);
+      if (n < 3 && r() < 0.3) put('nearspruce', at - 7 - r() * 5, 32.5, 3.2, 8 + r() * 3, 0.96);
+    } },
+    // Bushes along the line, in drifts with grass between.
+    { len: 12, reach: 60, fill(x0, r, put) {
+      for (let i = 0; i < 11; i++) {
+        const x = x0 + r() * 12, d = 28 + r() * 5, h = 0.75 + r() ** 1.6 * 1.25;
+        if (r() < 0.55 + 4 * sampleNoise(noise, x / 3000, 0.83)) put(r() < 0.5 ? 'nearbush' : 'nearsprig', x, d, 3.75 - (d - 28) * 0.10, h, 0.62 + r() * 0.34);
+      }
     } },
   ];
 }

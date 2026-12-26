@@ -287,6 +287,7 @@ describe('buildings', () => {
     for (let i = -300; i < 300; i++) {
       const pair = [...hamlet(i), ...hamlet(i + 1)];
       expect(hamlet(i).length).toBeGreaterThanOrEqual(2);
+      expect(hamlet(i).some((n) => ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'].includes(n))).toBe(true);
       expect(new Set(pair).size).toBe(pair.length);
       pair.forEach((name) => met.add(name));
     }

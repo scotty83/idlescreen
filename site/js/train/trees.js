@@ -169,10 +169,11 @@ function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, si
 // Every tree the scenery can ask for. The near bank's are grown in full; those
 // across the water are the same trees with fewer, larger parts.
 const BIRCH = { bark: CELL.birchBark, leaf: CELL.birch, spread: 0.62, clear: 0.26, droop: 0.10 };
-const NEAR = { ...BIRCH, forks: 3, limbs: 14, size: 0.035, sheets: 2, thick: 0.013 };
-const NEAR_BARE = { ...NEAR, bare: true, sheets: 1, size: 0.058, forks: 3 };
+const NEAR = { ...BIRCH, clear: 0.34, spread: 0.52, forks: 3, limbs: 14, size: 0.026, sheets: 2, thick: 0.011 };
+const NEAR_BARE = { ...NEAR, bare: true, sheets: 1, size: 0.046, forks: 3 };
 const FAR = { ...BIRCH, forks: 2, limbs: 9, size: 0.056, sheets: 2, thick: 0.013, trim: 0.002 };
 const BUSH = { bark: CELL.bark, leaf: CELL.broad, spread: 1.5, clear: 0.03, forks: 1, limbs: 6, size: 0.17, sheets: 3, stems: 4, thick: 0.014, dim: 0.72 };
+const SCRUB = { ...BUSH, leaf: CELL.birch, forks: 1, limbs: 4, stems: 6, spread: 1.5, size: 0.17, sheets: 2, trim: 0.004, dim: 0.86 };
 const CONIFER = { whorls: 15, boughs: 7 };
 
 export function growTrees(winter = false) {
@@ -182,9 +183,11 @@ export function growTrees(winter = false) {
     spruce4: spruce(4, { ...CONIFER, wide: 0.27 }), spruce5: spruce(5, { ...CONIFER, wide: 0.23 }),
     pine1: pine(11, { cushions: 13, sheets: 5 }), pine2: pine(12, { cushions: 16, sheets: 5 }), pine3: pine(13, { cushions: 14, sheets: 5 }),
     birch1: leafy(21, far), birch2: leafy(22, far), birch3: leafy(23, far), birch4: leafy(24, far),
-    near1: leafy(41, near), near2: leafy(42, { ...near, stems: 2, limbs: 9 }), near3: leafy(43, { ...near, spread: 0.7 }), near4: leafy(44, { ...near, clear: 0.34 }),
+    near1: leafy(41, near), near2: leafy(42, { ...near, stems: 2, limbs: 9 }), near3: leafy(43, { ...near, spread: 0.6 }), near4: leafy(44, { ...near, clear: 0.42 }),
     nearspruce: spruce(6, { whorls: 40, boughs: 15, wide: 0.22, broad: 0.27 }),
-    nearbush: leafy(45, winter ? { ...BUSH, bare: true, sheets: 2, size: 0.2 } : { ...BUSH, forks: 2, size: 0.12 }),
+    // Bushes by the line: many thin stems, open at the edges.
+    nearbush: leafy(45, winter ? { ...BUSH, bare: true, sheets: 1, size: 0.18, trim: 0.004 } : { ...SCRUB, leaf: CELL.broad, limbs: 5, spread: 1.4 }),
+    nearsprig: leafy(47, winter ? { ...BUSH, bare: true, stems: 3, sheets: 1, size: 0.24, trim: 0.004 } : SCRUB),
     // Between the two: spruce in the woods on our own side, forty to eighty metres off.
     ...Object.fromEntries([0.21, 0.27, 0.24].map((wide, i) => [`near-mid${i + 1}`, spruce(31 + i, { whorls: 25, boughs: 9, wide, broad: 0.36 })])),
     // The undergrowth of the woods, too small for more to show.
