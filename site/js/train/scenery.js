@@ -232,7 +232,8 @@ function lanes(noise, sprites) {
     // Birches on the near bank, in loose groups with open water between.
     { len: 70, reach: 60, fill(x0, r, put) {
       if (r() < 0.25) return;
-      const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
+      const at = x0 + r() * 60, some = 1 + Math.floor(r() * 3);
+      const n = wooded(at, 48) > 0.5 ? 1 : some; // before a wood one is enough, and all there is time to draw
       for (let i = 0; i < n; i++) {
         const d = 31.2 + r() * 2.1;
         put(pick(r, ['near1', 'near2', 'near3', 'near4', 'near1', 'near3', 'nearspruce']), at + i * (3.4 + r() * 4.5), d, 3.5 - (d - 30) * 0.12, 8 + r() * 4, 0.94 + r() * 0.1);
@@ -286,7 +287,7 @@ export function stream(noise, x, r) {
 export const FALL_FLOATS = 8; // x, y, d, side | way across, metres down, half-width, strength
 const MAX_FALLS = 2600; // corners
 export const WOOD_FLOATS = 6; // x, y, d, how wooded | slope along and out
-const COVER = 0.48; // the most of the view one 30 m stretch's trees may fill, as the sum of (height / distance) squared: what they cost to draw
+const COVER = 0.45; // the most of the view one 30 m stretch's trees may fill, as the sum of (height / distance) squared: what they cost to draw
 const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
 
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
