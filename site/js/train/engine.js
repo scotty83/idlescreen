@@ -30,6 +30,7 @@ const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen 
 // for the same reason, so that most of what they do is fall.
 const FLAKES = [[26, 1.75], [38, 2.2], [60, 2.9], [90, 3.7]];
 const DRIFT = 0.42; // how much of the train's speed a flake passes at
+const ORDINARY = 0.508; // the share of the screen an ordinary window takes
 const SKIES = { norway: 'sky-no' };
 
 // Why this board will not be asked again before the page reloads: no WebGL2, a
@@ -577,7 +578,10 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     canvas.style.top = `${(top - 0.005) * 100}%`;
     canvas.style.width = `${across * 100}%`;
     canvas.style.height = `${down * 100}%`;
-    glass = [wide * across, tall * down];
+    // Some windows are larger than others. What it costs to draw them is not:
+    // each gets as many pixels as one of ordinary size, spread a little thinner.
+    const spread = Math.min(1, Math.sqrt(ORDINARY / (across * down)));
+    glass = [wide * across * spread, tall * down * spread];
   }
 
   // Take a seat in a cabin already loaded, in place of the one there now.
