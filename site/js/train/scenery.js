@@ -37,17 +37,26 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 // between steep walls. `x` is where its middle meets the shore; it narrows all
 // the way to `long`, and winds a little as it goes.
 export const ARM = 2000;
-const ARM_STEEP = 4.4, ARM_TALL = 0.11; // mirrored in shaders.js, terrain()
+const ARM_STEEP = 4.4, ARM_TALL = 0.06; // mirrored in shaders.js, terrain()
 export function arm(i) {
   const r = rng((Math.imul(i, 0x2545f491) ^ 0x6a09) >>> 0);
-  return { x: i * ARM + 600 + r() * 800, wide: 150 + r() * 110, long: 3400 + r() * 3600, turn: r() * Math.PI * 2 };
+  return { x: i * ARM + 600 + r() * 800, wide: 190 + r() * 120, long: 4000 + r() * 3500, turn: r() * Math.PI * 2 };
 }
 export const armMiddle = (a, d) => a.x + 0.10 * d * Math.sin(d / 1100 + a.turn);
-// The five that can be in view from track position `x`.
-export const armsNear = (x) => [-2, -1, 0, 1, 2].map((k) => arm(Math.floor(x / ARM) + k));
+// Those that can shape the land in view from track position `x`: enough that one
+// joining or leaving the list is always out of sight.
+export const armsNear = (x) => [-3, -2, -1, 0, 1, 2, 3].map((k) => arm(Math.floor(x / ARM) + k));
 // The line climbs along the mountainside to pass one, and the water opens out
 // below: how far above its usual height the train is.
 export const lift = (x) => 18 * (1 - armsNear(x).reduce((p, a) => p * smooth(250, 1000, Math.abs(x - a.x)), 1));
+
+// The three that shape the shore here, kept from one question to the next:
+// following a stream downhill asks thousands of times about the same ones.
+let about = null, trio = null;
+function armsAt(k) {
+  if (k !== about) { about = k; trio = [arm(k - 1), arm(k), arm(k + 1)]; }
+  return trio;
+}
 
 // Height of the far shore at a point, the same answer the vertex shader gives.
 export function landHeight(noise, x, d) {
@@ -55,16 +64,26 @@ export function landHeight(noise, x, d) {
     const [c, s] = OCTAVES[i];
     return sampleNoise(noise, c * x - s * d, s * x + c * d);
   };
-  let e = 1e9;
-  for (const m of armsNear(x)) e = Math.min(e, Math.abs(x - armMiddle(m, d)) - m.wide * (1 - d / m.long));
-  const by = 1 - smooth(250, 1500, e); // how much a fjord's wall this is
+  let e = 1e9, clear = 1;
+  const cove = 0.42 * n(2) + 0.30 * n(6);
+  for (const m of armsAt(Math.floor(x / ARM))) {
+    const off = x - armMiddle(m, d), wide = m.wide * Math.max(0, 1 - d / m.long);
+    const q = Math.abs(off) - m.wide * (1 - d / m.long) + wide * (0.25 * Math.sin(d / 480 + 3 * m.turn + (off < 0 ? -1.7 : 1.7)) + cove);
+    e = Math.min(e, q);
+    clear *= 1 - (1 - smooth(250, 1500, q)) * (1 - clamp((d / m.long - 1) / 0.4, 0, 1));
+  }
+  const by = 1 - clear; // how much a fjord's wall this is
   const a = Math.min((d - 320 - 150 * n(6) - 60 * n(2)) * (1 + 1.5 * by), ARM_STEEP * e);
   const low = clamp(a * 0.15, -8, 48) - clamp(a * 0.15 - 20, 0, 28) ** 2 / 56;
   if (a < 40) return low;
   let ridge = 0;
   for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
   const open = clamp(0.78 + 1.75 * n(7), 0.10, 1.5), valley = open + (Math.max(open, 1) - open) * by;
-  return low + smooth(40, 1700, a) * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley;
+  const t = clamp((a - 40) / 1660, 0, 1), even = t * t * (3 - 2 * t), rise = even + 0.4 * by * (1 - (1 - t) ** 3 - even);
+  const h = low + rise * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley, over = h / d - 0.175;
+  if (over <= 0) return h;
+  const room = 0.06 + 0.10 * smooth(1.05, 1.45, valley);
+  return d * (0.175 + room * (1 - Math.exp(-over / room)));
 }
 
 // ---- the cards ----
@@ -107,24 +126,25 @@ function lanes(noise) {
         // Thick on the slopes, thinner on the meadows by the water.
         // and gathered into stands with open ground between them.
         const stand = sampleNoise(noise, x / 14000, d / 21000 + 0.31);
-        if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.35 : 0)) continue;
+        if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.18 : 0)) continue;
         const birch = h < 14 && r() < 0.4;
         put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE),
           x, d, h - 0.6, (birch ? 9 : 12) + r() * 8, 0.66 + r() * 0.30, h < 30);
       }
     } },
     // A hamlet at the waterline every so often.
-    { len: 560, reach: 900, fill(x0, r, put, i) {
+    { len: 430, reach: 900, fill(x0, r, put, i) {
       if (r() < 0.25) return;
       const names = hamlet(i);
-      let x = x0 + 100 + r() * 280;
+      let x = x0 + 60 + r() * 220;
       for (const name of names) {
         x += 17 + r() * 16;
         const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 2.4 + r() * 4.6;
         let d = 170;
         while (d < 620 && ground(x, d) < up) d += 3;
         if (ground(x, d) < up) continue; // the mouth of a fjord
-        put(name, x, d, onWater ? -0.5 : ground(x, d) - 0.7, tall * (0.95 + r() * 0.1), 1, false, r() < 0.5);
+        if (onWater) while (d > 180 && ground(x, d) > -0.6) d -= 1.5; // its piles stand in the shallows
+        put(name, x, d, onWater ? -0.4 : ground(x, d) - 0.7, tall * (0.95 + r() * 0.1), 1, !onWater, r() < 0.5);
       }
     } },
     // Rocks standing out of the water, with a light or a pair of pines on them.
@@ -138,7 +158,8 @@ function lanes(noise) {
     { len: ARM, reach: 1500, fill(x0, r, put, i) {
       const a = arm(i), d = 620 + r() * 420, x = armMiddle(a, d) + (r() - 0.5) * a.wide * 0.9;
       if (ground(x, d) > -3) return;
-      put(pick(r, ['ship', 'lighthouse', 'ship', 'pineislet']), x, d, -0.4, r() < 0.5 ? 17 : 14, 1, false, r() < 0.5);
+      const light = r() < 0.55;
+      put(light ? 'lighthouse' : 'pineislet', x, d, -0.4, light ? 17 : 11, 1, false, r() < 0.5);
     } },
     // Birches on the near bank, in loose groups with open water between.
     { len: 70, reach: 60, fill(x0, r, put) {
@@ -188,7 +209,7 @@ export function stream(noise, x, r) {
     const nx = px - gx / g * 12, nd = pd - gd / g * 12, ny = Math.min(py - 0.1, h(nx, nd));
     long += 12;
     path.push([nx, ny, nd]);
-    if (ny < 0.5) return high / long > 0.5 && high > 1.15 * Math.abs(nx - x) && flat < long * 0.3 ? path : null;
+    if (ny < 0.5) return path[0][1] > 0.95 * Math.hypot(nx - x, nd - d) && Math.abs(nx - x) < 0.7 * path[0][1] && flat < long * 0.25 ? path : null;
   }
   return null;
 }
@@ -254,21 +275,22 @@ export function createScenery(route, noise, winter = false, solid = []) {
     }
   }
 
-  // Up to two streams to every stretch of line, laid out as triangles once.
+  // At most one stream to a stretch of line, laid out as triangles once.
   const REACH = 420;
   function streams(i) {
     let list = runs.get(i);
     if (list) return list;
     runs.set(i, list = []);
     const r = rng((Math.imul(i, 0x2c1b3c6d) ^ 0x77) >>> 0);
-    for (let tries = 0; tries < 5 && list.length < 2; tries++) {
+    for (let tries = 0; tries < 7 && list.length < 1; tries++) {
       const path = stream(noise, (i + r()) * REACH, r), body = 1.3 + r() * 2.2;
       if (!path) continue;
       const step = path.map(() => 0.65 + 0.7 * r()); // over ledges it spreads, in clefts it closes up
       const corners = path.map(([x, y, d], k) => {
         const a = path[Math.max(0, k - 1)], b = path[Math.min(path.length - 1, k + 1)], q = k / (path.length - 1);
         const across = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2;
-        return [x, y, d, across, k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.94 ? 1.6 : 0)) * (1 + d / 2600), Math.min(1, q * 8) * (q > 0.97 ? 0.7 : 1)];
+        return [x, y, d, across, k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.90 ? 14 * (q - 0.90) : 0)) * (1 + d / 2600),
+          Math.min(1, q * 8) * (0.30 + 0.70 * smooth(0.55, 1.25, (a[1] - b[1]) / Math.hypot(a[0] - b[0], a[2] - b[2]))) * (q > 0.90 ? 1 - 6 * (q - 0.90) : 1)];
       });
       list.push({ x: path[0][0], d: Math.min(...path.map((p) => p[2])), corners });
     }
@@ -352,7 +374,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
         add(at, -0.18 + bob, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, 0);
       }
     }
-    if (gulls) {
+    if (gulls > 0.01) { // 0 to 1: how plainly they show
       const len = 300, speed = 3.4, from = x - speed * clock;
       for (let i = Math.floor((from - 110) / len); i <= Math.floor((from + 110) / len); i++) {
         const r = rng((Math.imul(i, 0x85ebca6b) ^ 0x91) >>> 0);
@@ -360,8 +382,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
         const flock = 2 + Math.floor(r() * 4), mid = i * len + r() * len + speed * clock - x, high = 13 + r() * 13, d = 95 + r() * 40;
         for (let k = 0; k < flock; k++) {
           const a = r() * 6.28, b = r() * 6.28;
-          add(mid + (r() - 0.5) * 34 + 5 * Math.sin(clock * 0.31 + a), high + (r() - 0.5) * 9 + 1.6 * Math.sin(clock * 0.43 + b), d + k * 2, 1.5,
-            0, 0, 0, 0, 1.9, 1, 3, Math.sin(clock * (4.2 + r()) + a) * (0.45 + 0.55 * Math.sin(clock * 0.37 + b) ** 2));
+          add(mid + (r() - 0.5) * 34 + 5 * Math.sin(clock * 0.31 + a), high + (r() - 0.5) * 9 + 1.6 * Math.sin(clock * 0.43 + b), d + k * 2, 1.05,
+            0, 0, 0, 0, 1.35, gulls, 3, Math.sin(clock * (4.2 + r()) + a) * (0.45 + 0.55 * Math.sin(clock * 0.37 + b) ** 2));
         }
       }
     }

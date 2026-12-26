@@ -314,7 +314,7 @@ function createRenderer(gl, route, noise, art, winter) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  const octaves = new Float32Array(40), arms = new Float32Array(20);
+  const octaves = new Float32Array(40), arms = new Float32Array(28);
 
   // How hard it is snowing at this point of the line, 0 to 1: showers a few
   // minutes long with clear sky between, for the northern lights.
@@ -342,12 +342,14 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.bindBuffer(gl.ARRAY_BUFFER, falls.buf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.falls, 0, scenery.view.fallCorners * FALL_FLOATS);
     }
-    scenery.move(x, clock, mood.night < 0.4 && fall < 0.6);
+    const plain = (v) => Math.min(1, Math.max(0, v));
+    scenery.move(x, clock, plain((0.5 - mood.night) * 4) * plain((0.7 - fall) * 4));
     gl.bindBuffer(gl.ARRAY_BUFFER, movers.buf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.movers, 0, scenery.view.moverCount * CARD_FLOATS);
     armsNear(x).forEach((a, i) => arms.set([a.x - x, a.wide, a.long, a.turn], i * 4));
-    // Our own bank climbs with the train, so for it nothing changes.
-    const above = eye + lift(x);
+    // Our own bank climbs with the train, but not quite as far, so that it falls
+    // away enough to show the boats below.
+    const up = lift(x), above = eye + up, bank = eye + 0.4 + 0.05 * up;
     const shift = scenery.view.base - x;
     // Travel reaches the shaders only as a position within a repeating tile,
     // worked out here in double precision, so week two is as sharp as minute one.
@@ -397,7 +399,7 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.uniform3fv(u.uGain, [1.0, 0.98, 1.0]);
       for (const { name, from, count } of scenery.view.runs) {
         if (mirror && name.startsWith('near')) continue; // on our own bank, too close to be in the water
-        gl.uniform1f(u.uEye, (name.startsWith('near') ? eye : above) + sway);
+        gl.uniform1f(u.uEye, (name.startsWith('near') ? bank : above) + sway);
         gl.bindVertexArray(trees[name].vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
         for (const i of [0, 1]) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, STAND_FLOATS * 4, (from * STAND_FLOATS + i * 4) * 4);
@@ -444,7 +446,7 @@ function createRenderer(gl, route, noise, art, winter) {
     if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     {
       const u = use(prog.strips, false);
-      gl.uniform1f(u.uEye, eye + sway);
+      gl.uniform1f(u.uEye, bank + sway);
       unit(1, tex.grass); gl.uniform1i(u.uArt, 1);
       drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount);
     }
@@ -459,7 +461,7 @@ function createRenderer(gl, route, noise, art, winter) {
     }
     {
       const u = use(prog.ground, false);
-      gl.uniform1f(u.uEye, eye + sway); gl.uniform1f(u.uDrift, frac(x / 420));
+      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uDrift, frac(x / 420));
       gl.bindVertexArray(ground.vao); gl.drawArrays(gl.TRIANGLES, 0, ground.count);
     }
     backdrop(false);
