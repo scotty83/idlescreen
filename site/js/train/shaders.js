@@ -52,7 +52,8 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float a = p.y - 320.0 - 150.0 * s.x - 60.0 * b.x;
   vec2 da = vec2(0.0, 1.0) - 150.0 * s.yz - 60.0 * b.yz;
   float e = 1e9; vec2 de = vec2(0.0); // how far outside the nearest fjord
-  for (int i = 0; i < 5; i++) {
+  int mid = clamp(int(floor((p.x - uArm[2].x) / 2000.0 + 0.5)) + 2, 1, 3);
+  for (int i = mid - 1; i <= mid + 1; i++) {
     vec4 m = uArm[i];
     float at = p.y / 1100.0 + m.w, off = p.x - m.x - 0.10 * p.y * sin(at);
     float q = abs(off) - m.y * (1.0 - p.y / m.z);
@@ -187,20 +188,32 @@ void main() {
   float g1 = texture(uNoise, vec2(vP.x / 640.0 + uGrain.x, y / 830.0)).x, g2 = texture(uNoise, vec2(vP.x / 290.0 + uGrain.y, y / 520.0 + 0.4)).x;
   float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = n3.x, fine = n5.x;
   float flatness = 1.0 / sqrt(1.0 + dot(t.yz, t.yz) * 0.75);
-  vec3 rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
-  // Weather draws a bare wall down in streaks.
-  rock *= 1.0 + 0.62 * texture(uNoise, vec2((vP.x + 0.8 * d) / 1300.0 + uStreaks, y / 9000.0)).x * smoothstep(0.35, 0.8, length(t.yz));
-  rock *= 0.94 + 0.07 * sin(y * 0.055 + broad * 16.0 + fine * 9.0) + 0.55 * oct(8, vP.xy).x * (1.0 - smoothstep(1500.0, 5000.0, d)) + 0.20 * g2;
-  // The wood is a picture of crowns behind crowns, hung on the slope. The share
-  // of distance keeps it from drawing out into streaks where the ground is level.
-  // On a fjord's sides the slope runs across the view, and the picture with it.
-  float steep = length(t.yz) + 1e-4, side = smoothstep(0.55, 0.85, abs(t.y) / steep);
-  vec2 crowns = texture(uCanopy, vec2(vP.x / 320.0 + 2.0 * uGrain.x, -(y * 1.25 + d * 0.10) / 320.0)).rg;
-  crowns = mix(crowns, texture(uCanopy, vec2(d / 320.0, -(y * 1.25) / 320.0)).rg, side);
-  crowns = mix(vec2(0.36, 0.42), crowns, smoothstep(0.10, 0.26, steep)); // on the level stand real ones
-  vec3 wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
-  vec3 meadow = mix(vec3(0.27, 0.36, 0.16), vec3(0.42, 0.47, 0.23), clamp(0.5 + g1 + fine, 0.0, 1.0));
+  float steep = length(t.yz) + 1e-4;
   float trees = smoothstep(0.50, 0.70, flatness + 0.10 * broad) * (1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad));
+  // Each covering is worked out only where it shows. A read inside a branch
+  // cannot find its own size on the screen, so the sizes are taken out here.
+  vec2 px = dFdx(vP.xy), py = dFdy(vP.xy); float hx = dFdx(y), hy = dFdy(y);
+  vec3 rock = vec3(0.0), wood = vec3(0.0); vec2 crowns = vec2(0.36, 0.42);
+  if (trees < 0.99) {
+    rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
+    // Weather draws a bare wall down in streaks.
+    rock *= 1.0 + 0.62 * textureGrad(uNoise, vec2((vP.x + 0.8 * d) / 1300.0 + uStreaks, y / 9000.0), vec2((px.x + 0.8 * px.y) / 1300.0, hx / 9000.0), vec2((py.x + 0.8 * py.y) / 1300.0, hy / 9000.0)).x * smoothstep(0.35, 0.8, steep);
+    vec4 g = uOct[8];
+    float grit = d > 5000.0 ? 0.0 : textureGrad(uNoise, vec2(g.x * vP.x - g.y * d, g.y * vP.x + g.x * d) + g.zw, vec2(g.x * px.x - g.y * px.y, g.y * px.x + g.x * px.y), vec2(g.x * py.x - g.y * py.y, g.y * py.x + g.x * py.y)).x;
+    rock *= 0.94 + 0.07 * sin(y * 0.055 + broad * 16.0 + fine * 9.0) + 0.55 * grit * (1.0 - smoothstep(1500.0, 5000.0, d)) + 0.20 * g2;
+  }
+  if (trees > 0.01) {
+    // The wood is a picture of crowns behind crowns, hung on the slope. The share
+    // of distance keeps it from drawing out into streaks where the ground is level.
+    // On a fjord's sides the slope runs across the view, and the picture with it.
+    float side = smoothstep(0.55, 0.85, abs(t.y) / steep);
+    vec2 facing = vec2(0.0), along = vec2(0.0);
+    if (side < 0.99) facing = textureGrad(uCanopy, vec2(vP.x / 320.0 + 2.0 * uGrain.x, -(y * 1.25 + d * 0.10) / 320.0), vec2(px.x, -(hx * 1.25 + px.y * 0.10)) / 320.0, vec2(py.x, -(hy * 1.25 + py.y * 0.10)) / 320.0).rg;
+    if (side > 0.01) along = textureGrad(uCanopy, vec2(d / 320.0, -(y * 1.25) / 320.0), vec2(px.y, -hx * 1.25) / 320.0, vec2(py.y, -hy * 1.25) / 320.0).rg;
+    crowns = mix(crowns, mix(facing, along, side), smoothstep(0.10, 0.26, steep)); // on the level stand real ones
+    wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
+  }
+  vec3 meadow = mix(vec3(0.27, 0.36, 0.16), vec3(0.42, 0.47, 0.23), clamp(0.5 + g1 + fine, 0.0, 1.0));
   vec3 c = mix(rock, wood, trees);
   c = mix(c, meadow, (1.0 - smoothstep(6.0, 15.0, y + 12.0 * broad)) * smoothstep(0.7, 0.9, flatness));
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.9 * g2), c, smoothstep(0.7, 2.6, y + 2.2 * g1)); // wet stone at the waterline
@@ -215,9 +228,11 @@ void main() {
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
   c = air(c, d, y);
   // Scarves of mist lying along the walls.
-  float scarf = texture(uNoise, vec2(vP.x / 5200.0 + uMist, d / 9000.0 + y / 2600.0)).x;
   float bank = (y - 0.055 * d - 40.0 * n3.x) / (0.020 * d);
-  c = mix(c, uHaze, 0.46 * exp(-bank * bank) * smoothstep(0.0, 0.36, scarf) * smoothstep(700.0, 1700.0, d));
+  if (d > 700.0 && abs(bank) < 2.2) {
+    float scarf = textureLod(uNoise, vec2(vP.x / 5200.0 + uMist, d / 9000.0 + y / 2600.0), 0.0).x;
+    c = mix(c, uHaze, 0.46 * exp(-bank * bank) * smoothstep(0.0, 0.36, scarf) * smoothstep(700.0, 1700.0, d));
+  }
   o = vec4(c, 1.0);
 }`,
 };
