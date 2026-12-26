@@ -290,18 +290,20 @@ in vec4 vP; in vec2 vSlope; out vec4 o;
 uniform vec2 uGrain;
 void main() {
   float d = vP.y, y = vP.z;
-  if (y < -0.5) discard;
-  float fine = oct(8, vP.xy).x, broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
+  float fine = oct(8, vP.xy).x;
+  if (y < 0.1 + 1.4 * fine) discard; // the water's edge, never quite straight
+  float broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
   // Scrub and litter underfoot, drawn out in depth or the low angle would average it away.
   float tuft = texture(uNoise, vec2(3.0 * (vP.x / 290.0 + uGrain.y), d / 240.0 + 0.3)).x;
-  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.9 * tuft, 0.0, 1.0));
+  float blade = texture(uNoise, vec2(16.0 * (vP.x / 290.0 + uGrain.y), d / 38.0)).x;
+  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.9 * tuft + 1.1 * blade, 0.0, 1.0));
   vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine + 0.5 * tuft)); // needles on the ground
   c = mix(c, vec3(0.30, 0.38, 0.14), 1.0 - smoothstep(40.0, 52.0, d + 14.0 * fine)); // grass where the light gets in
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.4 * fine), c, smoothstep(0.4, 1.6, y + 2.0 * fine));
   c = mix(c, vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.10 * tuft), uSnow * smoothstep(0.2, 0.9, y + fine));
   vec3 n = normalize(vec3(-vSlope.x, 1.0, vSlope.y));
   float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
-  c *= uAmb * 0.92 + uSun * 0.52 * lit * shade;
+  c *= (uAmb * 0.92 + uSun * 0.52 * lit * shade) * (1.0 + (0.55 - 0.40 * uSnow) * blade);
   o = vec4(air(c, d, 60.0), 1.0);
 }`,
 };

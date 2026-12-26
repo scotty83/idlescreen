@@ -493,9 +493,38 @@ describe('the woods', () => {
     s.update(arm(i).x);
     expect(s.view.woodCorners).toBe(0);
   });
+
+  it('list the trees close by in turns of distance, so what is hidden is never drawn first', () => {
+    const { x } = wood([...Array(50).keys()].find((k) => wood(k)));
+    const s = createScenery('norway', buildNoise(), false, ['near-mid1', 'near-mid2', 'near-mid3', 'near-spruce1', 'near-spruce2', 'near-pine1']);
+    s.update(x);
+    const ends = s.view.runs.map(({ from, count }) => [from, from + count - 1].map((k) => s.view.stands[k * STAND_FLOATS + 2]));
+    for (const [first, last] of ends) if (last < 84) expect(last - first).toBeLessThan(13);
+    let next = 0; // and none is lost or listed twice
+    for (const r of [...s.view.runs].sort((a, b) => a.from - b.from)) { expect(r.from).toBe(next); next += r.count; }
+    for (let i = 1; i < ends.length; i++) expect(ends[i][0]).toBeGreaterThanOrEqual(ends[i - 1][0]);
+  });
 });
 
 describe('the ships', () => {
+  it('never show a funnel over the brow of a wood', () => {
+    const noise = buildNoise(), s = createScenery('norway', noise);
+    let hidden = 0;
+    for (let k = 0; k < 40; k++) {
+      const m = wood(k);
+      if (!m) continue;
+      for (let clock = 0; clock < 900; clock += 45) {
+        s.move(m.x, clock, 0);
+        for (let i = 0; i < s.view.moverCount; i++) {
+          const [at, y, d, h] = s.view.movers.slice(i * CARD_FLOATS, i * CARD_FLOATS + 4), wide = s.view.movers[i * CARD_FLOATS + 8];
+          const brow = Math.min(...[-0.5, 0, 0.5].map((o) => woodHeight(noise, m.x + (at + o * wide) * 98 / d, 98)));
+          if (brow > 9.6) { hidden++; expect(y + h).toBeLessThan(0.1); }
+        }
+      }
+    }
+    expect(hidden).toBe(0);
+  });
+
   it('are passed within a minute, whichever way they are going', () => {
     for (const winter of [false, true]) {
       const s = createScenery('norway', buildNoise(), winter), since = new Map();

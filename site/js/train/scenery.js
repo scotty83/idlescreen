@@ -57,7 +57,7 @@ export const lift = (x) => 18 * (1 - armsNear(x).reduce((p, a) => p * smooth(250
 // Where one lies between fjord `i` and the next, or null.
 export function wood(i) {
   const r = rng((Math.imul(i, 0x1b873593) ^ 0x3c1f) >>> 0), a = arm(i).x, b = arm(i + 1).x;
-  const half = Math.min((b - a) / 2 - 460, 260 + r() * 260);
+  const half = Math.min((b - a) / 2 - 485, 260 + r() * 260);
   return r() < 0.22 || half < 190 ? null : { x: (a + b) / 2, half };
 }
 let woodsAt = null, near = null;
@@ -68,7 +68,7 @@ export function wooded(x, d) {
   const k = Math.floor(x / ARM);
   if (k !== woodsAt) { woodsAt = k; near = [k - 2, k - 1, k, k + 1].map(wood).filter(Boolean); }
   let w = 0;
-  for (const m of near) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60));
+  for (const m of near) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60 + 15 * Math.sin(d / 9 + m.x) + 8 * Math.sin(d / 4.3 + 2 * m.x)));
   return w;
 }
 export function woodHeight(noise, x, d) {
@@ -210,13 +210,13 @@ function lanes(noise, sprites) {
       for (let n = 0; n < 40; n++) { // none past the brow, where they would only be hidden
         const x = x0 + r() * 30, d = 43 + r() * 70, y = woodHeight(noise, x, d), birch = r() < 0.16;
         const stand = sampleNoise(noise, x / 9000, d / 9000 + 0.13);
-        if (y < 1.2 || r() < 0.22 - stand * 2.2) continue;
+        if (y < 1.2 || r() < Math.max(0.28, 0.22 - stand * 2.2)) continue;
         // Open ground before the cabins, whichever stretch they fall in.
         const c = Math.round(x0 / 30 / 9) * 270 + 15;
         if (Math.abs(x - c) < 13 + (76 - d) * 0.35 && d < 80) continue;
         const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
         if (d < 75) feet.push([x, d]);
-        put(d < 56 && r() < 0.25 ? 'nearspruce' : d < 80 && kind.startsWith('spruce') ? pick(r, ['near-mid1', 'near-mid2', 'near-mid3']) : `near-${kind}`,
+        put(d < 56 && r() < 0.12 ? 'nearspruce' : d < 80 && kind.startsWith('spruce') ? pick(r, ['near-mid1', 'near-mid2', 'near-mid3']) : `near-${kind}`,
           x, d, y - 0.4, (birch ? 8 : 9) + r() * 9, 0.66 + r() * 0.32, true);
       }
       for (let n = 0; n < 9; n++) { // undergrowth, mostly about the feet of the trees
@@ -288,6 +288,7 @@ export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, k
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
 const MAX_STANDS = 1500;
+const BANDS = [48, 55, 63, 72, 84, 100, 160, Infinity];
 export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, spare | tint, spare
 const MAX_CARDS = 1400;
 const MAX_STRIPS = 220;
@@ -436,13 +437,19 @@ export function createScenery(route, noise, winter = false, solid = []) {
     let n = 0;
     view.runs = [];
     for (const [name, list] of byKind) {
-      const from = n;
+      let from = n, band = 0;
       list.sort((a, b) => a.d - b.d); // nearest first: what it hides is never shaded
       for (const c of list) {
         if (n >= MAX_STANDS) break;
+        // Those close by cover the most, so they take turns by distance, kind after kind.
+        if (c.d > BANDS[band]) {
+          if (n > from) view.runs.push({ name, from, count: n - from, d: stands[from * STAND_FLOATS + 2] });
+          from = n;
+          while (c.d > BANDS[band]) band++;
+        }
         stands.set([c.x - view.base, c.y, c.d, c.h, Math.cos(c.turn), Math.sin(c.turn), c.shade, c.hue], n++ * STAND_FLOATS);
       }
-      if (n > from) view.runs.push({ name, from, count: n - from, d: list[0].d });
+      if (n > from) view.runs.push({ name, from, count: n - from, d: stands[from * STAND_FLOATS + 2] });
     }
     view.runs.sort((a, b) => a.d - b.d);
     writeStrips(x);
@@ -466,9 +473,13 @@ export function createScenery(route, noise, winter = false, solid = []) {
         if (r() < 0.2) continue;
         const name = crafts[((i % crafts.length) + crafts.length) % crafts.length], [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
         const at = i * len + r() * (len - (crafts.length > 1 ? 60 : APART)) + speed * clock - x, bob = 0.05 * Math.sin(clock * 1.1 + i * 2);
+        // Where the brow of a wood hides the water, no funnel shows above it: she
+        // goes down behind as the ground comes up.
+        const under = Math.min(...[-0.5, 0, 0.5].map((k) => smooth(7.5, 9.6, woodHeight(noise, x + (at + k * wide) * 98 / d, 98))));
+        if (under === 1) continue;
         const right = speed > 0; // they are painted heading left
-        add(at - Math.sign(speed) * wide * 0.75, 0, d, 0.55 + Math.abs(speed) * 0.06, 0, 0, 0, 0, wide * 2.3, right ? 1 : -1, 4, 0);
-        add(at, -0.18 + bob, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, 0);
+        if (!under) add(at - Math.sign(speed) * wide * 0.75, 0, d, 0.55 + Math.abs(speed) * 0.06, 0, 0, 0, 0, wide * 2.3, right ? 1 : -1, 4, 0);
+        add(at, -0.18 + bob - h * under, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, 0);
       }
     }
     if (gulls > 0.01) { // 0 to 1: how plainly they show
