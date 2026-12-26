@@ -159,7 +159,7 @@ function lanes(noise, sprites) {
     } },
     // Rocks standing out of the water, with a light or a pair of pines on them.
     { len: 760, reach: 230, fill(x0, r, put) {
-      const x = x0 + r() * 700, d = 208 + r() * 8;
+      const x = x0 + r() * 460, d = 208 + r() * 8;
       if (r() < 0.45 || ground(x, d) > -1.5) return;
       const light = r() < 0.45 && armsAt(Math.floor(x / ARM)).every((a) => Math.abs(a.x - x) > 600); // a fjord may have its own
       put(light ? 'lighthouse' : 'pineislet', x, d, -0.4, light ? 17 : 8 + r() * 3, 1, false, r() < 0.5);

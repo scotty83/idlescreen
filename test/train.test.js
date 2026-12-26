@@ -442,3 +442,21 @@ describe('the boats', () => {
     expect(most).toBeGreaterThan(1); // there was company to compare
   });
 });
+
+describe('patterns on the land', () => {
+  // The shader sees x from the train; the engine adds the travel back as a
+  // fraction of a tile. Unless the two sizes agree the pattern slides over the
+  // ground, and unless it wraps on a whole tile it jumps.
+  it('stay where they are as the train goes by', async () => {
+    const { readFileSync } = await import('node:fs');
+    const read = (f) => readFileSync(`site/js/train/${f}.js`, 'utf8');
+    const engine = read('engine'), uses = [...read('shaders').matchAll(/vP\.x \/ ([\d.]+) \+ (?:([\d.]+) \* )?(uStreaks|uMist|uDrift)/g)];
+    expect(new Set(uses.map((u) => u[3])).size).toBe(3);
+    for (const [, tile, times = 1, name] of uses) {
+      const [, scale = 1, travel] = engine.match(new RegExp(`u\\.${name}, (?:(\\d+) \\* )?frac\\(x / (\\d+)`));
+      const wraps = times * scale;
+      expect(Number.isInteger(wraps), name).toBe(true);
+      expect(wraps / travel, name).toBeCloseTo(1 / tile, 12);
+    }
+  });
+});

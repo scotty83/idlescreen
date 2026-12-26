@@ -236,7 +236,7 @@ void main() {
   vec3 meadow = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * broad + 0.8 * fine + 0.9 * n4.x, 0.0, 1.0));
   vec3 c = mix(rock, wood, trees);
   c = mix(c, meadow, (1.0 - smoothstep(5.0, 12.0, y + 26.0 * broad + 9.0 * n4.x)) * smoothstep(0.7, 0.9, flatness));
-  c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.9 * g2), c, smoothstep(0.5, 2.8, y + 2.2 * g1 + 5.0 * n4.x + 3.0 * fine)); // wet stone at the waterline
+  c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.45 * fine + 0.35 * n4.x), c, smoothstep(0.5, 2.8, y + 5.0 * n4.x + 3.0 * fine)); // wet stone at the waterline
   float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.62, 0.80, flatness + 0.30 * fine + 0.12 * broad);
   c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
   // Winter: open ground white, the forest dark under a broken cover.
@@ -250,8 +250,8 @@ void main() {
   // Scarves of mist lying along the walls.
   float bank = (y - 0.055 * d - 25.0 * n3.x) / (0.030 * d);
   if (d > 700.0 && abs(bank) < 2.2) {
-    float scarf = textureLod(uNoise, vec2(vP.x / 18000.0 + uMist, d / 18000.0), 0.0).x;
-    c = mix(c, uHaze, 0.38 * exp(-bank * bank) * smoothstep(0.0, 0.36, scarf) * smoothstep(700.0, 1700.0, d));
+    float scarf = textureLod(uNoise, vec2(vP.x / 36000.0 + uMist, d / 90000.0), 0.0).x;
+    c = mix(c, uHaze, 0.34 * exp(-bank * bank) * smoothstep(-0.20, 0.40, scarf) * smoothstep(700.0, 1700.0, d));
   }
   o = vec4(c, 1.0);
 }`,

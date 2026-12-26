@@ -384,7 +384,7 @@ function createRenderer(gl, route, noise, art, winter) {
       unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
       gl.bindSampler(0, flatNoise);
       gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
-      gl.uniform1f(u.uStreaks, 2 * frac(x / 2600)); gl.uniform1f(u.uMist, frac(x / 5200 + clock / 1900));
+      gl.uniform1f(u.uStreaks, 2 * frac(x / 2600)); gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
       const { vao: grid, count } = mirror ? landSeen : land;
       gl.bindVertexArray(grid);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
