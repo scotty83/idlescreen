@@ -349,6 +349,49 @@ void main() {
 }`,
 };
 
+// The painted forest lies on the slope, and would end in a bare curve against
+// the sky. Small spruces stand wherever a wooded hill turns away from the
+// window, found here from the land itself; everywhere else they have no size.
+export const SPIRES = {
+  vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
+layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
+uniform float uAlong;
+out vec4 vS; out vec4 vP;
+void main() {
+  float col = mod(floor((aGrid.x * aGrid.z - mod(uAlong, aGrid.z) + uAlong) / aGrid.z + 0.5), 3072.0 / aGrid.z);
+  vec2 key = vec2(col, floor(aGrid.y));
+  float r1 = fract(sin(dot(key, vec2(12.9898, 78.233))) * 4375.85), r2 = fract(r1 * 91.7), r3 = fract(r1 * 737.3);
+  vec2 p = vec2((aGrid.x + r2 - 0.5) * aGrid.z - mod(uAlong, aGrid.z), aGrid.y * (1.0 + 0.032 * (r3 - 0.5)));
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0);
+  if (abs(p.x) > p.y / uProj.x * 1.02 + 8.0) return;
+  vec3 land = terrain(p);
+  float broad = oct(3, p).x;
+  // How the ground runs along the line of sight, against the line of sight itself: level with it at the crest.
+  float turn = land.z + p.x / p.y * land.y - (land.x - uEye) / p.y;
+  float on = smoothstep(-0.42, -0.24, turn) * (1.0 - smoothstep(0.02, 0.08, turn)); // they rise and sink as the hill turns
+  on *= smoothstep(0.50, 0.66, 1.0 / sqrt(1.0 + dot(land.yz, land.yz) * 0.75) + 0.10 * broad) * (1.0 - smoothstep(210.0, 330.0, land.x + 160.0 * broad)) * smoothstep(8.0, 16.0, land.x);
+  if (on < 0.05) return;
+  float tall = (9.0 + 8.0 * r1) * on;
+  vec2 q = gl_VertexID == 0 ? vec2(-1.0, 0.0) : gl_VertexID == 1 ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vS = vec4(q, r2, on);
+  vP = vec4(p.y, land.x + q.y * tall, 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(normalize(vec3(-land.y, 1.0, land.z)), uDir)), 0.0);
+  gl_Position = place(p.x + q.x * tall * 0.24, land.x - 0.8 + q.y * tall, p.y);
+}`,
+  frag: `${HEAD}${AIR}
+in vec4 vS; in vec4 vP; out vec4 o;
+void main() {
+  float up = vS.y, tier = fract(up * 4.0 + vS.z * 7.0 + 0.7 * abs(vS.x)), px = fwidth(vS.x);
+  float edge = (1.0 - up) * (0.62 + 0.38 * (1.0 - tier)) - abs(vS.x); // boughs in tiers, drooping at the ends
+  float a = clamp(edge / max(px, 0.001) + 0.5, 0.0, 1.0);
+  if (a < 0.1) discard;
+  float light = clamp(0.20 + 0.35 * up + 0.30 * vS.z - 0.30 * tier - 0.25 * vS.x, 0.0, 1.0);
+  vec3 c = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), light); // as the painted ones
+  c = mix(c, vec3(0.68, 0.74, 0.84), uSnow * (0.22 + 0.40 * smoothstep(0.2, 0.9, 1.0 - tier) * vS.z + 0.25 * up));
+  c *= uAmb * 0.93 + uSun * vP.z * 0.80;
+  o = vec4(air(c, vP.x, vP.y), a);
+}`,
+};
+
 // Trees near enough to have a far side. Their edges are left to the
 // multisampling (alpha to coverage), so nothing needs sorting.
 export const TREES = {

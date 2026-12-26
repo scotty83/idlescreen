@@ -188,7 +188,7 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter) {
   const { eye, horizon } = ROUTES[route];
-  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -224,6 +224,16 @@ function createRenderer(gl, route, noise, art, winter) {
       buffer(index, gl.ELEMENT_ARRAY_BUFFER);
     }) };
   };
+  // Where a spruce may stand on a hill's crest: rows out from the window, each
+  // spaced so its trees stay where they are as the train goes by.
+  const spires = (() => {
+    const at = [];
+    for (let d = 320; d < 3400; d *= 1.034) {
+      const gap = gridSpacing(2 * d * HALF_FOV * 1.04 / 330), half = Math.ceil(d * HALF_FOV * 1.04 / gap) + 1;
+      for (let c = -half; c <= half; c++) at.push(c, d, gap);
+    }
+    return { count: at.length / 3, vao: vao(() => { buffer(new Float32Array(at)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1); }) };
+  })();
   const land = slopes(380, 150), landSeen = slopes(220, 80); // ripples hide the difference
   const ground = flat([[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
@@ -486,6 +496,13 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uDrift, frac(x / 420));
       gl.bindVertexArray(ground.vao); gl.drawArrays(gl.TRIANGLES, 0, ground.count);
     }
+    if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    {
+      const u = use(prog.spires, false);
+      gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
+      gl.bindVertexArray(spires.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, spires.count);
+    }
+    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     backdrop(false);
     sky(false);
     standing(false);
