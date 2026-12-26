@@ -1459,12 +1459,13 @@ async function openSsPreview(source) {
       // and says how the board is coping. It stops itself once the preview is
       // taken off the page, however that happens.
       ov.innerHTML = hint;
-      const { createTrain } = await import('../train/engine.js');
+      const [{ createTrain }, { nextCabin, lastCabin, rememberCabin }] = await Promise.all([import('../train/engine.js'), import('../train/cabins.js')]);
       if (!ov.isConnected) return;
       const view = await createTrain(ov, {
-        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, light: state.cfg.screensaver.light, snow: state.cfg.screensaver.snow, tour: 0, readout: true, front: true,
+        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, light: state.cfg.screensaver.light, snow: state.cfg.screensaver.snow, tour: 0, readout: true, front: true, cabin: nextCabin(lastCabin()),
         onFail: () => { ov.innerHTML = '<div class="ss-preview__hint">This board could not keep the train window running. Tap to close.</div>'; },
       });
+      if (view) rememberCabin(view.cabin);
       if (!view && ov.isConnected) ov.innerHTML = '<div class="ss-preview__hint">This board cannot show the train window. It would show the Art slideshow instead. Tap to close.</div>';
     } else if (source === 'art') {
       const man = await fetchJSON('data/art-manifest.json');

@@ -12,7 +12,9 @@ import { createScenery, hamlet, wood, wooded, woodHeight, arm, armMiddle, lift, 
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
 import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
-import { ATLAS, GLASS } from '../site/js/train/atlas.js';
+import { existsSync } from 'node:fs';
+import { ATLAS } from '../site/js/train/atlas.js';
+import { CABINS, nextCabin } from '../site/js/train/cabins.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
 
@@ -21,7 +23,11 @@ vi.mock('../site/js/train/engine.js', () => ({
   createTrain: vi.fn(async (host, opts) => {
     if (engine.hold) await engine.hold;
     if (engine.refuse) return null;
-    const view = { opts, live: true, stop: () => { view.live = false; } };
+    const view = {
+      opts, live: true, cabin: opts.cabin, el: document.createElement('div'), tapped: [],
+      stop: () => { view.live = false; }, tap: (t) => view.tapped.push(t),
+      fetchCabin: async (id) => (engine.missing ? null : { id }), sit: (seat) => { view.cabin = seat.id; },
+    };
     engine.views.push(view);
     return view;
   }),
@@ -125,11 +131,23 @@ describe('the scenery', () => {
     }
   });
 
-  it('every picture sits inside its sheet, and the glass inside the plate', () => {
+  it('every picture sits inside its sheet', () => {
     for (const sheet of Object.values(ATLAS)) for (const [x, y, w, h] of Object.values(sheet)) {
       expect(x >= 0 && y >= 0 && x + w <= 1 && y + h <= 1).toBe(true);
     }
-    expect(GLASS[0] < GLASS[2] && GLASS[1] < GLASS[3]).toBe(true);
+  });
+
+  it('every cabin has its pictures at both sizes, and its window and lamps on the plate', () => {
+    for (const [id, { glass, boxes, lamps }] of Object.entries(CABINS)) {
+      for (const n of ['day', 'night', 'lit-wall', 'lit-table', 'off-wall', 'off-table']) for (const size of ['', '-4k']) {
+        expect(existsSync(`site/assets/train/cabin-${id}-${n}${size}.webp`), `${id} ${n}${size}`).toBe(true);
+      }
+      expect(0 < glass[0] && glass[0] < glass[2] && glass[2] < 1 && 0 < glass[1] && glass[1] < glass[3] && glass[3] < 1).toBe(true);
+      lamps.forEach(([x, y], i) => {
+        const [x0, y0, x1, y1] = boxes[i < 2 ? 'wall' : 'table'];
+        expect(x > x0 && x < x1 && y > y0 && y < y1).toBe(true);
+      });
+    }
   });
 });
 
@@ -307,7 +325,9 @@ describe('as a screensaver', () => {
   beforeEach(async () => {
     await import('../site/js/train/engine.js');
     vi.useFakeTimers();
-    Object.assign(engine, { views: [], refuse: false, hold: null });
+    Object.assign(engine, { views: [], refuse: false, hold: null, missing: false });
+    const kept = new Map();
+    vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) });
     vi.stubGlobal('Image', class { set src(v) { queueMicrotask(() => this.onload?.()); } });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     document.body.innerHTML = '<section id="grid"></section><section id="ambient" hidden><div id="backdrop" hidden></div><div id="slideshow"></div><div id="clockface" hidden></div><div id="strip"></div></section>';
@@ -365,6 +385,50 @@ describe('as a screensaver', () => {
     await flush();
     expect(shownSource()).toBe('art');
     expect(document.querySelector('#slideshow').hidden).toBe(false);
+  });
+
+  const swipe = (dx) => {
+    const at = (type, x) => document.querySelector('#ambient').dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { clientX: x, clientY: 300, pointerId: 1, isPrimary: true }));
+    at('pointerdown', 800); at('pointerup', 800 + dx);
+  };
+
+  it('opens in the next cabin each time it starts, round and round', async () => {
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      setMode('ambient', TRAIN); await flush();
+      seen.push(engine.views.at(-1).cabin);
+      setMode('dashboard', TRAIN);
+    }
+    expect(seen).toEqual(['birch', 'dining', 'heritage', 'birch']);
+    expect(nextCabin('a cabin since retired')).toBe('birch');
+  });
+
+  it('changes cabin on a swipe, two for two, and the next start carries on from there', async () => {
+    setMode('ambient', TRAIN); await flush();
+    const [view] = engine.views;
+    swipe(-300); await vi.advanceTimersByTimeAsync(1200);
+    expect(view.cabin).toBe('dining');
+    swipe(300); await vi.advanceTimersByTimeAsync(1200);
+    expect(view.cabin).toBe('birch');
+    swipe(-300); swipe(-300); await vi.advanceTimersByTimeAsync(1200);
+    expect(view.cabin).toBe('heritage');
+    engine.missing = true;
+    swipe(-300); await vi.advanceTimersByTimeAsync(1200);
+    expect(view.cabin).toBe('heritage'); // stays seated, and lit
+    expect(view.el.style.opacity).toBe('');
+    engine.missing = false;
+    setMode('dashboard', TRAIN); setMode('ambient', TRAIN); await flush();
+    expect(engine.views.at(-1).cabin).toBe('birch');
+  });
+
+  it('hands a tap to the train, and only the train', async () => {
+    setMode('ambient', TRAIN); await flush();
+    const strip = document.querySelector('#strip');
+    strip.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(engine.views[0].tapped).toEqual([strip]);
+    setMode('ambient', CLOCK); await flush();
+    strip.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(engine.views[0].tapped).toHaveLength(1);
   });
 
   it('replaces the Big clock that covered a slow start', async () => {

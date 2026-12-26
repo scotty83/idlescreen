@@ -35,6 +35,7 @@
 
 import { CURATED_SOURCES, TRAIN_SOURCES, imageFit } from './config.js';
 import { ambientSource } from './modes.js';
+import { nextCabin, lastCabin, rememberCabin } from './train/cabins.js';
 import { createSlideshow, swipeFadeThrough, cancelSwipeFade, loadImageWithin } from './imageshow.js';
 import { startClockFace, CLOCK_SOURCES } from './clockfaces.js';
 import { attachGesture } from './gesture.js';
@@ -68,6 +69,7 @@ let showing = null;
 let slideshow = null;
 let clockface = null; // minute-tick clock screensaver engine (clockfaces.js)
 let train = null; // the live train window (train/engine.js), when that is the source
+let cabinAim = null; // the cabin a swipe is on its way to
 let cfgNow = null; // the config the last enter() ran with, for a restart between minute calls
 let clockSrc = null; // which face `clockface` paints, so a different one replaces it
 // Slideshow lifecycle generation, bumped whenever the board leaves ambient or
@@ -161,7 +163,7 @@ export function initScreensaver({ photos, backdrops, onShownChange } = {}) {
   const host = $('#ambient');
   if (host && host !== swipeHost) {
     swipeHost = host;
-    attachGesture(host, { onNext: () => step(1), onPrev: () => step(-1) });
+    attachGesture(host, { onNext: () => step(1), onPrev: () => step(-1), onTap: (e) => train?.tap?.(e.target) });
   }
 }
 
@@ -255,7 +257,8 @@ function dropSlideshow() {
 }
 
 function dropTrain() {
-  if (train) { train.stop(); train = null; }
+  if (train) { cancelSwipeFade(train.el); train.stop(); train = null; }
+  cabinAim = null;
 }
 
 function stopClock() {
@@ -344,6 +347,7 @@ async function startTrain(src, cfg, stale) {
     let view = null;
     view = await createTrain($('#ambient'), {
       route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, light: cfg.screensaver?.light, snow: cfg.screensaver?.snow, stale,
+      cabin: nextCabin(lastCabin()), touch: true, // a different cabin each time it starts
       onFail: () => {
         if (!view || train !== view) return;
         train = null;
@@ -367,6 +371,7 @@ function showTrain(src, view) {
   $('#slideshow').hidden = true;
   $('#clockface').hidden = true;
   train = view;
+  rememberCabin(view.cabin);
   setShowing(src);
 }
 
@@ -571,7 +576,22 @@ function stepBackdrop(dir) {
 // and dropped when the face goes up), so the swipe belongs to the backdrop.
 export function step(dir) {
   if (slideshow) { slideshow.step(dir); return; }
+  if (train) { stepCabin(dir); return; }
   stepBackdrop(dir);
+}
+
+// The next cabin of the train, or the one before. The aim moves at once, so two
+// quick swipes go two cabins along; one that will not load leaves us seated.
+function stepCabin(dir) {
+  const view = train, id = nextCabin(cabinAim ?? view.cabin, dir);
+  cabinAim = id;
+  swipeFadeThrough(view.el, view.fetchCabin(id), (seat) => {
+    if (train !== view) return;
+    cabinAim = null;
+    if (!seat) return;
+    view.sit(seat);
+    rememberCabin(id);
+  });
 }
 
 // Shows/hides the daily photo behind a clock face. body's .ss-backdrop class

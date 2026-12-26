@@ -1,7 +1,7 @@
 // The train window: a first class seat, and a country going by outside. The
-// cabin is one still picture with the glass cut out of it (the seat never moves
-// relative to the window, so drawing it live would buy nothing), laid over a
-// WebGL canvas exactly the size of the glass.
+// cabin is a still picture with the glass cut out of it (the seat never moves
+// relative to the window, so drawing it live would buy nothing; cabins.js),
+// laid over a WebGL canvas exactly the size of the glass.
 //
 // createTrain() answers once a first frame is on the canvas, or null when this
 // board cannot show it, and the caller puts up something else. Whoever creates
@@ -9,7 +9,8 @@
 // its host leaves the page, because the settings preview is closed by
 // removing it (a tap, or Escape) from places that know nothing of a GPU.
 
-import { GLASS, PLATE_ASPECT } from './atlas.js';
+import { PLATE_ASPECT } from './atlas.js';
+import { CABINS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift } from './scenery.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
@@ -549,34 +550,54 @@ function createGpuClock(gl) {
 // (the settings preview), instead of following it.
 // `light` is the board's setting for it (TRAIN_LIGHTS in config.js).
 // `from` is where along the line to start, in metres.
+// `cabin` is which one to sit in (cabins.js); `touch` lets its lamps be tapped.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, light = 'cycle', tour = null, readout = false, front = false, from = null, snow = 'season', winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'birch', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
-  const cabin = (innerWidth || 1920) * (globalThis.devicePixelRatio || 1) > 2200 ? '-4k' : '';
+  const big = (innerWidth || 1920) * (globalThis.devicePixelRatio || 1) > 2200;
   const root = document.createElement('div');
   root.className = 'trainwin';
-  root.innerHTML = `<div class="trainwin__stage"><canvas class="trainwin__view"></canvas>
-    <img class="trainwin__cabin" alt="" src="${ART}cabin-day${cabin}.webp"><img class="trainwin__cabin trainwin__cabin--night" alt="" src="${ART}cabin-night${cabin}.webp"></div>
+  root.innerHTML = `<div class="trainwin__stage"><canvas class="trainwin__view"></canvas></div>
     ${readout ? '<div class="trainwin__readout"></div>' : ''}`;
   const canvas = root.querySelector('canvas');
-  const [day, night] = root.querySelectorAll('.trainwin__cabin');
-  canvas.style.left = `${(GLASS[0] - 0.003) * 100}%`;
-  canvas.style.top = `${(GLASS[1] - 0.005) * 100}%`;
-  canvas.style.width = `${(GLASS[2] - GLASS[0] + 0.006) * 100}%`;
-  canvas.style.height = `${(GLASS[3] - GLASS[1] + 0.01) * 100}%`;
-
   // The stage covers the screen at the plate's own shape, centred. Worked out
   // here rather than with container units, which the oldest boards lack.
   const stage = root.querySelector('.trainwin__stage');
-  let glass = [1716, 720];
+  let glass = [1716, 720], seat = null;
+  const on = { wall: true, table: true }; // the lamps: lit each time one sits down
   function fit() {
     const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
     const wide = Math.max(w, h * PLATE_ASPECT), tall = wide / PLATE_ASPECT;
     stage.style.cssText = `width:${wide}px;height:${tall}px;left:${(w - wide) / 2}px;top:${(h - tall) / 2}px`;
-    glass = [wide * (GLASS[2] - GLASS[0] + 0.006), tall * (GLASS[3] - GLASS[1] + 0.01)];
+    const [left, top, right, bottom] = seat.glass, across = right - left + 0.006, down = bottom - top + 0.01;
+    canvas.style.left = `${(left - 0.003) * 100}%`;
+    canvas.style.top = `${(top - 0.005) * 100}%`;
+    canvas.style.width = `${across * 100}%`;
+    canvas.style.height = `${down * 100}%`;
+    glass = [wide * across, tall * down];
+  }
+
+  // Take a seat in a cabin already loaded, in place of the one there now.
+  function sit(next) {
+    seat = next;
+    view.cabin = seat.id;
+    const switches = !touch ? [] : seat.switches.map(({ lamp, x, y }) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `trainwin__lamp trainwin__lamp--${lamp}`;
+      b.dataset.lamp = lamp;
+      b.style.left = `${x * 100}%`; b.style.top = `${y * 100}%`;
+      b.setAttribute('aria-label', lamp === 'wall' ? 'Wall lights' : 'Table lamp');
+      b.setAttribute('aria-pressed', String(on[lamp]));
+      return b;
+    });
+    stage.replaceChildren(canvas, ...seat.plates, ...switches);
+    seat.step(Infinity); // a lamp may have been switched while this one loaded
+    shaded = null; moodAsOf = -1e9;
+    fit();
   }
 
   let gl = null, name = '';
@@ -608,17 +629,19 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   // motion, has no next frame to notice in.
   const watch = new MutationObserver(() => { if (!host.isConnected) stop(); });
   watch.observe(document.body, { childList: true });
-  const view = { stop, front, resume: () => {}, stats: () => null, el: root };
+  const view = { stop, front, cabin, resume: () => {}, stats: () => null, el: root };
   const gone = () => dead || stale() || !host.isConnected;
 
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
     const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy' };
-    const art = Object.fromEntries(await Promise.all([
+    const [first, ...pictures] = await Promise.all([
+      loadCabin(cabin in CABINS ? cabin : 'birch', picture, big, on),
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
-      ...[...root.querySelectorAll('img')].map(async (img) => ['', await decoded(img)]),
-    ]));
+    ]);
+    const art = Object.fromEntries(pictures);
+    seat = first;
     // Asked again: another view may have lost its context during the wait.
     if (gone() || blocked || Date.now() < calmAt) { stop(); return null; }
     // Only now, with nothing left to wait for: someone leaving while the
@@ -648,14 +671,14 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   }
 
   host.insertBefore(root, before);
-  fit();
-  addEventListener('resize', fit);
   // Somewhere different each time, far enough along to be out of the way of
   // cell zero.
   // The preview is short, so it starts where a fjord, or a wood, is about to open.
   const spot = 10 + Math.floor(Math.random() * 200), woodland = Math.random() < 0.4 ? wood(spot) : null;
   let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : woodland ? woodland.x - woodland.half - 60 : arm(spot).x - 330);
   let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
+  sit(seat);
+  addEventListener('resize', fit);
 
   function relight(now) {
     if (tour !== null && light === 'cycle') {
@@ -670,11 +693,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const dark = Math.round((mood.night + mood.gold * 0.22) * 200) / 200;
     if (dark === shaded) return;
     shaded = dark;
-    night.style.opacity = String(dark);
-    // Each cabin is a picture the size of the screen for the browser to lay over
-    // every frame, on the same GPU: never one that cannot be seen.
-    night.style.visibility = dark === 0 ? 'hidden' : '';
-    day.style.visibility = dark === 1 ? 'hidden' : '';
+    seat.dim(dark);
   }
 
   function size() {
@@ -685,7 +704,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     x += dt * SPEED; clock += dt; toured += dt;
-    relight(now); size();
+    relight(now); size(); seat.step(dt);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, clearing by night.
     paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
@@ -727,6 +746,18 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     raf = requestAnimationFrame(tick);
   };
   view.setLight = (to = 'cycle') => { if (to !== light) { light = to; moodAsOf = -1e9; } };
+  // Another cabin, fetched and ready, or null if its pictures would not come;
+  // and the change of seat itself. Apart, so the caller can fade in between.
+  view.fetchCabin = (id) => loadCabin(id, picture, big, on).catch(() => null);
+  view.sit = (next) => { if (!dead) { sit(next); last = null; show(performance.now()); } };
+  // Switch whichever lamp was tapped, if one was.
+  view.tap = (target) => {
+    const lamp = target?.closest?.('.trainwin__lamp')?.dataset.lamp;
+    if (!lamp || dead) return;
+    on[lamp] = !on[lamp];
+    for (const b of stage.querySelectorAll(`[data-lamp=${lamp}]`)) b.setAttribute('aria-pressed', String(on[lamp]));
+    if (still) seat.step(Infinity);
+  };
   view.pause = () => cancelAnimationFrame(raf);
 
   if (!show(performance.now())) return null;

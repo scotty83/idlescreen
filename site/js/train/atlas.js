@@ -1,8 +1,6 @@
 // Where each picture sits in the scenery atlases (x, y, width, height as
-// fractions of the sheet), and the glass within the cabin plate (left, top,
-// right, bottom as fractions of the plate). Measured from the art when it was
-// cut out; re-cutting the art means replacing these numbers.
-export const GLASS = [0.11016, 0.08931, 0.89036, 0.72605];
+// fractions of the sheet), and the shape of a cabin plate. Measured from the
+// art when it was cut out; re-cutting the art means replacing these numbers.
 export const PLATE_ASPECT = 1.77696;
 export const ATLAS = {
   norway: {

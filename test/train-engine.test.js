@@ -24,7 +24,7 @@ function fakeGl(canvas) {
   });
 }
 
-let engine, frames;
+let engine, frames, drawn;
 const live = () => contexts.filter((g) => !g.lost).length;
 const beat = (now) => { const run = [...frames.values()]; frames.clear(); run.forEach((f) => f(now)); return run.length; };
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => { queueMicrotask(r); }); await new Promise((r) => { setTimeout(r, 0); }); };
@@ -37,7 +37,14 @@ beforeEach(async () => {
   vi.stubGlobal('cancelAnimationFrame', (i) => frames.delete(i));
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   HTMLImageElement.prototype.decode = async () => {};
-  HTMLCanvasElement.prototype.getContext = function () { const g = fakeGl(this); contexts.push(g); return g; };
+  drawn = [];
+  HTMLCanvasElement.prototype.getContext = function (kind) {
+    if (kind === '2d') {
+      const c = { canvas: this, globalAlpha: 1, drawImage: (img) => drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
+      return c;
+    }
+    const g = fakeGl(this); contexts.push(g); return g;
+  };
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.resetModules();
   engine = await import('../site/js/train/engine.js');
@@ -172,7 +179,7 @@ describe('a train view', () => {
   });
 
   it('a software renderer is turned away for good', async () => {
-    HTMLCanvasElement.prototype.getContext = function () { const g = fakeGl(this); contexts.push(g); return new Proxy(g, { get: (t, k) => (k === 'getParameter' ? () => 'llvmpipe' : t[k]) }); };
+    HTMLCanvasElement.prototype.getContext = function (kind) { if (kind === '2d') return { drawImage() {} }; const g = fakeGl(this); contexts.push(g); return new Proxy(g, { get: (t, k) => (k === 'getParameter' ? () => 'llvmpipe' : t[k]) }); };
     expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
     expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
     expect(contexts).toHaveLength(1);
@@ -193,5 +200,55 @@ describe('the light setting', () => {
       }
       expect(seen).toEqual({ cycle: 'Day', real: 'Night', night: 'Night' });
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('the cabin', () => {
+  const lamps = (v) => [...v.el.querySelectorAll('.trainwin__lamp')];
+  const last = (night) => { const all = drawn.filter((d) => d.night === night); return all.slice(all.findLastIndex((d) => /-(day|night)$/.test(d.name))); };
+
+  it('puts both wall lights on one switch, and leaves the table lamp its own', async () => {
+    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night' });
+    expect(v.cabin).toBe('dining');
+    const [left, right, table] = lamps(v);
+    expect(last(true).map((d) => d.name)).toEqual(['dining-night', 'dining-lit-wall', 'dining-lit-table']);
+    v.tap(left);
+    for (let t = 0; t < 60; t++) beat(t * 16);
+    expect([left, right, table].map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']);
+    expect(last(true).map((d) => d.name)).toEqual(['dining-night', 'dining-lit-table']);
+    v.tap(right); v.tap(table);
+    for (let t = 60; t < 120; t++) beat(t * 16);
+    expect([left, right, table].map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
+    expect(last(true).map((d) => d.name)).toEqual(['dining-night', 'dining-lit-wall']);
+    // Once a lamp has settled the plates are left alone.
+    const n = drawn.length;
+    for (let t = 120; t < 180; t++) beat(t * 16);
+    expect(drawn.length).toBe(n);
+    v.tap(v.el); v.tap(null); // the window itself is no lamp
+    beat(3000);
+    expect(drawn.length).toBe(n);
+    v.stop();
+  });
+
+  it('keeps the lamps as they were when the cabin changes, and stays put when one will not load', async () => {
+    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'birch', touch: true, light: 'night' });
+    v.tap(lamps(v)[2]);
+    const next = await v.fetchCabin('heritage');
+    v.sit(next);
+    expect(v.cabin).toBe('heritage');
+    expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(2);
+    expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
+    HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
+    expect(await v.fetchCabin('dining')).toBeNull();
+    v.stop();
+    v.sit(next); // a swipe that lands after the view has gone
+    expect(live()).toBe(0);
+  });
+
+  it('has no lamps to tap in the settings preview, where a tap closes it', async () => {
+    const v = await engine.createTrain(host(), { route: 'norway', front: true, tour: 0 });
+    expect(lamps(v)).toHaveLength(0);
+    v.stop();
   });
 });

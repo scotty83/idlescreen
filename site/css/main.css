@@ -823,6 +823,9 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
 .trainwin__view { position: absolute; display: block; }
 .trainwin__cabin { position: absolute; inset: 0; width: 100%; height: 100%; }
 .trainwin__cabin--night { opacity: 0; }
+/* A lamp to tap: nothing drawn, the lamp in the picture is the button. */
+.trainwin__lamp { position: absolute; transform: translate(-50%, -50%); width: 9%; height: 24%; padding: 0; border: 0; background: none; -webkit-tap-highlight-color: transparent; }
+.trainwin__lamp--table { width: 13%; height: 25%; }
 .trainwin__readout { position: absolute; top: 24px; right: 32px; padding: 8px 16px; border-radius: 8px; background: rgba(0, 0, 0, .65); color: var(--ink); font-size: 20px; font-variant-numeric: tabular-nums; white-space: pre; }
 .trainwin__readout:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .trainwin { transition: none; } }
