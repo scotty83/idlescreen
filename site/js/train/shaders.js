@@ -93,10 +93,11 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   // valleys let theirs through.
   float h = low + m * w * q, over = max(h / p.y - 0.175, 0.0), room = 0.06 + 0.10 * smoothstep(1.05, 1.45, v), ease = exp(-over / room);
   float sunk = over > 0.0 ? 0.175 + room * (1.0 - ease) + 0.04 * over - (0.175 + over) * (ease + 0.04) : 0.0;
+  float crest = 0.14 * (1.0 - ease); // under the ceiling the ridges still stand up
   if (over > 0.0) ease += 0.04; // and a little of every peak's own shape shows
  
-  gWall = 0.06 * by; gLow = ease * (dlow + m * w * 0.06 * dby) + vec2(0.0, sunk); gRise = ease * w * (dm * da + 0.4 * (m1 - m0) * dby); gWeigh = ease * m * w * 0.195;
-  return vec3(over > 0.0 ? p.y * (0.175 + room * (1.04 - ease) + 0.04 * over) : h, gLow + gWeigh * dr + gRise * q);
+  gWall = 0.06 * by; gLow = ease * (dlow + m * w * 0.06 * dby) + vec2(0.0, sunk); gRise = ease * w * (dm * da + 0.4 * (m1 - m0) * dby); gWeigh = ease * m * w * 0.195 + crest * p.y;
+  return vec3(over > 0.0 ? p.y * (0.175 + room * (1.04 - ease) + 0.04 * over + crest * (r - 0.72)) : h, gLow + gWeigh * dr + gRise * q);
 }`;
 
 export const SKY = {
@@ -232,7 +233,7 @@ void main() {
     crowns = mix(crowns, hung, smoothstep(0.10, 0.26, steep)); // on the level stand real ones
     wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
   }
-  vec3 meadow = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + g1 + 0.8 * fine + 0.9 * n4.x + 0.7 * g2, 0.0, 1.0));
+  vec3 meadow = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * broad + 0.8 * fine + 0.9 * n4.x, 0.0, 1.0));
   vec3 c = mix(rock, wood, trees);
   c = mix(c, meadow, (1.0 - smoothstep(5.0, 12.0, y + 26.0 * broad + 9.0 * n4.x)) * smoothstep(0.7, 0.9, flatness));
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.9 * g2), c, smoothstep(0.5, 2.8, y + 2.2 * g1 + 5.0 * n4.x + 3.0 * fine)); // wet stone at the waterline
@@ -247,10 +248,10 @@ void main() {
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
   c = air(c, d, y);
   // Scarves of mist lying along the walls.
-  float bank = (y - 0.055 * d - 40.0 * n3.x) / (0.020 * d);
+  float bank = (y - 0.055 * d - 25.0 * n3.x) / (0.030 * d);
   if (d > 700.0 && abs(bank) < 2.2) {
-    float scarf = textureLod(uNoise, vec2(vP.x / 5200.0 + uMist, d / 9000.0 + y / 2600.0), 0.0).x;
-    c = mix(c, uHaze, 0.46 * exp(-bank * bank) * smoothstep(0.0, 0.36, scarf) * smoothstep(700.0, 1700.0, d));
+    float scarf = textureLod(uNoise, vec2(vP.x / 18000.0 + uMist, d / 18000.0), 0.0).x;
+    c = mix(c, uHaze, 0.38 * exp(-bank * bank) * smoothstep(0.0, 0.36, scarf) * smoothstep(700.0, 1700.0, d));
   }
   o = vec4(c, 1.0);
 }`,
@@ -394,19 +395,20 @@ void main() {
   if (vW.z > 1.5) { // a shadow lying on the ground
     if (uMirror > 0.5) discard;
     vec2 q = (vW.xy - 0.5) * 2.0;
-    float a = 0.42 * (1.0 - smoothstep(0.1, 1.0, dot(q, q))) * clamp(uSun.x, 0.25, 1.0);
+    float a = 0.42 * (1.0 - smoothstep(0.1, 1.0, dot(q, q))) * clamp(uSun.x, 0.55, 1.0);
     o = vec4(vec3(0.05, 0.08, 0.11) * a, a);
     return;
   }
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
   vec4 t = textureGrad(uArt, vUv, gx * 0.76, gy * 0.76);
   if (t.a < 0.01) discard;
+  float foot = vHue == 0.0 ? 1.0 : smoothstep(0.0, 0.05, vM.w); // the ground laps at it; a hull stays sharp
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
   c *= 1.0 + vec3(0.11, 0.05, -0.05) * vHue * (1.0 - uSnow);
   float g = texture(uGlow, vUv).r;
   c = air(c, vM.x, vM.y);
   c = mix(c, vec3(1.0, 0.78, 0.42), g * uLit);
-  o = vec4(c * t.a, t.a);
+  o = vec4(c * t.a, t.a) * foot;
 }`,
 };
 

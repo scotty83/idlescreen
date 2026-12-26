@@ -83,7 +83,7 @@ export function landHeight(noise, x, d) {
   const h = low + rise * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley, over = h / d - 0.175;
   if (over <= 0) return h;
   const room = 0.06 + 0.10 * smooth(1.05, 1.45, valley);
-  return d * (0.175 + room * (1 - Math.exp(-over / room)) + 0.04 * over);
+  return d * (0.175 + room * (1 - Math.exp(-over / room)) + 0.04 * over + 0.14 * (1 - Math.exp(-over / room)) * (ridge - 0.72));
 }
 
 // ---- the cards ----
@@ -161,7 +161,7 @@ function lanes(noise, sprites) {
     { len: 760, reach: 230, fill(x0, r, put) {
       const x = x0 + r() * 700, d = 208 + r() * 8;
       if (r() < 0.45 || ground(x, d) > -1.5) return;
-      const light = r() < 0.45;
+      const light = r() < 0.45 && armsAt(Math.floor(x / ARM)).every((a) => Math.abs(a.x - x) > 600); // a fjord may have its own
       put(light ? 'lighthouse' : 'pineislet', x, d, -0.4, light ? 17 : 8 + r() * 3, 1, false, r() < 0.5);
     } },
     // And something out in the fjord to give it its size.
@@ -265,7 +265,9 @@ export function createScenery(route, noise, winter = false, solid = []) {
       const [u, v, w, th] = !sprites[name] ? [0, 0, 0, 0] : sprites[name];
       const wide = tree ? h * 0.8 : h * (w / th);
       // Something standing in the open throws a soft shadow away from the sun.
-      if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
+      // A building's lies before its door, where the ground meets the wall.
+      if (grounded && HOMES[name]) list.push({ x: x + wide * 0.05, d: d - 2, y: landHeight(noise, x, d - 2) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.3, shade: 1, kind: 2, hue: 0 });
+      else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }, i);
