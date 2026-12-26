@@ -92,9 +92,11 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   // Peaks crowd together under a soft ceiling, to leave the sky its room; a few
   // valleys let theirs through.
   float h = low + m * w * q, over = max(h / p.y - 0.175, 0.0), room = 0.06 + 0.10 * smoothstep(1.05, 1.45, v), ease = exp(-over / room);
-  float sunk = over > 0.0 ? 0.175 + room * (1.0 - ease) - (0.175 + over) * ease : 0.0;
+  float sunk = over > 0.0 ? 0.175 + room * (1.0 - ease) + 0.04 * over - (0.175 + over) * (ease + 0.04) : 0.0;
+  if (over > 0.0) ease += 0.04; // and a little of every peak's own shape shows
+ 
   gWall = 0.06 * by; gLow = ease * (dlow + m * w * 0.06 * dby) + vec2(0.0, sunk); gRise = ease * w * (dm * da + 0.4 * (m1 - m0) * dby); gWeigh = ease * m * w * 0.195;
-  return vec3(over > 0.0 ? p.y * (0.175 + room * (1.0 - ease)) : h, gLow + gWeigh * dr + gRise * q);
+  return vec3(over > 0.0 ? p.y * (0.175 + room * (1.04 - ease) + 0.04 * over) : h, gLow + gWeigh * dr + gRise * q);
 }`;
 
 export const SKY = {
@@ -167,18 +169,18 @@ export const LAND = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
 uniform float uAlong;
-out vec3 vP; out vec4 vA, vB, vC, vD;
+out vec4 vP; out vec4 vA, vB, vC, vD;
 void main() {
   // Everything slow to change is worked out here, at the corners: there are many
   // fewer of them than pixels.
   vec2 p = vec2(aGrid.x * aGrid.z - mod(uAlong, aGrid.z), aGrid.y);
   float h = terrain(p).x;
   vA = vec4(gOct[0], gWeigh); vB = vec4(gOct[1], oct(9, p).x); vC = vec4(gOct[2], gWall); vD = vec4(gLow, gRise);
-  vP = vec3(p, h);
+  vP = vec4(p, h, length(gLow + gRise * (0.02 + gWall)));
   gl_Position = place(p.x, h, p.y);
 }`,
   frag: `${HEAD}${NOISE}${AIR}
-in vec3 vP; in vec4 vA, vB, vC, vD; out vec4 o;
+in vec4 vP; in vec4 vA, vB, vC, vD; out vec4 o;
 uniform vec2 uGrain; uniform sampler2D uCanopy;
 uniform float uStreaks, uMist;
 void main() {
@@ -199,28 +201,34 @@ void main() {
   // Treetops, laid on the slope as it is seen rather than as it is walked.
   float g1 = texture(uNoise, vec2(vP.x / 640.0 + uGrain.x, y / 830.0)).x, g2 = texture(uNoise, vec2(vP.x / 290.0 + uGrain.y, y / 520.0 + 0.4)).x;
   float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = n3.x, fine = n5.x;
-  float flatness = 1.0 / sqrt(1.0 + dot(t.yz, t.yz) * 0.75);
-  float steep = length(t.yz) + 1e-4;
+  // Where two slopes meet at a corner of the land, averaging them reads as level
+  // ground: put back what that loses.
+  float steep = length(t.yz) + max(vP.w - length(vD.xy + vD.zw * (0.02 + vC.w)), 0.0) + 1e-4;
+  float flatness = 1.0 / sqrt(1.0 + steep * steep * 0.75);
   float trees = smoothstep(0.50, 0.70, flatness + 0.10 * broad) * (1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad));
   // Each covering is worked out only where it shows. A read inside a branch
   // cannot find its own size on the screen, so the sizes are taken out here.
-  vec2 px = dFdx(vP.xy), py = dFdy(vP.xy); float hx = dFdx(y), hy = dFdy(y), ax = dFdx(vP.x / d), ay = dFdy(vP.x / d);
+  vec2 px = dFdx(vP.xy), py = dFdy(vP.xy); float hx = dFdx(y), hy = dFdy(y), ax = dFdx(vP.x / d), ay = dFdy((y - uEye) / d);
   // Pictures on the slope are hung in thin sheets, one behind another, each at a
-  // single distance: laid on the ground itself, whatever stands in them leans.
-  float sheet = floor(log(d) * 13.0 + 0.9 * n4.x + 0.8 * g2), at = exp((sheet + 0.5) / 13.0), u = vP.x / d * at;
+  // single distance: laid on the ground itself, whatever stands in them leans,
+  // and smears wherever the ground is seen edge on.
+  float sheet = floor(log(d) * 13.0 + 0.9 * n4.x + 0.8 * g2), at = exp((sheet + 0.5) / 13.0), u = vP.x / d * at, v = (y - uEye) / d * at + uEye;
   vec3 rock = vec3(0.0), wood = vec3(0.0); vec2 crowns = vec2(0.36, 0.42);
   if (trees < 0.99) {
     rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
     // Weather draws a bare wall down in streaks, and it breaks along ledges.
-    float streak = textureGrad(uNoise, vec2(u / 1300.0 + uStreaks, y / 5200.0), vec2(ax * at / 1300.0, hx / 5200.0), vec2(ay * at / 1300.0, hy / 5200.0)).x;
+    float streak = textureGrad(uNoise, vec2(vP.x / 1300.0 + uStreaks, y / 5200.0), vec2(px.x / 1300.0, hx / 5200.0), vec2(py.x / 1300.0, hy / 5200.0)).x;
     float ledge = textureGrad(uNoise, vec2(vP.x / 2600.0 + 0.5 * uStreaks, (y + 26.0 * n4.x) / 1150.0 + d / 21000.0), vec2(px.x / 2600.0, hx / 1150.0), vec2(py.x / 2600.0, hy / 1150.0)).x;
     rock *= 1.0 + smoothstep(0.35, 0.8, steep) * (0.20 * streak + 0.46 * ledge - 0.22 * smoothstep(0.16, 0.42, -streak - 0.3 * ledge));
     vec4 g = uOct[8];
     float grit = d > 5000.0 ? 0.0 : textureGrad(uNoise, vec2(g.x * vP.x - g.y * d, g.y * vP.x + g.x * d) + g.zw, vec2(g.x * px.x - g.y * px.y, g.y * px.x + g.x * px.y), vec2(g.x * py.x - g.y * py.y, g.y * py.x + g.x * py.y)).x;
+    // Where the noise crosses nothing there is a crack: fine lines, for an edge.
+    float crack = (1.0 - smoothstep(0.0, 0.10, abs(ledge + 0.5 * grit))) + 0.7 * (1.0 - smoothstep(0.0, 0.09, abs(streak + 0.4 * n4.x)));
+    rock *= 1.0 - 0.26 * crack * smoothstep(0.30, 0.7, steep) * (1.0 - smoothstep(2500.0, 6000.0, d));
     rock *= 0.94 + 0.07 * sin(y * 0.055 + broad * 16.0 + fine * 9.0) + 0.55 * grit * (1.0 - smoothstep(1500.0, 5000.0, d)) + 0.20 * g2;
   }
   if (trees > 0.01) {
-    vec2 hung = textureGrad(uCanopy, vec2(u / 320.0 + 2.0 * uGrain.x + 0.37 * sheet, -y / 256.0 + 0.61 * sheet), vec2(ax * at / 320.0, -hx / 256.0), vec2(ay * at / 320.0, -hy / 256.0)).rg;
+    vec2 hung = textureGrad(uCanopy, vec2(u / 320.0 + 2.0 * uGrain.x + 0.37 * sheet, -v / 256.0 + 0.61 * sheet), vec2(ax * at / 320.0, 0.0), vec2(0.0, -ay * at / 256.0)).rg;
     crowns = mix(crowns, hung, smoothstep(0.10, 0.26, steep)); // on the level stand real ones
     wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
   }
@@ -422,7 +430,11 @@ void main() {
   if (vAir.y < 0.0) discard;
   float across = vM.x * vM.z;
   float strand = texture(uNoise, vec2(across / 46.0, vM.y / 1500.0 + uFlow)).x + 0.6 * texture(uNoise, vec2(across / 19.0 + 0.4, vM.y / 640.0 + 2.0 * uFlow)).x;
-  float a = (1.0 - smoothstep(0.35, 1.0, abs(vM.x) + 0.45 * strand)) * vM.w;
+  // Held to the rock, so it stays put as the water runs: where a ledge breaks
+  // the fall, and where the rock parts it.
+  float rock = texture(uNoise, vec2(vM.y / 2600.0, 0.31)).x, part = smoothstep(0.10, 0.35, texture(uNoise, vec2(vM.y / 4300.0, 0.77)).x);
+  float a = (1.0 - smoothstep(0.35, 1.0, abs(vM.x) + 0.45 * strand)) * vM.w * (0.72 + 1.1 * clamp(rock, -0.45, 0.25));
+  a *= 1.0 - 0.8 * part * (1.0 - smoothstep(0.08, 0.38, abs(vM.x + 0.6 * rock)));
   vec3 c = mix(vec3(0.90, 0.95, 0.98), vec3(0.62, 0.78, 0.90), uSnow) * (0.95 + 0.35 * strand) * (uAmb + uSun * 0.42);
   o = vec4(air(c, vAir.x, vAir.y) * a, a);
 }`,

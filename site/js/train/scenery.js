@@ -83,7 +83,7 @@ export function landHeight(noise, x, d) {
   const h = low + rise * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley, over = h / d - 0.175;
   if (over <= 0) return h;
   const room = 0.06 + 0.10 * smooth(1.05, 1.45, valley);
-  return d * (0.175 + room * (1 - Math.exp(-over / room)));
+  return d * (0.175 + room * (1 - Math.exp(-over / room)) + 0.04 * over);
 }
 
 // ---- the cards ----
@@ -115,9 +115,13 @@ export function hamlet(i) {
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
 // what keep the pace calm: nothing regular stands nearer than about 30 m, where
 // it would flash past.
-function lanes(noise) {
+function lanes(noise, sprites) {
   const SPRUCE = ['spruce1', 'spruce2', 'spruce5', 'spruce1', 'spruce4', 'spruce2', 'spruce3', 'pine1', 'pine2', 'pine3'];
   const ground = (x, d) => landHeight(noise, x, d);
+  // Whether the land would cut across a building's front, seen from anywhere
+  // along the line: a corner in the slope, or a rise between it and the water.
+  const buried = (x, d, y, tall, wide) => [0, 5, 12, 22].some((b) => [-1, 0, 1].some((s) =>
+    ground(x + s * (wide / 2 + b * HALF_FOV), d - b) > y + (9 - y) * b / d + 0.16 * tall));
   return [
     // Forest along the far shore and up the first slopes.
     { len: 60, reach: 1300, fill(x0, r, put) {
@@ -140,11 +144,17 @@ function lanes(noise) {
       for (const name of names) {
         x += 17 + r() * 16;
         const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 2.4 + r() * 4.6;
-        let d = 170;
-        while (d < 620 && ground(x, d) < up) d += 3;
-        if (ground(x, d) < up) continue; // the mouth of a fjord
-        if (onWater) while (d > 180 && ground(x, d) > -0.6) d -= 1.5; // its piles stand in the shallows
-        put(name, x, d, onWater ? -0.4 : ground(x, d) - 0.7, tall * (0.95 + r() * 0.1), 1, !onWater, r() < 0.5);
+        const [, , w, h] = sprites[name] ?? [0, 0, 1, 1], size = tall * (0.95 + r() * 0.1), flip = r() < 0.5;
+        for (let tries = 0; tries < 5; tries++, x += 9) {
+          let d = 170;
+          while (d < 620 && ground(x, d) < up) d += 3;
+          if (ground(x, d) < up) continue; // the mouth of a fjord
+          if (onWater) while (d > 180 && ground(x, d) > -0.6) d -= 1.5; // its piles stand in the shallows
+          const y = onWater ? -0.4 : ground(x, d) - 0.7;
+          if (buried(x, d, y, size, size * w / h)) continue;
+          put(name, x, d, y, size, 1, !onWater, flip);
+          break;
+        }
       }
     } },
     // Rocks standing out of the water, with a light or a pair of pines on them.
@@ -176,20 +186,22 @@ function lanes(noise) {
 
 const MAX_MOVERS = 64;
 // Boats by height, metres, and how they keep company: ships that nearly match
-// the train, ones that meet it, and small craft going about their day.
+// the train, ones that meet it, and small craft going about their day. No boat
+// is in two of these lines, and each line takes turns, so none meets its double.
 const CRAFT = { ship: 17, ferry: 13, trawler: 11, sjark: 7, yacht: 13, rowboat: 2.7 };
 const FLEET = {
   summer: [
-    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry', 'yacht'], seed: 11 },
-    { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'yacht', 'sjark', 'ferry'], seed: 23 },
-    { len: 430, speed: 0.7, d: 166, crafts: ['rowboat', 'sjark', 'yacht', 'rowboat'], seed: 37 },
+    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'yacht'], seed: 23 },
+    { len: 430, speed: 0.7, d: 166, crafts: ['rowboat', 'sjark'], seed: 37 },
   ],
   winter: [
-    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry', 'ship'], seed: 11 },
-    { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'ferry', 'sjark'], seed: 23 },
-    { len: 640, speed: 0.7, d: 166, crafts: ['sjark', 'trawler'], seed: 37 },
+    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 900, speed: -2.6, d: 186, crafts: ['trawler'], seed: 23 },
+    { len: 640, speed: 0.7, d: 166, crafts: ['sjark'], seed: 37 },
   ],
 };
+const APART = 300; // metres between two of a line that has only one boat: wider than the view
 
 // Where a stream comes down the far side between two points of the line: from
 // high on the first wall behind the shore, always the steepest way, to the
@@ -209,7 +221,7 @@ export function stream(noise, x, r) {
     const nx = px - gx / g * 12, nd = pd - gd / g * 12, ny = Math.min(py - 0.1, h(nx, nd));
     long += 12;
     path.push([nx, ny, nd]);
-    if (ny < 0.5) return path[0][1] > 0.95 * Math.hypot(nx - x, nd - d) && Math.abs(nx - x) < 0.7 * path[0][1] && flat < long * 0.25 ? path : null;
+    if (ny < 0.5) return path[0][1] > 0.95 * Math.hypot(nx - x, nd - d) && Math.abs(nx - x) < 0.45 * path[0][1] && flat < long * 0.25 ? path : null;
   }
   return null;
 }
@@ -232,7 +244,7 @@ const MAX_STRIPS = 220;
 // `stands`, grouped by kind, with `runs` saying where each kind starts.
 export function createScenery(route, noise, winter = false, solid = []) {
   const sprites = ATLAS[winter ? `${route}-winter` : route];
-  const made = lanes(noise);
+  const made = lanes(noise, sprites);
   const cells = made.map(() => new Map());
   const cards = new Float32Array(MAX_CARDS * CARD_FLOATS);
   const strips = new Float32Array(MAX_STRIPS * STRIP_FLOATS);
@@ -282,14 +294,16 @@ export function createScenery(route, noise, winter = false, solid = []) {
     if (list) return list;
     runs.set(i, list = []);
     const r = rng((Math.imul(i, 0x2c1b3c6d) ^ 0x77) >>> 0);
-    for (let tries = 0; tries < 7 && list.length < 1; tries++) {
+    for (let tries = 0; tries < 12 && list.length < 1; tries++) {
       const path = stream(noise, (i + r()) * REACH, r), body = 1.3 + r() * 2.2;
       if (!path) continue;
       const step = path.map(() => 0.65 + 0.7 * r()); // over ledges it spreads, in clefts it closes up
       const corners = path.map(([x, y, d], k) => {
         const a = path[Math.max(0, k - 1)], b = path[Math.min(path.length - 1, k + 1)], q = k / (path.length - 1);
         const across = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2;
-        return [x, y, d, across, k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.90 ? 14 * (q - 0.90) : 0)) * (1 + d / 2600),
+        // It jogs from ledge to ledge rather than sliding.
+        const jog = (step[(k >> 1) + 1] ?? 1) - 1, off = jog * 16 * Math.min(1, q * 5, (1 - q) * 5);
+        return [x + Math.cos(across) * off, y + Math.sin(across) * off * 0.3, d, across, k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.90 ? 14 * (q - 0.90) : 0)) * (1 + d / 2600),
           Math.min(1, q * 8) * (0.30 + 0.70 * smooth(0.55, 1.25, (a[1] - b[1]) / Math.hypot(a[0] - b[0], a[2] - b[2]))) * (q > 0.90 ? 1 - 6 * (q - 0.90) : 1)];
       });
       list.push({ x: path[0][0], d: Math.min(...path.map((p) => p[2])), corners });
@@ -367,8 +381,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
       for (let i = Math.floor((from - half) / len); i <= Math.floor((from + half) / len); i++) {
         const r = rng((Math.imul(i, 0x9e3779b1) ^ s) >>> 0);
         if (r() < 0.2) continue;
-        const name = pick(r, crafts), [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
-        const at = i * len + r() * (len - 60) + speed * clock - x, bob = 0.05 * Math.sin(clock * 1.1 + i * 2);
+        const name = crafts[((i % crafts.length) + crafts.length) % crafts.length], [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
+        const at = i * len + r() * (len - (crafts.length > 1 ? 60 : APART)) + speed * clock - x, bob = 0.05 * Math.sin(clock * 1.1 + i * 2);
         const right = speed > 0; // they are painted heading left
         add(at - Math.sign(speed) * wide * 0.75, 0, d, 0.55 + Math.abs(speed) * 0.06, 0, 0, 0, 0, wide * 2.3, right ? 1 : -1, 4, 0);
         add(at, -0.18 + bob, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, 0);

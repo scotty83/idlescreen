@@ -100,7 +100,7 @@ describe('the scenery', () => {
   it('runs every waterfall downhill from start to the water', () => {
     const noise = buildNoise(), r = rng(5);
     let found = 0;
-    for (let x = 0; x < 40000; x += 200) {
+    for (let x = 0; x < 40000; x += 50) {
       const path = stream(noise, x, r);
       if (!path) continue;
       found++;
@@ -401,5 +401,44 @@ describe('the 3D trees', () => {
       }
       expect(stood).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('the hamlets', () => {
+  it('stand where the land does not cut across them', () => {
+    const noise = buildNoise(), s = createScenery('norway', noise), art = ATLAS.norway;
+    const homes = ['whitehouse', 'redhouse', 'ochrehouse', 'greybarn', 'church', 'storehouse'].map((k) => art[k]);
+    const seen = new Map();
+    for (let x = 0; x < 30000; x += 150) {
+      s.update(x);
+      for (let i = 0; i < s.view.cardCount; i++) {
+        const c = s.view.cards.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
+        if (c[10] === 0 && homes.some((h) => Math.abs(h[1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - h[0]) < 1e-5)) seen.set(Math.round(c[0] + s.view.base), [c[0] + s.view.base, c[1], c[2], c[3], c[8]]);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(15);
+    // Halfway up each front, at either end: no ground just before it stands higher.
+    for (const [x, y, d, h, wide] of seen.values()) for (const side of [-0.45, 0.45]) for (const back of [0, 5, 12]) {
+      expect(landHeight(noise, x + side * wide, d - back)).toBeLessThan(y + h * 0.5);
+    }
+  });
+});
+
+describe('the boats', () => {
+  for (const winter of [false, true]) it(`never pass their own double (${winter ? 'winter' : 'summer'})`, () => {
+    const s = createScenery('norway', buildNoise(), winter);
+    let most = 0;
+    for (let clock = 0; clock < 40000; clock += 5) {
+      s.move(clock * 6.5, clock, 0);
+      const boats = [];
+      for (let i = 0; i < s.view.moverCount; i++) {
+        const c = s.view.movers.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
+        // In the glass at all, whichever way it is heading.
+        if (c[10] === 0 && Math.abs(c[0]) < c[2] * 0.53 + c[8] / 2) boats.push(`${Math.min(c[4], c[4] + c[6]).toFixed(4)},${c[5].toFixed(4)}`);
+      }
+      expect(new Set(boats).size).toBe(boats.length);
+      most = Math.max(most, boats.length);
+    }
+    expect(most).toBeGreaterThan(1); // there was company to compare
   });
 });
