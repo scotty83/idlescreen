@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE } from '../site/js/train/noise.js';
-import { createScenery, landHeight, isCorn, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
+import { createScenery, hamlet, farm, landHeight, isCorn, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, sunAltitude, moodAt, lookFor } from '../site/js/train/light.js';
 import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
@@ -215,6 +215,23 @@ describe('winter in Norway', () => {
     a.update(50000); b.update(50000);
     expect(b.view.cardCount).toBe(a.view.cardCount);
     for (let i = 0; i < a.view.cardCount; i++) expect(b.view.cards[i * CARD_FLOATS + 2]).toBe(a.view.cards[i * CARD_FLOATS + 2]);
+  });
+});
+
+describe('buildings', () => {
+  it('never repeat within a hamlet, nor between one and the next', () => {
+    const met = new Set();
+    for (let i = -300; i < 300; i++) {
+      const pair = [...hamlet(i), ...hamlet(i + 1)];
+      expect(hamlet(i).length).toBeGreaterThanOrEqual(2);
+      expect(new Set(pair).size).toBe(pair.length);
+      pair.forEach((name) => met.add(name));
+      expect(farm(i).house).not.toBe(farm(i + 1).house);
+      expect(farm(i).barn).not.toBe(farm(i + 1).barn);
+    }
+    expect(met.size).toBe(12);
+    for (const name of met) for (const sheet of ['norway', 'norway-winter']) expect(ATLAS[sheet][name], name).toBeDefined();
+    for (let i = 0; i < 6; i++) for (const name of Object.values(farm(i))) expect(ATLAS.midwest[name], name).toBeDefined();
   });
 });
 

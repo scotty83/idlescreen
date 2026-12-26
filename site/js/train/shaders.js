@@ -411,7 +411,7 @@ void main() {
   vec2 c = floor((corner + uAt.xy) / size) + vec2(gl_InstanceID % uAcross, gl_InstanceID / uAcross);
   uvec2 q = uvec2(ivec2(c)) & 1023u; uint h = (q.x + uint(uDepth) * 131u) * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
   vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
-  float px = d * uPx, big = 0.016 + 0.030 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.6), wide = 0.012 + 0.5 * uStreak;
+  float px = d * uPx, big = 0.029 + 0.054 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.6), wide = 0.02 + 0.5 * uStreak;
   vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * vec2(wide + (big + px) / 0.72, big + px);
   vF = vec4(big + px, wide, (0.88 - 0.10 * float(uDepth)) * mix(1.0, (2.0 * big + px) / (2.0 * big + px + uStreak), 0.6), 0.0);
   vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV) / d;

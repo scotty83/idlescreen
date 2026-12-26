@@ -17,11 +17,18 @@ import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
 import * as S from './shaders.js';
 
-const SPEED = 8; // metres a second. Faster, and the near bank strobes.
-const SHUTTER = 0.6; // of the time between frames, how long the shutter is open
+const SPEED = 6.5; // metres a second. Faster, and the near bank strobes.
+// Of the time between frames, how long the shutter is open. A board's browser
+// drops a few frames every eight seconds (its clock and the panel's differ a
+// little), and a longer smear on the frame after each gap hides the step.
+const shutter = (dt) => (dt > 0.025 ? 0.95 : 0.6);
 const ART = 'assets/train/';
 const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen has them: more is lost in the motion, and costs smoothness
-const FLAKES = [[14, 0.95], [22, 1.25], [36, 1.7], [60, 2.4]]; // distance, cell size
+// Distance and cell size, metres. None is near: a flake close to the glass
+// crosses it so fast that one late frame shows. They drift along with the train
+// for the same reason, so that most of what they do is fall.
+const FLAKES = [[26, 1.75], [38, 2.2], [60, 2.9], [90, 3.7]];
+const DRIFT = 0.42; // how much of the train's speed a flake passes at
 const SKIES = { norway: 'sky-no', midwest: 'sky-mw' };
 
 // Why this board will not be asked again before the page reloads: no WebGL2, a
@@ -466,11 +473,11 @@ function createRenderer(gl, route, noise, art, winter) {
     if (prog.flakes && fall > 0.01) {
       const u = use(prog.flakes, false);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform1f(u.uPx, 2 * HALF_FOV / width); gl.uniform1f(u.uStreak, moved * 0.55);
+      gl.uniform1f(u.uPx, 2 * HALF_FOV / width); gl.uniform1f(u.uStreak, moved * (DRIFT + 0.12));
       gl.bindVertexArray(empty);
       FLAKES.forEach(([d, size], i) => {
         const across = Math.ceil(2 / proj[0] * d / size) + 1, down = Math.ceil(2 / proj[1] * d / size) + 1;
-        gl.uniform4f(u.uAt, (x + clock * 0.9 + 31 * i) % (1024 * size), (clock * (1.05 + 0.1 * i) + 2000 + 17 * i) % (1024 * size), size, d);
+        gl.uniform4f(u.uAt, (x * DRIFT + clock * 0.8 + 31 * i) % (1024 * size), (clock * (1.9 + 0.3 * i) + 2000 + 17 * i) % (1024 * size), size, d);
         gl.uniform1i(u.uAcross, across); gl.uniform1i(u.uDepth, i);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, across * down);
       });
@@ -648,7 +655,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     light(now); size();
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, clearing by night.
-    paint.draw(x, clock, mood, still ? 0 : SPEED * SHUTTER * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
+    paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
     if (timed) gpu.end();
   }
 

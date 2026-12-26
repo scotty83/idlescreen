@@ -63,6 +63,31 @@ export const isCorn = (cell) => fieldHash(wrapCell(cell), 0) % 10 < 7;
 
 const pick = (r, list) => list[Math.floor(r() * list.length)];
 
+// The buildings of a Norwegian hamlet: how tall each stands, and whether it
+// belongs on the water.
+const HOMES = {
+  whitehouse: [10], redhouse: [8.4], ochrehouse: [8], turfcabin: [6.6], boathouse: [7, true], church: [17],
+  yellowhouse: [10.4], bluecabin: [7.4], storehouse: [7.8], greybarn: [6.8], greenhouse: [8.4], darkcabin: [7.4],
+};
+const draw = (r, from, n) => {
+  const left = [...from], out = [];
+  while (out.length < n && left.length) out.push(...left.splice(Math.floor(r() * left.length), 1));
+  return out;
+};
+// Who stands in hamlet `i`: nobody twice, and nobody the hamlets on either side
+// have. The even ones choose freely and the odd ones from what those two leave.
+export function hamlet(i) {
+  const r = rng((Math.imul(i, 0x9e3779b1) ^ 0x51ed) >>> 0), n = 2 + Math.floor(r() * 3);
+  const all = Object.keys(HOMES);
+  if (i % 2 === 0) return draw(r, all, n);
+  const taken = [...hamlet(i - 1), ...hamlet(i + 1)];
+  return draw(r, all.filter((name) => !taken.includes(name)), n);
+}
+export function farm(i) {
+  const at = (n) => ((i % n) + n) % n;
+  return { house: ['farmhouse', 'brickhouse', 'yellowfarm'][at(3)], barn: ['barn', 'whitebarn'][at(2)] };
+}
+
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
 // what keep the pace calm: nothing regular stands nearer than about 30 m, where
 // it would flash past.
@@ -85,19 +110,16 @@ function lanes(route, noise) {
         }
       } },
       // A hamlet at the waterline every so often.
-      { len: 560, reach: 900, fill(x0, r, put) {
+      { len: 560, reach: 900, fill(x0, r, put, i) {
         if (r() < 0.25) return;
-        const names = ['redhouse', 'turfcabin', 'redhouse', 'ochrehouse', 'whitehouse', 'boathouse'];
-        if (r() < 0.3) names.push('church', 'church');
-        const n = 2 + Math.floor(r() * 4), at = x0 + 120 + r() * 300;
-        for (let i = 0, seen = ''; i < n; i++) {
-          const x = at + (i - n / 2) * (19 + r() * 13), name = pick(r, names);
-          if (name === seen && name === 'church') continue;
-          seen = name;
+        const names = hamlet(i);
+        let x = x0 + 100 + r() * 280;
+        for (const name of names) {
+          const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 2.4 + r() * 4.6;
           let d = 170;
-          const up = name === 'boathouse' ? 0.7 : 2.4 + r() * 3.4;
           while (d < 620 && ground(x, d) < up) d += 3;
-          put(name, x, d, ground(x, d) - 0.7, name === 'church' ? 17 : name === 'whitehouse' ? 10 : 8.4, 1);
+          put(name, x, d, ground(x, d) - 0.7, tall * (0.95 + r() * 0.1), 1, false, r() < 0.5);
+          x += 17 + r() * 16;
         }
       } },
       // Birches on the near bank, in loose groups with open water between.
@@ -126,17 +148,36 @@ function lanes(route, noise) {
       for (let i = 0; i < n; i++) put(pick(r, ['hedge1', 'hedge2', 'hedge1']), x0 + r() * 320, 520 + r() * 600, -0.4, 11 + r() * 5, 0.92);
       if (r() < 0.5) put(pick(r, ['oak', 'maple', 'cottonwood', 'elm']), x0 + r() * 320, 240 + r() * 260, -0.4, 13 + r() * 6, 0.96, true);
     } },
-    // A farm: house under its trees, barn, and something tall.
-    { len: 900, reach: 700, fill(x0, r, put) {
-      if (r() < 0.12) return;
+    // A farm: house under its trees, barn, and something tall. Now and then a
+    // country church or a grain elevator stands there instead.
+    { len: 900, reach: 700, fill(x0, r, put, i) {
+      const what = r();
+      if (what < 0.10) return;
       const x = x0 + 220 + r() * 420, d = 235 + r() * 130, side = r() < 0.5 ? -1 : 1;
-      put(pick(r, ['oak', 'maple']), x - side * 34, d + 16, -0.4, 17, 0.95);
-      put(pick(r, ['elm', 'cottonwood']), x + side * 5, d + 20, -0.4, 16, 0.95);
-      put('farmhouse', x - side * 16, d, -0.2, 11, 1);
-      put('barn', x + side * 24, d - 4, -0.2, 13, 1);
-      put(pick(r, ['silos', 'silos', 'bins']), x + side * 49, d + 5, -0.2, r() < 0.5 ? 19 : 17, 1);
-      if (r() < 0.6) put('windmill', x - side * 58, d - 8, -0.2, 15, 1);
-      if (r() < 0.5) put('shed', x + side * 78, d + 9, -0.2, 6.5, 1);
+      const flip = () => r() < 0.5;
+      if (what < 0.20) {
+        put('chapel', x, d, -0.2, 16, 1, false, flip());
+        put(pick(r, ['oak', 'maple']), x - side * 19, d + 12, -0.4, 15, 0.95);
+        put('elm', x + side * 24, d + 18, -0.4, 17, 0.95);
+        put('shrub', x + side * 11, d - 4, -0.2, 2.2, 1);
+        return;
+      }
+      if (what < 0.30) {
+        put('elevator', x, d + 40, -0.2, 31, 1, false, flip());
+        put('bins', x + side * 38, d + 34, -0.2, 14, 1, false, flip());
+        put('machineshed', x - side * 40, d + 20, -0.2, 8, 1);
+        return;
+      }
+      // Neighbours never share a house, nor a barn.
+      const { house, barn } = farm(i);
+      put(pick(r, ['oak', 'maple']), x - side * (30 + r() * 10), d + 16, -0.4, 15 + r() * 4, 0.95);
+      if (r() < 0.8) put(pick(r, ['elm', 'cottonwood']), x + side * 5, d + 20, -0.4, 14 + r() * 4, 0.95);
+      put(house, x - side * 16, d, -0.2, 11, 1, false, flip());
+      put(barn, x + side * (22 + r() * 8), d - 4 + r() * 12, -0.2, 13, 1, false, flip());
+      const tall = pick(r, ['silos', 'bins', 'silos', null]);
+      if (tall) put(tall, x + side * (51 + r() * 6), d + 5, -0.2, tall === 'silos' ? 19 : 14, 1, false, flip());
+      if (r() < 0.45) put('windmill', x - side * 58, d - 8, -0.2, 15, 1);
+      if (r() < 0.6) put(pick(r, ['shed', 'machineshed']), x + side * (80 + r() * 10), d + 9, -0.2, 7, 1);
       put('shrub', x - side * 27, d - 5, -0.2, 2.6, 1);
     } },
     // Utility poles on a road out past the first field: a slow, even beat.
@@ -178,7 +219,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
     const held = cells[k].get(i);
     if (held) return held;
     const list = [];
-    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false) => {
+    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false, flip = false) => {
       const wire = name === 'wire';
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;
       const [u, v, w, th] = wire || !sprites[name] ? [0, 0, 0, 0] : sprites[name];
@@ -186,8 +227,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
       // Something standing in the open throws a soft shadow away from the sun.
       if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
-      list.push({ x, d, y, h, u, v, w, th, wide, shade, kind: wire ? 1 : 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
-    });
+      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: wire ? 1 : 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
+    }, i);
     cells[k].set(i, list);
     return list;
   }
