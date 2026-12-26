@@ -158,6 +158,15 @@ describe('the pace', () => {
     expect(Math.abs(p.stats().fps - want)).toBeLessThan(want * 0.04);
   });
 
+  it('holds on at every steady refresh from 24 to 144 Hz, and lets 20 go', () => {
+    for (let hz = 24; hz <= 144; hz++) {
+      const p = createPacer();
+      expect(run(p, 120000, 1000 / hz), `${hz} Hz`).not.toContain('fail');
+      expect(p.stats().fps, `${hz} Hz`).toBeGreaterThan(22);
+    }
+    expect(run(createPacer(), 120000, 50)).toContain('fail');
+  });
+
   it('gives up on a board that cannot manage even that', () => {
     expect(run(createPacer(), 120000, 90)).toContain('fail');
     expect(run(createPacer(), 120000, 1100)).toContain('fail');

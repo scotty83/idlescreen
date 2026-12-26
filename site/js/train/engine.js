@@ -466,7 +466,8 @@ export async function createTrain(host, { route, before = null, loc, tour = null
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
       ...[...root.querySelectorAll('img')].map(async (img) => ['', await decoded(img)]),
     ]));
-    if (gone()) { stop(); return null; }
+    // Asked again: another view may have lost its context during the wait.
+    if (gone() || blocked || Date.now() < calmAt) { stop(); return null; }
     // Only now, with nothing left to wait for: someone leaving while the
     // pictures load must not leave a context behind for each visit.
     const opened = openContext(canvas);

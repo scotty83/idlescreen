@@ -50,8 +50,11 @@ export function createPacer() {
       fps = frames * 1000 / (now - from);
       // Steadily slow without any one frame being late (24 a second, say) is
       // worth fewer pixels, but never worth taking the view away.
-      const slow = step < STEPS.length - 1 && fps < STEPS[step].rate * SLOW_SHARE;
-      bad = slow || late > frames * LATE_SHARE ? bad + 1 : 0;
+      // At 30 a second a screen's own beat can make every third frame late (25
+      // and 50 ms by turns at 40 Hz), so there late counts only if slow too.
+      const slow = fps < STEPS[step].rate * SLOW_SHARE, tardy = late > frames * LATE_SHARE;
+      const behind = STEPS[step].rate === 60 ? slow || tardy : slow && (tardy || step < STEPS.length - 1);
+      bad = behind ? bad + 1 : 0;
       restart(now);
       if (bad >= 2) {
         bad = 0;

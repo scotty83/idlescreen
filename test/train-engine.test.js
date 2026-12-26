@@ -150,6 +150,18 @@ describe('a train view', () => {
     }
   });
 
+  it('a view still loading when another loses its context stays off the screen too', async () => {
+    const top = await engine.createTrain(host(), { route: 'norway', front: true });
+    const go = []; HTMLImageElement.prototype.decode = () => new Promise((r) => { go.push(r); });
+    const pending = engine.createTrain(host(), { route: 'norway' });
+    await flush();
+    top.el.querySelector('canvas').dispatchEvent(new Event('webglcontextlost'));
+    go.forEach((r) => r());
+    expect(await pending).toBeNull();
+    expect(contexts).toHaveLength(1);
+    expect(engine.trainBlocked()).toBeNull();
+  });
+
   it('every spacing of the land grid divides the distance it wraps at', () => {
     for (let least = 0.3; least < 20; least *= 1.01) {
       const gap = engine.gridSpacing(least);
