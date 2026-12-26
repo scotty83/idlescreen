@@ -586,9 +586,13 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     glass = [wide * across * spread, tall * down * spread];
   }
 
+  // A plate is a picture the size of the screen: its memory goes back at once,
+  // not whenever the browser next tidies up.
+  const clear = (cab) => { for (const p of cab?.plates ?? []) p.width = p.height = 0; };
+
   // Take a seat in a cabin already loaded, in place of the one there now.
   function sit(next) {
-    if (seat !== next) for (const p of seat.plates) p.width = 0; // gives its memory back at once
+    if (seat !== next) clear(seat);
     seat = next;
     view.cabin = seat.id;
     const switches = !touch ? [] : seat.switches.map(({ lamp, x, y }) => {
@@ -620,6 +624,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     canvas.removeEventListener('webglcontextlost', lost); // our own release is not a loss
     gl?.getExtension('WEBGL_lose_context')?.loseContext(); // frees every buffer and texture at once
     root.remove();
+    clear(seat);
     const i = running.indexOf(view);
     if (i < 0) return;
     running.splice(i, 1);

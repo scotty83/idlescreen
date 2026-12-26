@@ -151,7 +151,7 @@ describe('the page cannot be zoomed, and the fix is not in the viewport meta', (
     expect(tokens).toContain('pan-y');
   });
 
-  it.each(['.slideshow', '.edit-block', '.edit-handle', '.tk-grip'])(
+  it.each(['.slideshow', '.trainwin', '.strip', '.edit-block', '.edit-handle', '.tk-grip'])(
     'leaves %s claiming every touch that starts on it', (sel) => {
       // These claim their own touches outright: the swipe classifier and the
       // drag/resize pointer handlers only run if the browser never arbitrates.

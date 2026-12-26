@@ -220,9 +220,18 @@ void main() {
   float sheet = floor(log(d) * 13.0 + 0.9 * n4.x + 0.8 * g2), at = exp((sheet + 0.5) / 13.0), u = vP.x / d * at, v = (y - uEye) / d * at + uEye;
   vec3 rock = vec3(0.0), wood = vec3(0.0); vec2 crowns = vec2(0.36, 0.42);
   if (trees < 0.99) {
-    // A painted rock face, hung as the treetops are: seen straight on, it neither
-    // leans nor smears however the ground lies.
+    // A painted rock face, hung as the treetops are, so it never leans. Nearly
+    // level ground would draw one row of it out into streaks: there it is hung in
+    // the same thin sheets as the treetops.
     vec3 face = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks, -y / 1050.0), vec2(px.x / 1300.0, -hx / 1050.0), vec2(py.x / 1300.0, -hy / 1050.0)).rgb;
+    float level = smoothstep(0.74, 0.90, flatness);
+    if (level > 0.0) {
+      // Each sheet fades into the next: broken stone shows a hard edge, treetops hide it.
+      float deep = log(d) * 9.0 + 0.8 * n4.x, one = floor(deep), a1 = exp((one + 0.5) / 9.0), a2 = exp((one + 1.5) / 9.0), rise = (y - uEye) / d;
+      vec3 h1 = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks + 0.37 * one, -(rise * a1 + uEye) / 1050.0 + 0.61 * one), vec2(px.x / 1300.0, 0.0), vec2(0.0, -ay * a1 / 1050.0)).rgb;
+      vec3 h2 = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks + 0.37 * one + 0.37, -(rise * a2 + uEye) / 1050.0 + 0.61 * one + 0.61), vec2(px.x / 1300.0, 0.0), vec2(0.0, -ay * a2 / 1050.0)).rgb;
+      face = mix(face, mix(h1, h2, smoothstep(0.25, 0.75, deep - one)), level);
+    }
     rock = face * (0.98 + 0.30 * broad + 0.22 * fine + 0.12 * g2);
   }
   if (trees > 0.01) {
@@ -572,7 +581,7 @@ void main() {
   float x = vN.x / uProj.x, s = (vN.y + uProj.z) / uProj.y;
   float near = exp(-length(vec2(x + 0.40, (s - 0.10) * 1.5)) * 2.6);
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.30 * uMood.x + 0.42 * uMood.y);
-  c += uMood.y * near * vec3(0.40, 0.25, 0.10) * (1.0 - c);
+  c += uMood.y * near * vec3(0.28, 0.175, 0.07) * (1.0 - c);
   c *= mix(vec3(1.0), mix(vec3(0.93, 0.97, 1.07), vec3(1.05, 1.0, 0.92), near), uMood.y);
   float g = dot(c, vec3(0.3, 0.55, 0.15));
   c = mix(vec3(g), c, 1.0 + 0.10 * (uMood.x + uMood.y));

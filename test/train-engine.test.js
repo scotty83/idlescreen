@@ -241,7 +241,9 @@ describe('the cabin', () => {
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
+    const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
+    expect(plates.map((c) => c.width)).toEqual([0, 0]);
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
   });

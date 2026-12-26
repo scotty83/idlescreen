@@ -923,6 +923,7 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
      bottom IS 0px up from a 1040 board's glass. Same pixels on a board, and now
      also the right pixels on a Navigator. */
   position: absolute; left: 0; right: 0; bottom: 0;
+  touch-action: none; /* a swipe can start here too, and belongs to the view behind */
   display: flex; align-items: center; justify-content: center; gap: 36px;
   padding: 18px 48px;
   background: rgba(0, 0, 0, 0.65);

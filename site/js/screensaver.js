@@ -353,6 +353,7 @@ async function startTrain(src, cfg, stale) {
       onFail: () => {
         if (!view || train !== view) return;
         train = null;
+        cabinAim = null;
         showing = null;
         retriedAt = 0;
         if (ambient) acquire(cfgNow);
