@@ -132,7 +132,7 @@ const draw = (r, from, n) => {
   while (out.length < n && left.length) out.push(...left.splice(Math.floor(r() * left.length), 1));
   return out;
 };
-// Who stands in hamlet `i`: nobody twice, and nobody the hamlets on either side
+// Who stands in hamlet `i`: nobody twice, and nobody the stretches on either side
 // have. Every one has a red house, as they do. The even ones have just the one,
 // which leaves some for the odd ones between them.
 const REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'];
@@ -172,22 +172,31 @@ function lanes(noise, sprites) {
     // A hamlet at the waterline every so often.
     { len: 430, reach: 900, fill(x0, r, put, i) {
       if (r() < 0.25) return;
-      const names = hamlet(i);
-      let x = x0 + 60 + r() * 220;
-      for (const name of names) {
-        x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here
+      const names = hamlet(i), from = x0 + 60 + r() * 150;
+      // Where one of them fits, at `x` or a little farther on, or null.
+      const site = (name, x, tries, free = () => true) => {
         const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 1.9 + r() * 2.6;
         const [, , w, h] = sprites[name] ?? [0, 0, 1, 1], size = tall * (tall < 12 ? 1.32 : 1) * (0.95 + r() * 0.1), flip = r() < 0.5;
-        for (let tries = 0; tries < 5; tries++, x += 9) {
+        for (; tries > 0 && x < x0 + 445; tries--, x += 9) { // clear of the next hamlet's first
           let d = 170;
           while (d < 620 && ground(x, d) < up) d += 3;
-          if (ground(x, d) < up) continue; // the mouth of a fjord
+          if (ground(x, d) < up || !free(x)) continue; // the mouth of a fjord, or taken
           if (onWater) while (d > 180 && ground(x, d) > -0.6) d -= 1.5; // its piles stand in the shallows
           const y = onWater ? -0.4 : ground(x, d) - 0.7;
-          if (buried(x, d, y, size, size * w / h)) continue;
-          put(name, x, d, y, size, 1, !onWater, flip);
-          break;
+          if (!buried(x, d, y, size, size * w / h)) return { x, args: [name, x, d, y, size, 1, !onWater, flip] };
         }
+        return null;
+      };
+      // The red one has first choice of the ground, and the rest stand about it.
+      const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 40);
+      if (!red) return;
+      put(...red.args);
+      let x = from;
+      for (const name of names) {
+        if (name === names[k]) continue;
+        x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here
+        const at = site(name, x, 8, (x) => Math.abs(x - red.x) > 24);
+        if (at) { put(...at.args); x = at.x; }
       }
     } },
     // Rocks standing out of the water, with a light or a pair of pines on them.
@@ -240,9 +249,9 @@ function lanes(noise, sprites) {
       const at = x0 + r() * 60, some = 1 + Math.floor(r() * 3);
       const n = wooded(at, 48) > 0.5 ? 1 : some; // before a wood one is enough, and all there is time to draw
       let x = at;
-      for (let i = 0; i < n; i++) {
+      for (const name of draw(r, ['near1', 'near2', 'near3', 'near4'], n)) { // no two alike
         const d = 30.8 + r() * 2.6;
-        put(pick(r, ['near1', 'near2', 'near3', 'near4']), x, d, 3.5 - (d - 30) * 0.12, 13 + r() * 5, 0.94 + r() * 0.1);
+        put(name, x, d, 3.5 - (d - 30) * 0.12, 14 + r() * 4, 0.94 + r() * 0.1);
         x += 1.6 + r() * 5;
       }
       if (n < 3 && r() < 0.3) put('nearspruce', at - 7 - r() * 5, 32.5, 3.2, 8 + r() * 3, 0.96);
@@ -251,7 +260,7 @@ function lanes(noise, sprites) {
     { len: 12, reach: 60, fill(x0, r, put) {
       for (let i = 0; i < 11; i++) {
         const x = x0 + r() * 12, d = 28 + r() * 5, h = 0.75 + r() ** 1.6 * 1.25;
-        if (r() < 0.55 + 4 * sampleNoise(noise, x / 3000, 0.83)) put(r() < 0.5 ? 'nearbush' : 'nearsprig', x, d, 3.75 - (d - 28) * 0.10, h, 0.62 + r() * 0.34);
+        if (r() < (0.55 + 4 * sampleNoise(noise, x / 3000, 0.83)) * (1 - 0.5 * wooded(x, 48))) put(r() < 0.5 ? 'nearbush' : 'nearsprig', x, d, 3.75 - (d - 28) * 0.10, h, 0.62 + r() * 0.34);
       }
     } },
   ];

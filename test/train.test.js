@@ -517,6 +517,31 @@ describe('the hamlets', () => {
       expect(landHeight(noise, x + side * wide, d - back)).toBeLessThan(y + h * 0.5);
     }
   });
+
+  // What stands, not only what was chosen: the ground turns some away.
+  for (const winter of [false, true]) it(`each keep a red house, with room between them all (${winter ? 'winter' : 'summer'})`, () => {
+    const s = createScenery('norway', buildNoise(), winter), art = ATLAS[winter ? 'norway-winter' : 'norway'];
+    const homes = ['whitehouse', 'redhouse', 'ochrehouse', 'turfcabin', 'boathouse', 'church', 'stavechurch', 'rorbuer', 'sauna', 'redbarn', 'yellowhouse', 'bluecabin', 'storehouse', 'greybarn', 'greenhouse', 'darkcabin'];
+    const cells = new Map();
+    for (let x = 0; x < 90000; x += 200) {
+      s.update(x);
+      for (let i = 0; i < s.view.cardCount; i++) {
+        const c = s.view.cards.subarray(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
+        if (c[10] !== 0) continue;
+        const name = homes.find((k) => Math.abs(art[k][1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - art[k][0]) < 1e-5);
+        if (!name) continue;
+        const at = Math.round(c[0] + s.view.base), cell = Math.floor((at - 40) / 430);
+        if (!cells.has(cell)) cells.set(cell, new Map());
+        cells.get(cell).set(name, at);
+      }
+    }
+    expect(cells.size).toBeGreaterThan(90);
+    for (const [cell, stood] of cells) {
+      expect(['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'].some((k) => stood.has(k)), `hamlet ${cell}: ${[...stood.keys()]}`).toBe(true);
+      const along = [...stood.values()].sort((a, b) => a - b);
+      for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1]).toBeGreaterThan(18);
+    }
+  }, 30000);
 });
 
 describe('the boats', () => {

@@ -386,7 +386,12 @@ void main() {
   float lies = uSnow * smoothstep(0.30, 0.62, vM.y + 0.42 * (dot(t.rgb, vec3(0.6)) - 0.28));
   c = mix(c, vec3(0.80, 0.85, 0.93), lies);
   float lit = smoothstep(-0.55, 1.05, dot(n, uDir));
-  vec3 lamp = uAmb * (0.70 + 0.34 * n.y) + uSun * lit * 0.94;
+  // A low sun turns leaves close by to mustard, all sun or all shade: they keep
+  // more of their own green, and the light goes further round them.
+  float by = vM.z * (1.0 - smoothstep(34.0, 60.0, vP.z)) * (1.0 - uSnow);
+  vec3 sun = mix(uSun, vec3(dot(uSun, vec3(0.3, 0.55, 0.15))) * vec3(1.02, 1.04, 0.80), 0.45 * by);
+  lit = mix(lit, 0.25 + 0.75 * lit, by);
+  vec3 lamp = uAmb * (0.70 + 0.34 * n.y) + sun * lit * 0.94;
   // Thin leaves glow a little with the sun behind them.
   lamp += uSun * vec3(0.20, 0.24, 0.06) * vM.z * (1.0 - uSnow) * (1.0 - smoothstep(-0.9, 0.1, dot(n, uDir))) * vM.x;
   c *= lamp * vM.x * vTone.x * uGain;
