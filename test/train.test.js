@@ -225,6 +225,14 @@ describe('the pace', () => {
     expect(p.scale).toBe(1.25);
   });
 
+  it('rides out a heavy stretch that arrives on time, but not a load that stays, nor one that costs frames', () => {
+    const ride = (gpu, gap = () => 1000 / 60) => { const p = createPacer(); for (let t = 0; t < 60000; t += gap(t)) p.tick(t, gpu(t)); return p.stats().step; };
+    const wood = (t) => (t > 20000 && t < 34000 ? 13 : 9);
+    expect(ride(wood)).toBe(0);
+    expect(ride(() => 13)).toBeGreaterThan(0);
+    expect(ride(wood, (t) => (wood(t) > 10 ? 1000 / 40 : 1000 / 60))).toBeGreaterThan(0);
+  });
+
   it('gives up on a board that cannot manage even that', () => {
     expect(run(createPacer(), 120000, 90)).toContain('fail');
     expect(run(createPacer(), 120000, 1100)).toContain('fail');
