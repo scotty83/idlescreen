@@ -8,7 +8,7 @@
 // A late frame now and then is the dashboard's own work landing, not the GPU,
 // so it takes a sixth of a window late, two windows running.
 
-export const STEPS = Object.freeze([
+export const PLAIN_STEPS = Object.freeze([
   Object.freeze({ scale: 1, rate: 60 }),
   Object.freeze({ scale: 0.8, rate: 60 }),
   Object.freeze({ scale: 0.8, rate: 30 }),
@@ -21,7 +21,10 @@ const SLOW_SHARE = 0.82; // of the rate asked for; a 50 Hz screen's 50 and 25 pa
 const EARLY_MS = 4; // a refresh this close before its time is that frame's own
 const LATE_MS = 12; // past its time by this is a missed refresh, not a screen whose beat falls between
 
-export function createPacer() {
+// `sharp` is how many canvas pixels to start with for each CSS one, on a screen
+// that has them to show: those are the first thing given up.
+export function createPacer(sharp = 1) {
+  const STEPS = [...[sharp, 1.25].filter((s, i) => s > 1.01 && (i === 0 || s < sharp - 0.01)).map((scale) => ({ scale, rate: 60 })), ...PLAIN_STEPS];
   let step = 0, last = null, from = 0, frames = 0, late = 0, bad = 0, stalls = 0, steady = 0, fps = 0, drawnAt = 0, due = 0;
   const restart = (at) => { from = at; frames = 0; late = 0; };
 

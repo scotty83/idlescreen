@@ -30,6 +30,12 @@ export function moodAt(altitude) {
   return { day: up * high, gold: up * (1 - high), night: 1 - up };
 }
 
+// Norway has a winter: snow lies from the middle of November to the end of March.
+export function isWinter(date) {
+  const m = date.getMonth();
+  return m === 11 || m < 3 || (m === 10 && date.getDate() >= 15);
+}
+
 export function moodName(m) {
   if (m.night > 0.5) return 'Night';
   return m.gold > 0.5 ? 'Golden hour' : 'Day';

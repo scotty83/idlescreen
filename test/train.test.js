@@ -9,8 +9,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE } from '../site/js/train/noise.js';
 import { createScenery, landHeight, isCorn, ROUTES, CARD_FLOATS } from '../site/js/train/scenery.js';
-import { sunAltitude, moodAt, lookFor } from '../site/js/train/light.js';
-import { createPacer, STEPS } from '../site/js/train/pacer.js';
+import { isWinter, sunAltitude, moodAt, lookFor } from '../site/js/train/light.js';
+import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { ATLAS, GLASS } from '../site/js/train/atlas.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
@@ -144,9 +144,9 @@ describe('the pace', () => {
     const p = createPacer();
     let t = 0, step = 0;
     // This board manages 30: every full-rate frame takes two refreshes.
-    while (t < 60000) { p.tick(t); t += STEPS[p.stats().step].rate === 60 ? 33.4 : 1000 / 60; step = Math.max(step, p.stats().step); }
+    while (t < 60000) { p.tick(t); t += PLAIN_STEPS[p.stats().step].rate === 60 ? 33.4 : 1000 / 60; step = Math.max(step, p.stats().step); }
     expect(step).toBe(2);
-    expect(STEPS[2].rate).toBe(30);
+    expect(PLAIN_STEPS[2].rate).toBe(30);
     expect(p.stats().fps).toBeCloseTo(30, 0);
   });
 
@@ -167,6 +167,14 @@ describe('the pace', () => {
     expect(run(createPacer(), 120000, 50)).toContain('fail');
   });
 
+  it('starts sharper on a dense screen, and gives that up first', () => {
+    expect(createPacer(1).scale).toBe(1);
+    const p = createPacer(1.5), seen = new Set();
+    for (let t = 0; t < 40000; t += 1000 / 30) { p.tick(t); seen.add(p.scale); }
+    expect([...seen].slice(0, 3)).toEqual([1.5, 1.25, 1]);
+    expect(run(createPacer(1.5), 60000, 1000 / 60)).not.toContain('skip');
+  });
+
   it('gives up on a board that cannot manage even that', () => {
     expect(run(createPacer(), 120000, 90)).toContain('fail');
     expect(run(createPacer(), 120000, 1100)).toContain('fail');
@@ -180,6 +188,20 @@ describe('the pace', () => {
     let t = 0;
     for (let i = 0; i < 40; i++) { for (let k = 0; k < 60; k++) p.tick(t += 1000 / 60); t += 5000; }
     expect(p.stats().step).toBe(0);
+  });
+});
+
+describe('winter in Norway', () => {
+  it('runs from the middle of November to the end of March', () => {
+    const on = (m, d) => isWinter(new Date(2026, m - 1, d));
+    expect([on(11, 14), on(11, 15), on(12, 25), on(3, 31), on(4, 1), on(7, 1)]).toEqual([false, true, true, true, false, false]);
+  });
+
+  it('draws every tree and house of the summer in its winter form, in the same place', () => {
+    const noise = buildNoise(), [a, b] = [false, true].map((w) => createScenery('norway', noise, w));
+    a.update(50000); b.update(50000);
+    expect(b.view.cardCount).toBe(a.view.cardCount);
+    for (let i = 0; i < a.view.cardCount; i++) expect(b.view.cards[i * CARD_FLOATS + 2]).toBe(a.view.cards[i * CARD_FLOATS + 2]);
   });
 });
 

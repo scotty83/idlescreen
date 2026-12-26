@@ -14,6 +14,7 @@ uniform float uEye;
 uniform float uMirror; // 1 while drawing what the water reflects
 uniform vec3 uSun, uAmb, uHaze, uCard, uDir;
 uniform float uThick;
+uniform float uSnow; // 1 with winter on the ground
 `;
 
 const PLACE = `
@@ -74,6 +75,24 @@ void main() { vN = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : 
 in vec2 vN; out vec4 o;
 uniform sampler2D uDay, uGold;
 uniform vec3 uMood; uniform float uSunUp; uniform vec4 uSkyAt; // drift, aspect scale, aurora clock, aurora strength
+uniform float uFalling;
+// One hanging curtain of the northern lights: a sharp folded hem, rays rising
+// from it, green below and violet where it thins out.
+vec3 curtain(float x, float s, float seed, float hem, float tall) {
+  float t = uSkyAt.z;
+  x += 0.22 * (s - hem); // the rays lean together
+  float sway = texture(uNoise, vec2(x * 0.013 + t + seed, seed)).x;
+  float fold = texture(uNoise, vec2(x * 0.050 - 2.0 * t + seed, 0.47 + seed)).x;
+  float xw = x + 0.30 * fold; // folds bunch the rays where the curtain turns
+  float y = hem + 0.30 * sway + 0.085 * fold;
+  float ray = 0.60 + 1.25 * texture(uNoise, vec2(xw * 0.30 + 3.0 * t, 0.61 + seed)).x + 0.60 * texture(uNoise, vec2(xw * 1.05 - 4.0 * t, 0.83 + seed)).x;
+  ray = max(ray, 0.10);
+  float lit = smoothstep(-0.22, 0.20, texture(uNoise, vec2(x * 0.012 - 2.0 * t, 0.19 + seed)).x);
+  float up = (s - y) / (tall * (0.55 + 0.75 * ray));
+  float glow = smoothstep(-0.14, 0.06, up) * exp(-max(up, 0.0) * 2.3);
+  vec3 tint = mix(vec3(0.20, 1.0, 0.52), vec3(0.62, 0.24, 0.88), smoothstep(0.22, 0.95, up));
+  return tint * glow * ray * (0.12 + 0.88 * lit);
+}
 float star(vec2 p) {
   vec2 c = floor(p), f = fract(p) - 0.5;
   uvec2 q = uvec2(ivec2(c) + 4096); uint h = q.x * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
@@ -102,16 +121,14 @@ void main() {
     n += vec3(0.30, 0.38, 0.52) * exp(-length(mo) * 15.0) * 0.6;
     n = mix(n, vec3(0.93, 0.95, 0.90), 1.0 - smoothstep(0.0112, 0.0125, length(mo)));
     if (uSkyAt.w > 0.0) {
-      float w1 = texture(uNoise, vec2(x * 0.035 + uSkyAt.z, 0.31)).x, w2 = texture(uNoise, vec2(x * 0.13 - uSkyAt.z * 2.0, 0.73)).x;
-      float edge = 0.125 + 0.07 * w1 + 0.022 * w2;
-      float ray = 0.6 + 0.4 * texture(uNoise, vec2(x * 0.42 + uSkyAt.z * 3.0, 0.12)).x * 1.6;
-      float band = smoothstep(edge - 0.018, edge + 0.012, s) * exp(-max(s - edge, 0.0) * 15.0) * ray;
-      n += band * mix(vec3(0.10, 0.62, 0.40), vec3(0.26, 0.24, 0.55), smoothstep(0.02, 0.14, s - edge)) * 0.55 * uSkyAt.w * (0.6 + 0.8 * abs(w2));
+      vec3 lights = curtain(x, s, 0.0, 0.130, 0.17) + 0.80 * curtain(x, s, 0.29, 0.165, 0.15) + 0.50 * curtain(x, s, 0.57, 0.095, 0.12);
+      n += (lights * 0.90 + vec3(0.015, 0.065, 0.045)) * uSkyAt.w * (1.0 - 0.6 * cloud);
     }
     c += n * uMood.z;
   }
   c = mix(c, uHaze, exp(-max(s, 0.0) * 34.0) * 0.72);
   c = mix(c, vec3(1.0, 0.97, 0.86), sunDisc);
+  c = mix(c, uHaze * mix(1.0, 0.84, up), 0.90 * uFalling); // cloud down on the hills
   o = vec4(c, 1.0);
 }`,
 };
@@ -152,6 +169,10 @@ void main() {
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.9 * g2), c, smoothstep(0.7, 2.6, y + 2.2 * g1)); // wet stone at the waterline
   float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.62, 0.80, flatness + 0.30 * fine + 0.12 * broad);
   c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
+  // Winter: open ground white, the forest dark under a broken cover.
+  float cover = smoothstep(0.50, 0.74, flatness + 0.22 * fine);
+  cover = mix(cover, clamp(0.34 + 0.62 * grain, 0.10, 0.72), trees * smoothstep(12.0, 26.0, y + 14.0 * broad));
+  c = mix(c, vec3(0.76, 0.81, 0.90) * (0.95 + 0.12 * fine), cover * uSnow * smoothstep(0.5, 1.5, y + 1.2 * g1));
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, oct(9, vP.xy).x);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
@@ -168,7 +189,7 @@ out vec3 vP;
 void main() { vec2 p = vec2(aAt.x * aAt.y, aAt.y); vP = vec3(p, aAt.z); gl_Position = place(p.x, aAt.z, p.y); }`,
   frag: `${HEAD}${NOISE}${AIR}
 in vec3 vP; out vec4 o;
-uniform int uCell; uniform float uInto; uniform float uPlain; uniform float uRow;
+uniform int uCell; uniform float uInto; uniform float uPlain; uniform float uDrift; uniform float uRow;
 uint hash(int c, int b) {
   uint h = (uint(c & 65535) * 73856093u) ^ (uint(b) * 19349663u);
   h ^= h >> 13; h *= 0x5bd1e995u; return h ^ (h >> 15);
@@ -196,6 +217,7 @@ void main() {
     float edge = min(at, 320.0 - at);
     c = mix(grass * 0.92, crop, smoothstep(2.5, 4.5 + w, edge));
   }
+  c = mix(c, vec3(0.80, 0.86, 0.96) * (0.95 + 0.10 * fine + 0.06 * broad) * (0.93 + 0.30 * texture(uNoise, vec2(vP.x / 420.0 + uDrift, vP.y / 90.0)).x), uSnow);
   float shade = 0.80 + 0.40 * smoothstep(-0.20, 0.20, shadow);
   c *= uAmb + uSun * (0.24 + 0.36 * uDir.y) * shade;
   o = vec4(air(c, d, 0.0 + (1.0 - uPlain) * 60.0), 1.0);
@@ -238,21 +260,46 @@ export const CARDS = {
   vert: `${HEAD}${PLACE}
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aMore;
-uniform float uShift;
+uniform float uShift; uniform float uRelief; uniform float uWind;
 out vec2 vUv; out vec4 vM; out vec3 vW;
+flat out vec4 vCut; flat out vec3 vReach; out vec2 vRay; flat out float vHue;
 void main() {
+  // A little wider than its picture, for the parts the relief slides outward.
+  vec2 aCorner = vec2((aCorner.x - 0.5) * (1.0 + 0.24 * uRelief) + 0.5, aCorner.y);
   vW = vec3(aCorner, aMore.z);
   float y = aAt.y + aCorner.y * aAt.w;
   vUv = aCut.xy + vec2(aCorner.x, 1.0 - aCorner.y) * aCut.zw;
+  vCut = aCut; vReach = vec3(aCut.z / aMore.x, aCut.w / aAt.w, aMore.x * 0.46); vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
-  gl_Position = place(aAt.x + uShift + (aCorner.x - 0.5) * aMore.x, y, aAt.z);
+  float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
+  vRay = vec2(x, y - uEye) / aAt.z;
+  x += uRelief * aCorner.y * aCorner.y * 0.07 * sin(uWind * (1.0 + 0.2 * aMore.w) + aMore.w * 9.0);
+  gl_Position = place(x, y, aAt.z);
 }`,
   frag: `${HEAD}${AIR}
 in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;
-uniform sampler2D uArt, uGlow; uniform float uLit;
+flat in vec4 vCut; flat in vec3 vReach; in vec2 vRay; flat in float vHue;
+uniform sampler2D uArt, uGlow, uForm; uniform float uLit; uniform float uRelief;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
-  vec4 t = texture(uArt, vUv, -0.4);
+  if (vW.z > 1.5) { // a shadow lying on the ground
+    if (uMirror > 0.5) discard;
+    vec2 q = (vW.xy - 0.5) * 2.0;
+    float a = 0.42 * (1.0 - smoothstep(0.1, 1.0, dot(q, q))) * clamp(uSun.x, 0.25, 1.0);
+    o = vec4(vec3(0.05, 0.08, 0.11) * a, a);
+    return;
+  }
+  vec2 uv = vUv, gx = dFdx(vUv), gy = dFdy(vUv);
+  float z = 0.0;
+  if (uRelief > 0.5) {
+    // The picture has a depth of its own, so near boughs slide across far ones
+    // as the train goes by. Found by following the line of sight in.
+    vec2 k = vec2(-vRay.x * vReach.x, vRay.y * vReach.y) * vReach.z;
+    for (int i = 0; i < 5; i++) { z = textureLod(uForm, uv, 0.0).r - 0.5; uv = vUv + k * z; }
+    vec2 in01 = (uv - vCut.xy) / vCut.zw;
+    if (in01.x < 0.0 || in01.x > 1.0 || in01.y < 0.0 || in01.y > 1.0) discard;
+  }
+  vec4 t = textureGrad(uArt, uv, gx * 0.76, gy * 0.76);
   float wide = fwidth(vW.y) * 0.75;
   if (vW.z > 0.5) { // a wire hung between two poles
     float a = 0.62 * (1.0 - smoothstep(0.0, wide * 1.6, abs(vW.y - 1.0 + wide + 3.4 * vW.x * (1.0 - vW.x) * 0.9)));
@@ -261,7 +308,8 @@ void main() {
   }
   if (t.a < 0.01) discard;
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
-  float g = texture(uGlow, vUv).r;
+  c *= 1.0 + vec3(0.11, 0.05, -0.05) * vHue * (1.0 - uSnow) + 0.45 * z;
+  float g = uRelief > 0.5 ? 0.0 : texture(uGlow, vUv).r;
   c = air(c, vM.x, vM.y);
   c = mix(c, vec3(1.0, 0.78, 0.42), g * uLit);
   o = vec4(c * t.a, t.a);
@@ -289,7 +337,35 @@ void main() {
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
   vec4 t = vT.w > 0.5 ? textureGrad(uCorn, vUv, gx, gy) : textureGrad(uArt, vUv, gx, gy);
   if (t.a < 0.01) discard;
-  vec3 c = air(min(t.rgb / t.a * vT.rgb, 1.0) * uCard * vM.y, vM.x, vM.z);
+  vec3 k = min(t.rgb / t.a * vT.rgb, 1.0);
+  k = mix(k, vec3(0.86, 0.91, 1.0), uSnow * mix(1.0, 0.82, (vM.y - 0.62) / 0.38));
+  vec3 lamp = mix(uCard * vM.y, (uAmb + uSun * 0.46) * vec3(0.86, 0.90, 0.96) / vec3(0.86, 0.91, 1.0), uSnow);
+  vec3 c = air(k * lamp, vM.x, vM.z);
   o = vec4(c * t.a, t.a);
+}`,
+};
+
+// Snow in the air: four depths of flakes, each drawn out along the line by the
+// speed of the train. None is nearer than 14 m, where it would only flicker.
+export const FLAKES = {
+  vert: SKY.vert,
+  frag: `${HEAD}
+in vec2 vN; out vec4 o;
+uniform vec4 uAt[4]; // travel and fall within the pattern, cell size, distance
+uniform float uFalling; uniform float uPx;
+void main() {
+  float sx = vN.x / uProj.x, s = (vN.y + uProj.z) / uProj.y, a = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float size = uAt[i].z, d = uAt[i].w;
+    vec2 p = (vec2(sx * d, s * d) + uAt[i].xy) / size;
+    vec2 c = floor(p), f = (p - c) * size;
+    uvec2 q = uvec2(ivec2(c)) & 1023u; uint h = (q.x + uint(i) * 131u) * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
+    vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
+    float px = d * uPx, big = 0.016 + 0.030 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.6);
+    vec2 v = f - size * (0.22 + 0.56 * r.xy);
+    float away = length(vec2(max(abs(v.x) - 0.012, 0.0) * 0.72, v.y));
+    a = max(a, (1.0 - smoothstep(0.0, big + px, away)) * step(r.z, 0.92 * uFalling) * (0.88 - 0.10 * float(i)));
+  }
+  o = vec4(min(uAmb * 1.15 + uSun * 0.55, 1.0) * a, a);
 }`,
 };

@@ -67,6 +67,7 @@ const pick = (r, list) => list[Math.floor(r() * list.length)];
 // what keep the pace calm: nothing regular stands nearer than about 30 m, where
 // it would flash past.
 function lanes(route, noise) {
+  const SPRUCE = ['spruce1', 'spruce2', 'spruce5', 'spruce1', 'spruce4', 'spruce2', 'spruce3', 'pine1', 'pine2', 'pine3'];
   const ground = (x, d) => landHeight(noise, x, d);
   if (route === 'norway') {
     return [
@@ -79,8 +80,8 @@ function lanes(route, noise) {
           const stand = sampleNoise(noise, x / 14000, d / 21000 + 0.31);
           if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.35 : 0)) continue;
           const birch = h < 14 && r() < 0.4;
-          put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, ['spruce1', 'spruce2', 'spruce1', 'pine']),
-            x, d, h - 0.6, (birch ? 9 : 13) + r() * 7, 0.62 + r() * 0.26);
+          put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE),
+            x, d, h - 0.6, (birch ? 9 : 12) + r() * 8, 0.66 + r() * 0.30, h < 30);
         }
       } },
       // A hamlet at the waterline every so often.
@@ -105,9 +106,9 @@ function lanes(route, noise) {
         const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
         for (let i = 0; i < n; i++) {
           const d = 31.2 + r() * 2.1;
-          put(pick(r, ['birch1', 'birch2', 'birch3', 'birch4']), at + i * (3 + r() * 4), d, 3.6 - (d - 30) * 0.12, 7.5 + r() * 3.5, 1);
+          put(pick(r, ['near1', 'near2', 'near3', 'near4']), at + i * (3.4 + r() * 4.5), d, 3.5 - (d - 30) * 0.12, 8 + r() * 4, 0.94 + r() * 0.1);
         }
-        if (r() < 0.6) put('bush', at + 9 + r() * 8, 31.2 + r() * 2, 3.2, 2 + r(), 1);
+        if (r() < 0.6) put('nearbush', at + 9 + r() * 8, 31.2 + r() * 2, 3.2, 1.8 + r(), 1);
       } },
     ];
   }
@@ -123,7 +124,7 @@ function lanes(route, noise) {
     { len: 320, reach: 1200, fill(x0, r, put) {
       const n = Math.floor(r() * 3);
       for (let i = 0; i < n; i++) put(pick(r, ['hedge1', 'hedge2', 'hedge1']), x0 + r() * 320, 520 + r() * 600, -0.4, 11 + r() * 5, 0.92);
-      if (r() < 0.5) put(pick(r, ['oak', 'maple', 'cottonwood', 'elm']), x0 + r() * 320, 240 + r() * 260, -0.4, 13 + r() * 6, 0.96);
+      if (r() < 0.5) put(pick(r, ['oak', 'maple', 'cottonwood', 'elm']), x0 + r() * 320, 240 + r() * 260, -0.4, 13 + r() * 6, 0.96, true);
     } },
     // A farm: house under its trees, barn, and something tall.
     { len: 900, reach: 700, fill(x0, r, put) {
@@ -146,7 +147,7 @@ function lanes(route, noise) {
   ];
 }
 
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, wire?, spare
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 wire, 2 ground shadow), hue
 export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, corn? | tint, spare
 const MAX_CARDS = 1400;
 const MAX_STRIPS = 220;
@@ -154,8 +155,8 @@ const MAX_STRIPS = 220;
 // The scenery now in view, as two instance buffers written in place. `base` is
 // the track position the x values are measured from: the shader only ever sees
 // small numbers, however far the train has come.
-export function createScenery(route, noise) {
-  const sprites = ATLAS[route];
+export function createScenery(route, noise, winter = false) {
+  const sprites = ATLAS[winter ? `${route}-winter` : route];
   const made = lanes(route, noise);
   const cells = made.map(() => new Map());
   const cards = new Float32Array(MAX_CARDS * CARD_FLOATS);
@@ -169,10 +170,14 @@ export function createScenery(route, noise) {
     const held = cells[k].get(i);
     if (held) return held;
     const list = [];
-    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade) => {
+    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false) => {
       const wire = name === 'wire';
       const [u, v, w, th] = wire ? [0, 0, 0, 0] : sprites[name];
-      list.push({ x, d, y, h, u, v, w, th, wide: wire ? lane.len : h * (w / th), shade, wire: wire ? 1 : 0 });
+      const wide = wire ? lane.len : h * (w / th);
+      // Something standing in the open throws a soft shadow away from the sun.
+      if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.5, shade: 1, kind: 2, hue: 0 });
+      // A little warmer or cooler than its neighbours, and its own beat in the wind.
+      list.push({ x, d, y, h, u, v, w, th, wide, shade, kind: wire ? 1 : 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1 });
     });
     cells[k].set(i, list);
     return list;
@@ -189,7 +194,7 @@ export function createScenery(route, noise) {
     if (route === 'norway') {
       for (const [d, y, h, p] of [[40, 2.2, 1.6, 0.1], [36.5, 2.8, 1.6, 0.62], [33.5, 3.2, 1.5, 0.43], [31, 3.5, 1.4, 0.71], [29, 3.72, 1.3, 0.27], [27.2, 3.85, 1.2, 0.87], [25.6, 3.9, 1.15, 0.5], [24.2, 3.9, 1.1, 0.15]]) {
         const k = 0.70 + (40 - d) * 0.017;
-        strip(x - 60, x + 80, d, y, h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
+        strip(x - 60, x + 80, d, y, winter ? h * 0.62 : h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
       }
       view.nearStrip = 3; // the near trees stand between the third and the fourth
       return;
@@ -235,7 +240,7 @@ export function createScenery(route, noise) {
       const c = seen[seen.length - view.cardCount + i], o = i * CARD_FLOATS;
       cards[o] = c.x - view.base; cards[o + 1] = c.y; cards[o + 2] = c.d; cards[o + 3] = c.h;
       cards[o + 4] = c.u; cards[o + 5] = c.v; cards[o + 6] = c.w; cards[o + 7] = c.th;
-      cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = c.wire; cards[o + 11] = 0;
+      cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = c.kind; cards[o + 11] = c.hue;
     }
     view.nearCard = view.cardCount;
     while (view.nearCard > 0 && cards[(view.nearCard - 1) * CARD_FLOATS + 2] < 45) view.nearCard--;

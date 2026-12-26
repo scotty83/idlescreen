@@ -10,14 +10,16 @@
 // removing it (a tap, or Escape) from places that know nothing of a GPU.
 
 import { GLASS, PLATE_ASPECT } from './atlas.js';
-import { buildNoise, mips, SIZE } from './noise.js';
+import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, OCTAVES, HALF_FOV, FIELD, CARD_FLOATS, STRIP_FLOATS, createScenery, wrapCell } from './scenery.js';
-import { sunAltitude, moodAt, moodName, lookFor } from './light.js';
+import { sunAltitude, moodAt, moodName, isWinter, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import * as S from './shaders.js';
 
 const SPEED = 11; // metres a second. Faster, and the near bank strobes.
 const ART = 'assets/train/';
+const SHARPEST = 1.5; // canvas pixels to a CSS one, at most, where the screen has them
+const FLAKES = [[14, 0.95], [22, 1.25], [36, 1.7], [60, 2.4]]; // distance, cell size
 const SKIES = { norway: 'sky-no', midwest: 'sky-mw' };
 
 // Why this board will not be asked again before the page reloads: no WebGL2, a
@@ -172,21 +174,22 @@ function sheet(profile) {
 
 const frac = (v) => v - Math.floor(v);
 
-function createRenderer(gl, route, noise, art) {
+function createRenderer(gl, route, noise, art, winter) {
   const { eye, horizon } = ROUTES[route];
   const plain = route === 'midwest';
   const prog = buildPrograms(gl, plain
     ? { sky: S.SKY, ground: S.GROUND, cards: S.CARDS, strips: S.STRIPS }
-    : { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, cards: S.CARDS, strips: S.STRIPS });
+    : { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, cards: S.CARDS, strips: S.STRIPS, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
     atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
+    near: art.near && imageTexture(gl, art.near, { premultiply: true }), form: art.form && imageTexture(gl, art.form),
     corn: art.corn && imageTexture(gl, art.corn, { repeat: true, premultiply: true }),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const t of [tex.atlas, tex.corn, tex.grass]) {
+  if (aniso) for (const t of [tex.atlas, tex.near, tex.corn, tex.grass]) {
     if (!t) continue;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
@@ -211,7 +214,7 @@ function createRenderer(gl, route, noise, art) {
   const ground = flat(plain ? [[18, 0], [40, 0], [126, 0], [600, 0], [16000, 0]] : [[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = plain ? null : flat([[40, 0], [160, 0], [640, 0]]);
 
-  const scenery = createScenery(route, noise);
+  const scenery = createScenery(route, noise, winter);
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
   const instanced = (data, floats, attrs) => {
     const live = { };
@@ -265,8 +268,18 @@ function createRenderer(gl, route, noise, art) {
 
   const octaves = new Float32Array(40);
 
-  function draw(x, clock, mood) {
+  // How hard it is snowing at this point of the line, 0 to 1: showers a few
+  // minutes long with clear sky between, for the northern lights.
+  const snowing = (x) => Math.min(1, Math.max(0, sampleNoise(noise, x / 150000, 0.37) * 6 - 0.1));
+
+  function draw(x, clock, mood, fall = winter ? snowing(x) : 0) {
     const look = lookFor(route, mood);
+    look.thick *= 1 + 2.6 * fall;
+    if (!plain) { // the lights overhead catch the snow a little
+      const lights = mood.night * (1 - fall);
+      look.amb[1] += 0.045 * lights; look.amb[2] += 0.02 * lights;
+    }
+    if (winter) look.water = look.water.map((v) => v * 0.8);
     if (scenery.update(x)) {
       gl.bindBuffer(gl.ARRAY_BUFFER, cards.buf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.cards, 0, scenery.view.cardCount * CARD_FLOATS);
@@ -287,6 +300,8 @@ function createRenderer(gl, route, noise, art) {
       gl.uniform3fv(u.uProj, proj); gl.uniform1f(u.uEye, eye + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
       gl.uniform3fv(u.uSun, look.sun); gl.uniform3fv(u.uAmb, look.amb); gl.uniform3fv(u.uHaze, look.haze);
       gl.uniform3fv(u.uCard, look.card); gl.uniform3fv(u.uDir, look.dir); gl.uniform1f(u.uThick, look.thick);
+      if (u.uSnow) gl.uniform1f(u.uSnow, winter ? 1 : 0);
+      if (u.uFalling) gl.uniform1f(u.uFalling, fall);
       if (u.uNoise) gl.uniform1i(u.uNoise, 0);
       if (u.uOct) gl.uniform4fv(u.uOct, octaves);
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
@@ -310,16 +325,17 @@ function createRenderer(gl, route, noise, art) {
       const u = use(prog.sky, mirror);
       unit(1, tex.day); unit(2, tex.gold);
       gl.uniform1i(u.uDay, 1); gl.uniform1i(u.uGold, 2);
-      gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 2600), plain ? 0 : 1);
+      gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 900), plain ? 0 : 1);
       gl.uniform1f(u.uSunUp, plain ? 0.045 : 0.135);
       gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LESS);
     };
-    const standing = (mirror, from, to) => {
+    const standing = (mirror, from, to, near = false) => {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       const u = use(prog.cards, mirror);
-      unit(1, tex.atlas); unit(2, tex.glow);
-      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit);
+      unit(1, near ? tex.near : tex.atlas); unit(2, tex.glow); unit(3, near ? tex.form : tex.glow);
+      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1i(u.uForm, 3); gl.uniform1f(u.uLit, look.lit);
+      gl.uniform1f(u.uRelief, near ? 1 : 0); gl.uniform1f(u.uWind, (clock * 1.3) % (Math.PI * 2000));
       drawRun(cards, CARD_FLOATS, 3, from, to - from);
     };
 
@@ -341,7 +357,7 @@ function createRenderer(gl, route, noise, art) {
     }
     {
       const u = use(prog.ground, false);
-      gl.uniform1f(u.uPlain, plain ? 1 : 0);
+      gl.uniform1f(u.uPlain, plain ? 1 : 0); gl.uniform1f(u.uDrift, frac(x / 420));
       gl.uniform1i(u.uCell, wrapCell(Math.floor(x / FIELD)));
       gl.uniform1f(u.uInto, x - Math.floor(x / FIELD) * FIELD);
       gl.uniform1f(u.uRow, x - Math.floor(x / 1.525) * 1.525);
@@ -359,8 +375,16 @@ function createRenderer(gl, route, noise, art) {
     const { nearCard, cardCount, nearStrip, stripCount } = scenery.view;
     standing(false, 0, nearCard);
     strip(0, nearStrip);
-    standing(false, nearCard, cardCount);
+    if (tex.near) standing(false, nearCard, cardCount, true);
     strip(nearStrip, stripCount);
+    if (prog.flakes && fall > 0.01) {
+      const u = use(prog.flakes, false);
+      gl.disable(gl.DEPTH_TEST);
+      gl.uniform4fv(u.uAt, FLAKES.flatMap(([d, size], i) => [(x + clock * 0.9 + 31 * i) % (1024 * size), (clock * (1.05 + 0.1 * i) + 2000 + 17 * i) % (1024 * size), size, d]));
+      gl.uniform1f(u.uPx, 2 * HALF_FOV / width);
+      gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.DEPTH_TEST);
+    }
     gl.bindVertexArray(null);
     gl.depthMask(true);
   }
@@ -399,13 +423,15 @@ function createGpuClock(gl) {
 // (the settings preview), instead of following it.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, front = false, onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, front = false, winter = route === 'norway' && isWinter(new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
+  const cabin = (innerWidth || 1920) * (globalThis.devicePixelRatio || 1) > 2200 ? '-4k' : '';
   const root = document.createElement('div');
   root.className = 'trainwin';
   root.innerHTML = `<div class="trainwin__stage"><canvas class="trainwin__view"></canvas>
-    <img class="trainwin__cabin" alt="" src="${ART}cabin-day.webp"><img class="trainwin__cabin trainwin__cabin--night" alt="" src="${ART}cabin-night.webp"></div>
+    <img class="trainwin__cabin" alt="" src="${ART}cabin-day${cabin}.webp"><img class="trainwin__cabin trainwin__cabin--night" alt="" src="${ART}cabin-night${cabin}.webp"></div>
     ${readout ? '<div class="trainwin__readout"></div>' : ''}`;
   const canvas = root.querySelector('canvas');
   const night = root.querySelector('.trainwin__cabin--night');
@@ -459,8 +485,9 @@ export async function createTrain(host, { route, before = null, loc, tour = null
 
   let paint, pacer, gpu;
   try {
-    const sky = SKIES[route];
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: route, glow: `${route}-lit`, grass: 'grass' };
+    const sky = SKIES[route], set = winter ? `${route}-winter` : route;
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass' };
+    if (route === 'norway') { names.near = `${set}-near`; names.form = `${set}-near-depth`; }
     if (route === 'midwest') names.corn = 'corn';
     const art = Object.fromEntries(await Promise.all([
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
@@ -478,8 +505,8 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     }
     ({ gl, name } = opened);
     canvas.addEventListener('webglcontextlost', lost);
-    paint = createRenderer(gl, route, buildNoise(), art);
-    pacer = createPacer();
+    paint = createRenderer(gl, route, buildNoise(), art, winter);
+    pacer = createPacer(sharp);
     gpu = createGpuClock(gl);
   } catch (err) {
     // A picture that did not arrive is the network's fault and worth another
@@ -525,7 +552,8 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     x += dt * SPEED; clock += dt; toured += dt;
     light(now); size();
     const timed = gpu.begin();
-    paint.draw(x, clock, mood);
+    // The preview has no time to wait for a shower: snow by day, clearing by night.
+    paint.draw(x, clock, mood, winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
     if (timed) gpu.end();
   }
 
