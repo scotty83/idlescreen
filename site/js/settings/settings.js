@@ -2,7 +2,7 @@
 // sections; every control is a ≥56px touch target; no typing anywhere
 // (setup codes use the on-page keypad, names come from the companion page).
 
-import { isLaunched, isAdvancedHidden, normalizeConfig, encodeConfig, ART_CATS, NJT_LINES, CURATED_SOURCES, TRAIN_SOURCES } from '../config.js';
+import { isLaunched, isAdvancedHidden, normalizeConfig, encodeConfig, ART_CATS, NJT_LINES, CURATED_SOURCES, TRAIN_SOURCES, TRAIN_LIGHTS } from '../config.js';
 import { WIDGET_LABELS } from '../catalog.js';
 import { loadCache, markPendingEdit, takePendingEdit, applyConfig } from '../store.js';
 import { saveButton } from '../savebutton.js';
@@ -1462,7 +1462,7 @@ async function openSsPreview(source) {
       const { createTrain } = await import('../train/engine.js');
       if (!ov.isConnected) return;
       const view = await createTrain(ov, {
-        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, tour: 0, readout: true, front: true,
+        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, light: state.cfg.screensaver.light, tour: state.cfg.screensaver.light === 'night' ? 36 : 0, readout: true, front: true,
         onFail: () => { ov.innerHTML = '<div class="ss-preview__hint">This board could not keep the train window running. Tap to close.</div>'; },
       });
       if (!view && ov.isConnected) ov.innerHTML = '<div class="ss-preview__hint">This board cannot show the train window. It would show the Art slideshow instead. Tap to close.</div>';
@@ -1516,7 +1516,10 @@ async function renderScreensaver() {
       </div>
       ${CLOCK_IDS.includes(id) && ss.source === id ? `
       ${id === 'worldclocks' ? switchRow('Hour markers', { on: ss.markers, attr: 'data-ss-markers', row: 'row row--control ss-suboption' }) : ''}
-      ${switchRow('Backdrop image <small>· a daily photo behind the clock</small>', { on: ss.backdrop, attr: 'data-ss-backdrop', row: 'row row--control ss-suboption' })}` : ''}`).join('')}</div>
+      ${switchRow('Backdrop image <small>· a daily photo behind the clock</small>', { on: ss.backdrop, attr: 'data-ss-backdrop', row: 'row row--control ss-suboption' })}` : ''}
+      ${TRAIN_SOURCES[id] && ss.source === id ? `
+      <div class="segmented ss-suboption" role="group" aria-label="Light outside the train">${Object.entries(TRAIN_LIGHTS).map(([light, name]) =>
+        `<button class="seg ${(ss.light ?? 'cycle') === light ? 'is-active' : ''}" data-ss-light="${light}" aria-pressed="${(ss.light ?? 'cycle') === light}">${name}</button>`).join('')}</div>` : ''}`).join('')}</div>
     ${switchRow('Show the info strip (weather + next trains) along the bottom', { on: ss.strip, attr: 'data-ss-strip', row: 'row row--control ss-striprow' })}
     <p class="pane__hint">If a photo source loses its album, the board falls back to the Art slideshow, so the screen never goes empty. Press Save to apply.</p>`;
   pane().querySelectorAll('[data-ss-src]').forEach((row) =>
@@ -1526,6 +1529,12 @@ async function renderScreensaver() {
     }));
   pane().querySelectorAll('[data-ss-prev]').forEach((btn) =>
     btn.addEventListener('click', () => openSsPreview(btn.dataset.ssPrev)));
+  pane().querySelectorAll('[data-ss-light]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      if (btn.dataset.ssLight === 'cycle') delete state.cfg.screensaver.light;
+      else state.cfg.screensaver.light = btn.dataset.ssLight;
+      renderScreensaver();
+    }));
   pane().querySelector('[data-ss-strip]').addEventListener('click', () => {
     state.cfg.screensaver.strip = !state.cfg.screensaver.strip;
     renderScreensaver();

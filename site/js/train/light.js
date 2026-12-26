@@ -30,6 +30,17 @@ export function moodAt(altitude) {
   return { day: up * high, gold: up * (1 - high), night: 1 - up };
 }
 
+// How the light runs, by the board's setting: a whole day every twenty minutes,
+// so that anyone who sees the view in office hours sees all of it; the sun
+// outside; or night throughout. The short day is read off the clock, so boards
+// side by side agree and one that restarts carries on.
+export const DAY_LONG = 20 * 60000;
+export function moodNow(light, date, loc) {
+  if (light === 'night') return { day: 0, gold: 0, night: 1 };
+  if (light === 'real') return moodAt(sunAltitude(date, loc?.lat ?? 40.75, loc?.lon ?? -73.99));
+  return moodAt(3 + 25 * Math.sin(date.getTime() / DAY_LONG * 2 * Math.PI));
+}
+
 // Norway has a winter: snow lies from the middle of November to the end of March.
 export function isWinter(date) {
   const m = date.getMonth();

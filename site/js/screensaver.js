@@ -224,6 +224,7 @@ function enter(cfg) {
   // A slideshow is up: the minute is the cadence its manifest renews on, so a
   // screensaver up for hours keeps live URLs until the nightly reload.
   if (slideshow) refreshManifest();
+  train?.setLight?.(cfg.screensaver?.light);
   acquire(cfg);
 }
 
@@ -342,7 +343,7 @@ async function startTrain(src, cfg, stale) {
     if (stale()) return null;
     let view = null;
     view = await createTrain($('#ambient'), {
-      route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, stale,
+      route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, light: cfg.screensaver?.light, stale,
       onFail: () => {
         if (!view || train !== view) return;
         train = null;

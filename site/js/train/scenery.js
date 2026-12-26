@@ -50,6 +50,35 @@ export const armsNear = (x) => [-3, -2, -1, 0, 1, 2, 3].map((k) => arm(Math.floo
 // below: how far above its usual height the train is.
 export const lift = (x) => 18 * (1 - armsNear(x).reduce((p, a) => p * smooth(250, 1000, Math.abs(x - a.x)), 1));
 
+// ---- the woods ----
+
+// Between some fjords the line leaves the water and runs through forest: the
+// ground on our own side rises and hides the far shore for a minute or two.
+// Where one lies between fjord `i` and the next, or null.
+export function wood(i) {
+  const r = rng((Math.imul(i, 0x1b873593) ^ 0x3c1f) >>> 0), a = arm(i).x, b = arm(i + 1).x;
+  const half = Math.min((b - a) / 2 - 460, 260 + r() * 260);
+  return r() < 0.22 || half < 190 ? null : { x: (a + b) / 2, half };
+}
+let woodsAt = null, near = null;
+export const WOOD_FROM = 36, WOOD_TO = 150; // metres out from the window
+// How much of the wood's ground there is at a point, 0 to 1. Its far side comes
+// in later and leaves sooner, so its ends run down to the water on a slant.
+export function wooded(x, d) {
+  const k = Math.floor(x / ARM);
+  if (k !== woodsAt) { woodsAt = k; near = [k - 2, k - 1, k, k + 1].map(wood).filter(Boolean); }
+  let w = 0;
+  for (const m of near) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60));
+  return w;
+}
+export function woodHeight(noise, x, d) {
+  const w = wooded(x, d);
+  if (w <= 0) return -5;
+  const swell = sampleNoise(noise, x / 15000, 0.61 + d / 21000), knoll = sampleNoise(noise, x / 2300, d / 2300 + 0.2);
+  const y = 2.6 + (8 + 9 * swell) * (smooth(WOOD_FROM, 98, d) - 1.5 * smooth(100, WOOD_TO, d)) + 2.2 * knoll * smooth(WOOD_FROM, 60, d);
+  return -5 + w * (y + 5);
+}
+
 // The three that shape the shore here, kept from one question to the next:
 // following a stream downhill asks thousands of times about the same ones.
 let about = null, trio = null;
@@ -171,6 +200,27 @@ function lanes(noise, sprites) {
       const light = r() < 0.55;
       put(light ? 'lighthouse' : 'pineislet', x, d, -0.4, light ? 17 : 11, 1, false, r() < 0.5);
     } },
+    // The woods on our own side: thick in stands, with clearings, and now and
+    // then a cabin in one.
+    { len: 30, reach: WOOD_TO, own: true, fill(x0, r, put, i) {
+      if (wooded(x0 + 15, WOOD_FROM) <= 0) return;
+      const home = i % 9 === 0 && r() < 0.75 ? { x: x0 + 15, d: 66 + r() * 10, name: pick(r, ['darkcabin', 'turfcabin', 'ochrehouse', 'redhouse']) } : null;
+      if (home && wooded(home.x, home.d) > 0.98) put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) - 0.5, HOMES[home.name][0], 1, true, r() < 0.5);
+      for (let n = 0; n < 58; n++) {
+        const x = x0 + r() * 30, d = 43 + r() * 88, y = woodHeight(noise, x, d), birch = r() < 0.16;
+        const stand = sampleNoise(noise, x / 9000, d / 9000 + 0.13);
+        if (y < 1.2 || r() < 0.22 - stand * 2.2) continue;
+        // Open ground before the cabins, whichever stretch they fall in.
+        const c = Math.round(x0 / 30 / 9) * 270 + 15;
+        if (Math.abs(x - c) < 13 + (76 - d) * 0.35 && d < 80) continue;
+        put(d < 62 && r() < 0.4 ? 'nearspruce' : `near-${birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE)}`,
+          x, d, y - 0.4, (birch ? 8 : 9) + r() * 9, 0.66 + r() * 0.32, true);
+      }
+      for (let n = 0; n < 11; n++) {
+        const x = x0 + r() * 30, d = 41 + r() ** 1.4 * 44, y = woodHeight(noise, x, d);
+        if (y > 1.2) put('nearbush', x, d, y - 0.15, 0.5 + r() ** 2 * 1.5, 0.80 + r() * 0.25);
+      }
+    } },
     // Birches on the near bank, in loose groups with open water between.
     { len: 70, reach: 60, fill(x0, r, put) {
       if (r() < 0.25) return;
@@ -185,18 +235,18 @@ function lanes(noise, sprites) {
 }
 
 const MAX_MOVERS = 64;
-// Boats by height, metres, and how they keep company: ships that nearly match
-// the train, ones that meet it, and small craft going about their day. No boat
+// Boats by height, metres, and how they keep company: ships going our
+// way, slowly enough to be passed, ones that meet us, and small craft going about their day. No boat
 // is in two of these lines, and each line takes turns, so none meets its double.
 const CRAFT = { ship: 17, ferry: 13, trawler: 11, sjark: 7, yacht: 13, rowboat: 2.7 };
 const FLEET = {
   summer: [
-    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 620, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
     { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'yacht'], seed: 23 },
     { len: 430, speed: 0.7, d: 166, crafts: ['rowboat', 'sjark'], seed: 37 },
   ],
   winter: [
-    { len: 620, speed: 5, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 620, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
     { len: 900, speed: -2.6, d: 186, crafts: ['trawler'], seed: 23 },
     { len: 640, speed: 0.7, d: 166, crafts: ['sjark'], seed: 37 },
   ],
@@ -227,11 +277,13 @@ export function stream(noise, x, r) {
 }
 export const FALL_FLOATS = 8; // x, y, d, side | way across, metres down, half-width, strength
 const MAX_FALLS = 2600; // corners
+export const WOOD_FLOATS = 6; // x, y, d, how wooded | slope along and out
+const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
 
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 2 ground shadow, 3 gull, 4 wake), hue
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
-const MAX_STANDS = 1100;
+const MAX_STANDS = 1500;
 export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, spare | tint, spare
 const MAX_CARDS = 1400;
 const MAX_STRIPS = 220;
@@ -252,7 +304,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const stands = new Float32Array(MAX_STANDS * STAND_FLOATS);
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
-  const view = { falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
+  const woods = new Float32Array((WOOD_ROWS.length - 1) * 24 * 6 * WOOD_FLOATS);
+  const view = { woods, woodCorners: 0, falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -261,15 +314,17 @@ export function createScenery(route, noise, winter = false, solid = []) {
     if (held) return held;
     const list = [];
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false, flip = false) => {
+      const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;
       const [u, v, w, th] = !sprites[name] ? [0, 0, 0, 0] : sprites[name];
       const wide = tree ? h * 0.8 : h * (w / th);
       // Something standing in the open throws a soft shadow away from the sun.
-      // A building's lies before its door, where the ground meets the wall.
-      if (grounded && HOMES[name]) list.push({ x: x + wide * 0.05, d: d - 2, y: landHeight(noise, x, d - 2) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.3, shade: 1, kind: 2, hue: 0 });
+      // A building's lies before its door, where the ground meets the wall, and
+      // so does a tree's in our own woods.
+      if (grounded && (own || HOMES[name])) list.push({ x: x + wide * 0.05, d: d - 2, y: (own ? woodHeight : landHeight)(noise, x, d - 2) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * (name.includes('birch') ? 0.6 : 1.3), shade: 1, kind: 2 + own, hue: 0 });
       else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
-      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
+      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }, i);
     cells[k].set(i, list);
     return list;
@@ -287,6 +342,23 @@ export function createScenery(route, noise, winter = false, solid = []) {
       const k = 0.70 + (40 - d) * 0.017;
       strip(x - 60, x + 80, d, y, winter ? h * 0.62 : h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
     }
+  }
+
+  // The ground of the woods: a small grid fixed to the land, written afresh with
+  // each step. Empty when there is none about.
+  function writeWoods(x) {
+    let n = 0;
+    const at = (px, d) => {
+      const y = woodHeight(noise, px, d);
+      woods.set([px - view.base, y, d, wooded(px, d), (woodHeight(noise, px + 3, d) - y) / 3, (woodHeight(noise, px, d + 3) - y) / 3], n++ * WOOD_FLOATS);
+    };
+    if ([-140, -70, 0, 70, 140].some((o) => wooded(x + o, WOOD_FROM) > 0)) {
+      for (let r = 0; r + 1 < WOOD_ROWS.length; r++) for (let c = -11; c < 13; c++) {
+        const a = view.base + c * 10, b = a + 10, near = WOOD_ROWS[r], far = WOOD_ROWS[r + 1];
+        at(a, near); at(b, near); at(a, far); at(a, far); at(b, near); at(b, far);
+      }
+    }
+    view.woodCorners = n;
   }
 
   // At most one stream to a stretch of line, laid out as triangles once.
@@ -367,6 +439,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
     view.runs.sort((a, b) => a.d - b.d);
     writeStrips(x);
     writeFalls(x);
+    writeWoods(x);
     return true;
   }
 

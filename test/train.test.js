@@ -8,8 +8,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
-import { createScenery, hamlet, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
-import { isWinter, sunAltitude, moodAt, lookFor } from '../site/js/train/light.js';
+import { createScenery, hamlet, wood, wooded, woodHeight, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
+import { isWinter, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
 import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
 import { ATLAS, GLASS } from '../site/js/train/atlas.js';
@@ -458,5 +458,86 @@ describe('patterns on the land', () => {
       expect(Number.isInteger(wraps), name).toBe(true);
       expect(wraps / travel, name).toBeCloseTo(1 / tile, 12);
     }
+  });
+});
+
+describe('the woods', () => {
+  it('come and go between the fjords, never across the mouth of one', () => {
+    let some = 0;
+    for (let i = 0; i < 200; i++) {
+      expect(wooded(arm(i).x, 36)).toBe(0);
+      for (const off of [-330, 330]) expect(wooded(arm(i).x + off, 36)).toBe(0);
+      const w = wood(i);
+      if (!w) continue;
+      some++;
+      expect(wooded(w.x, 36)).toBe(1);
+    }
+    expect(some).toBeGreaterThan(80);
+    expect(some).toBeLessThan(180); // some stretches stay on the water
+  });
+
+  it('stand their trees on the ground, on our side of the water', () => {
+    const noise = buildNoise(), i = [...Array(50).keys()].find((k) => wood(k)), { x } = wood(i);
+    const s = createScenery('norway', noise, false, ['near-spruce1', 'near-spruce2', 'near-pine1', 'nearspruce']);
+    s.update(x);
+    let trees = 0;
+    for (const { name, from, count } of s.view.runs) for (let k = from; k < from + count; k++) {
+      const [at, y, d] = s.view.stands.slice(k * STAND_FLOATS, k * STAND_FLOATS + 3);
+      if (!name.startsWith('near-')) continue;
+      trees++;
+      expect(d).toBeLessThan(150);
+      expect(Math.abs(y - woodHeight(noise, at + s.view.base, d))).toBeLessThan(0.6);
+    }
+    expect(trees).toBeGreaterThan(40);
+    expect(s.view.woodCorners).toBeGreaterThan(0);
+    s.update(arm(i).x);
+    expect(s.view.woodCorners).toBe(0);
+  });
+});
+
+describe('the ships', () => {
+  it('are passed within a minute, whichever way they are going', () => {
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', buildNoise(), winter), since = new Map();
+      let longest = 0;
+      for (let clock = 0; clock < 6000; clock += 1) {
+        s.move(clock * 6.5, clock, 0);
+        const now = new Set();
+        for (let i = 0; i < s.view.moverCount; i++) {
+          const c = s.view.movers.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
+          if (c[10] !== 0 || Math.abs(c[0]) > c[2] * 0.53 + c[8] / 2) continue;
+          const who = `${c[4].toFixed(4)},${c[5].toFixed(4)}`;
+          now.add(who);
+          since.set(who, (since.get(who) ?? 0) + 1);
+          longest = Math.max(longest, since.get(who));
+        }
+        for (const who of since.keys()) if (!now.has(who)) since.delete(who);
+      }
+      expect(longest).toBeGreaterThan(10);
+      expect(longest).toBeLessThan(60);
+    }
+  });
+});
+
+describe('the light setting', () => {
+  const ny = { lat: 40.7, lon: -74 };
+  it('shows a whole day, night included, every twenty minutes', () => {
+    const share = { day: 0, gold: 0, night: 0 };
+    for (let t = 0; t < DAY_LONG; t += 5000) {
+      const m = moodNow(undefined, new Date(1.8e12 + t), ny);
+      for (const k of Object.keys(share)) share[k] += m[k] / (DAY_LONG / 5000);
+    }
+    for (const v of Object.values(share)) expect(v).toBeGreaterThan(0.15);
+    expect(moodNow('cycle', new Date(1.8e12), ny)).toEqual(moodNow('cycle', new Date(1.8e12 + DAY_LONG), ny));
+  });
+  it('can follow the sun outside, or stay at night', () => {
+    const noon = new Date('2026-06-21T17:00:00Z'), late = new Date('2026-06-21T05:00:00Z');
+    expect(moodNow('real', noon, ny).day).toBe(1);
+    expect(moodNow('real', late, ny).night).toBe(1);
+    expect(moodNow('night', noon, ny)).toEqual({ day: 0, gold: 0, night: 1 });
+  });
+  it('is kept with the train, and only when it is not the default', () => {
+    const light = (v) => normalizeConfig({ screensaver: { source: 'trainnorway', light: v } }).screensaver.light;
+    expect([light('real'), light('night'), light('cycle'), light('nonsense'), light()]).toEqual(['real', 'night', undefined, undefined, undefined]);
   });
 });

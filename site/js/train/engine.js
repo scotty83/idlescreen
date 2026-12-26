@@ -11,8 +11,8 @@
 
 import { GLASS, PLATE_ASPECT } from './atlas.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, OCTAVES, HALF_FOV, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, createScenery, arm, armsNear, lift } from './scenery.js';
-import { sunAltitude, moodAt, moodName, isWinter, lookFor } from './light.js';
+import { ROUTES, OCTAVES, HALF_FOV, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift } from './scenery.js';
+import { moodNow, moodName, isWinter, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
 import * as S from './shaders.js';
@@ -186,7 +186,7 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter) {
   const { eye, horizon } = ROUTES[route];
-  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -226,7 +226,9 @@ function createRenderer(gl, route, noise, art, winter) {
   const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
 
   const models = growTrees(winter);
-  const scenery = createScenery(route, noise, winter, Object.keys(models).sort((a, b) => b.startsWith('near') - a.startsWith('near')));
+  // The far side's trees grow in the woods on ours too, by another name.
+  const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
+  const scenery = createScenery(route, noise, winter, [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)].sort((a, b) => b.startsWith('near') - a.startsWith('near')));
   const standing3d = buffer(scenery.view.stands, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
   const trees = Object.fromEntries(Object.entries(models).map(([name, { at, index }]) => [name, { count: index.length, vao: vao(() => {
     buffer(at);
@@ -234,6 +236,7 @@ function createRenderer(gl, route, noise, art, winter) {
     buffer(index, gl.ELEMENT_ARRAY_BUFFER);
     for (const i of [4, 5]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   }) }]));
+  for (const k of FOREST) trees[`near-${k}`] = trees[k];
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
   const instanced = (data, floats, attrs) => {
     const live = { };
@@ -262,6 +265,12 @@ function createRenderer(gl, route, noise, art, winter) {
   falls.vao = vao(() => {
     falls.buf = buffer(scenery.view.falls, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
     for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, FALL_FLOATS * 4, i * 16); }
+  });
+  const woods = { };
+  woods.vao = vao(() => {
+    woods.buf = buffer(scenery.view.woods, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, WOOD_FLOATS * 4, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, WOOD_FLOATS * 4, 16);
   });
   const movers = instanced(scenery.view.movers, CARD_FLOATS, 3);
   const strips = instanced(scenery.view.strips, STRIP_FLOATS, 3);
@@ -341,6 +350,8 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.stands);
       gl.bindBuffer(gl.ARRAY_BUFFER, falls.buf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.falls, 0, scenery.view.fallCorners * FALL_FLOATS);
+      gl.bindBuffer(gl.ARRAY_BUFFER, woods.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.woods, 0, scenery.view.woodCorners * WOOD_FLOATS);
     }
     const plain = (v) => Math.min(1, Math.max(0, v));
     scenery.move(x, clock, plain((0.5 - mood.night) * 4) * plain((0.7 - fall) * 4));
@@ -426,7 +437,7 @@ function createRenderer(gl, route, noise, art, winter) {
       }
       const u = use(prog.cards, mirror);
       unit(1, tex.atlas); unit(2, tex.glow);
-      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit);
+      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uRaise, above - bank);
       drawRun(cards, CARD_FLOATS, 3, 0, scenery.view.cardCount);
       gl.uniform1f(u.uShift, 0); // these are placed from the train itself
       drawRun(movers, CARD_FLOATS, 3, 0, scenery.view.moverCount);
@@ -451,6 +462,11 @@ function createRenderer(gl, route, noise, art, winter) {
       drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount);
     }
     wood(false);
+    if (scenery.view.woodCorners) {
+      const u = use(prog.woods, false);
+      gl.uniform1f(u.uEye, bank + sway);
+      gl.bindVertexArray(woods.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.woodCorners);
+    }
     {
       const u = use(prog.water, false);
       unit(1, seen.tex); gl.uniform1i(u.uSeen, 1);
@@ -484,7 +500,7 @@ function createRenderer(gl, route, noise, art, winter) {
     if (prog.flakes && fall > 0.01) {
       const u = use(prog.flakes, false);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform1f(u.uPx, 2 * HALF_FOV / width); gl.uniform1f(u.uStreak, moved * (DRIFT + 0.12));
+      gl.uniform1f(u.uPx, 2 * HALF_FOV / width); gl.uniform1f(u.uSway, (clock * 0.9) % (2 * Math.PI));
       gl.bindVertexArray(empty);
       FLAKES.forEach(([d, size], i) => {
         const across = Math.ceil(2 / proj[0] * d / size) + 1, down = Math.ceil(2 / proj[1] * d / size) + 1;
@@ -528,10 +544,11 @@ function createGpuClock(gl) {
 // `loc` is the board's { lat, lon }, for the sun. A number for `tour`
 // runs through day, golden hour and night in turn, from that many seconds in
 // (the settings preview), instead of following it.
+// `light` is the board's setting for it (TRAIN_LIGHTS in config.js).
 // `from` is where along the line to start, in metres.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, tour = null, readout = false, front = false, from = null, winter = route === 'norway' && isWinter(new Date()), onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, light = 'cycle', tour = null, readout = false, front = false, from = null, winter = route === 'norway' && isWinter(new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
@@ -632,19 +649,20 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   addEventListener('resize', fit);
   // Somewhere different each time, far enough along to be out of the way of
   // cell zero.
-  // The preview is short, so it starts where a fjord is about to open.
-  let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : arm(10 + Math.floor(Math.random() * 200)).x - 330);
+  // The preview is short, so it starts where a fjord, or a wood, is about to open.
+  const spot = 10 + Math.floor(Math.random() * 200), woodland = Math.random() < 0.4 ? wood(spot) : null;
+  let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : woodland ? woodland.x - woodland.half - 60 : arm(spot).x - 330);
   let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
 
-  function light(now) {
-    if (tour !== null) {
+  function relight(now) {
+    if (tour !== null && light !== 'night') {
       // Hold each look for a while, then dissolve to the next.
       const leg = 18, t = (toured / leg) % 3, i = Math.floor(t), k = Math.min(1, Math.max(0, (t - i - 0.72) / 0.28));
       const w = [0, 0, 0]; w[i] = 1 - k; w[(i + 1) % 3] = k;
       mood = { day: w[0], gold: w[1], night: w[2] };
-    } else if (now - moodAsOf > 20000) {
+    } else if (now - moodAsOf > (light === 'real' ? 20000 : 500)) {
       moodAsOf = now;
-      mood = moodAt(sunAltitude(new Date(), loc?.lat ?? 40.75, loc?.lon ?? -73.99));
+      mood = moodNow(light, new Date(), loc);
     } else return;
     const dark = Math.round((mood.night + mood.gold * 0.22) * 200) / 200;
     if (dark === shaded) return;
@@ -664,7 +682,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     x += dt * SPEED; clock += dt; toured += dt;
-    light(now); size();
+    relight(now); size();
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, clearing by night.
     paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
@@ -705,6 +723,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     last = null; pacer.rest();
     raf = requestAnimationFrame(tick);
   };
+  view.setLight = (to = 'cycle') => { if (to !== light) { light = to; moodAsOf = -1e9; } };
   view.pause = () => cancelAnimationFrame(raf);
 
   if (!show(performance.now())) return null;

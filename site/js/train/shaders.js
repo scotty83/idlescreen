@@ -278,6 +278,31 @@ void main() {
 }`,
 };
 
+// The floor of the woods, where the line runs through them.
+export const WOODS = {
+  vert: `${HEAD}${PLACE}
+layout(location=0) in vec4 aAt; layout(location=1) in vec2 aSlope; // x, height, distance, how wooded
+uniform float uShift;
+out vec4 vP; out vec2 vSlope;
+void main() { float x = aAt.x + uShift; vP = vec4(x, aAt.z, aAt.y, aAt.w); vSlope = aSlope; gl_Position = place(x, aAt.y, aAt.z); }`,
+  frag: `${HEAD}${NOISE}${AIR}
+in vec4 vP; in vec2 vSlope; out vec4 o;
+void main() {
+  float d = vP.y, y = vP.z;
+  if (y < -0.5) discard;
+  float fine = oct(8, vP.xy).x, broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
+  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.7 * fine + 0.6 * broad, 0.0, 1.0));
+  vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine)); // needles on the ground
+  c = mix(c, vec3(0.30, 0.38, 0.14), 1.0 - smoothstep(40.0, 52.0, d + 14.0 * fine)); // grass where the light gets in
+  c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.4 * fine), c, smoothstep(0.4, 1.6, y + 2.0 * fine));
+  c = mix(c, vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad), uSnow * smoothstep(0.2, 0.9, y + fine));
+  vec3 n = normalize(vec3(-vSlope.x, 1.0, vSlope.y));
+  float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
+  c *= uAmb * 0.92 + uSun * 0.52 * lit * shade;
+  o = vec4(air(c, d, 60.0), 1.0);
+}`,
+};
+
 export const WATER = {
   vert: GROUND.vert,
   frag: `${HEAD}${NOISE}${AIR}
@@ -361,16 +386,17 @@ export const CARDS = {
   vert: `${HEAD}${PLACE}
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aMore;
-uniform float uShift;
+uniform float uShift, uRaise; // uRaise: our own side, against the far one
 out vec2 vUv; out vec4 vM; out vec3 vW; flat out float vHue;
 void main() {
-  vW = vec3(aCorner, aMore.z);
-  float y = aAt.y + aCorner.y * aAt.w;
+  float own = step(4.5, aMore.z);
+  vW = vec3(aCorner, aMore.z - 5.0 * own);
+  float y = aAt.y + aCorner.y * aAt.w + own * uRaise;
   vUv = aCut.xy + vec2(aCorner.x, 1.0 - aCorner.y) * aCut.zw;
   vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
-  gl_Position = place(x, y, aAt.z);
+  gl_Position = own * uMirror > 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : place(x, y, aAt.z);
 }`,
   frag: `${HEAD}${AIR}
 in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;
@@ -395,7 +421,7 @@ void main() {
   if (vW.z > 1.5) { // a shadow lying on the ground
     if (uMirror > 0.5) discard;
     vec2 q = (vW.xy - 0.5) * 2.0;
-    float a = 0.42 * (1.0 - smoothstep(0.1, 1.0, dot(q, q))) * clamp(uSun.x, 0.55, 1.0);
+    float a = mix(0.42, 0.24, uSnow) * (1.0 - smoothstep(0.0, 1.0, dot(q, q))) * clamp(uSun.x, 0.55, 1.0);
     o = vec4(vec3(0.05, 0.08, 0.11) * a, a);
     return;
   }
@@ -471,13 +497,13 @@ void main() {
 }`,
 };
 
-// Snow in the air: four depths of flakes, each drawn out along the line by the
-// speed of the train. None is nearer than 14 m, where it would only flicker.
+// Snow in the air: four depths of round flakes, each swaying a little as it
+// falls. None is nearer than 14 m, where it would only flicker.
 // One small quad to a flake, placed by its cell of an endless pattern.
 export const FLAKES = {
   vert: `${HEAD}
 uniform vec4 uAt; // travel and fall within the pattern, cell size, distance
-uniform float uFalling, uPx, uStreak; // uStreak: how far a flake is drawn out, metres
+uniform float uFalling, uPx, uSway;
 uniform int uAcross, uDepth;
 out vec2 vV; flat out vec4 vF;
 void main() {
@@ -486,16 +512,16 @@ void main() {
   vec2 c = floor((corner + uAt.xy) / size) + vec2(gl_InstanceID % uAcross, gl_InstanceID / uAcross);
   uvec2 q = uvec2(ivec2(c)) & 1023u; uint h = (q.x + uint(uDepth) * 131u) * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
   vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
-  float px = d * uPx, big = 0.029 + 0.054 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.6), wide = 0.02 + 0.5 * uStreak;
-  vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * vec2(wide + (big + px) / 0.72, big + px);
-  vF = vec4(big + px, wide, (0.88 - 0.10 * float(uDepth)) * mix(1.0, (2.0 * big + px) / (2.0 * big + px + uStreak), 0.6), 0.0);
-  vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV) / d;
+  float px = d * uPx, big = 0.029 + 0.056 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.8);
+  vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * (big + px);
+  vF = vec4(big + px, 0.0, 0.92 - 0.10 * float(uDepth), 0.0);
+  vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV + vec2(0.13 * sin(uSway + r.x * 40.0), 0.0)) / d;
   gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at.x * uProj.x, at.y * uProj.y - uProj.z, 0.0, 1.0);
 }`,
   frag: `${HEAD}
 in vec2 vV; flat in vec4 vF; out vec4 o;
 void main() {
-  float a = (1.0 - smoothstep(0.0, vF.x, length(vec2(max(abs(vV.x) - vF.y, 0.0) * 0.72, vV.y)))) * vF.z;
+  float a = (1.0 - smoothstep(0.0, vF.x, length(vV))) * vF.z;
   o = vec4(min(uAmb * 1.15 + uSun * 0.55, 1.0) * a, a);
 }`,
 };

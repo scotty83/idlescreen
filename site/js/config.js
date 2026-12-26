@@ -193,6 +193,10 @@ export const TRAIN_SOURCES = Object.freeze({
   trainnorway: Object.freeze({ label: 'Train window: Norway', route: 'norway' }),
 });
 
+// How the light outside the train runs. The first is the default, and stays out
+// of the saved config.
+export const TRAIN_LIGHTS = Object.freeze({ cycle: 'Day to night, every 20 min', real: 'Real time', night: 'Always night' });
+
 export const SCREENSAVER_SOURCES = Object.freeze([
   'art', 'photos', 'gdrivephotos', ...Object.keys(CURATED_SOURCES), ...Object.keys(TRAIN_SOURCES), 'clock', 'worldclocks', 'clockrow',
 ]);
@@ -261,7 +265,10 @@ export function normalizeConfig(raw) {
     const backdrop = raw.screensaver?.backdrop === true;
     // A source still in beta that reaches production (a setup code made on
     // beta) reads as unknown there and lands on the default, Art.
-    if (s && SCREENSAVER_SOURCES.includes(s.source) && isLaunched(s.source)) return { source: s.source, strip: s.strip !== false, markers, backdrop };
+    if (s && SCREENSAVER_SOURCES.includes(s.source) && isLaunched(s.source)) {
+      const light = s.light === 'real' || s.light === 'night' ? { light: s.light } : {};
+      return { source: s.source, strip: s.strip !== false, markers, backdrop, ...light };
+    }
     if (raw.photos?.screensaver === true && photos.album) return { source: 'photos', strip: true, markers, backdrop };
     if (raw.gdrivephotos?.screensaver === true && gdrivephotos.album) return { source: 'gdrivephotos', strip: true, markers, backdrop };
     // Legacy single-source Drive block: {photos:{source:'gdrive',screensaver}}
