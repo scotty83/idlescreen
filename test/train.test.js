@@ -290,8 +290,23 @@ describe('winter in Norway', () => {
   });
 });
 
+describe('the land behind a fjord', () => {
+  it('closes without a fold where its two sides meet', () => {
+    const noise = buildNoise();
+    let seen = 0;
+    for (let i = 0; i < 40; i++) for (const past of [1.05, 1.2, 1.4]) {
+      const a = arm(i), d = a.long * past, x = armMiddle(a, d), h = (o) => landHeight(noise, x + o, d);
+      if (d > 9000) continue;
+      seen++;
+      // How much the slope changes within a few metres: 10 where it was a crease.
+      expect(Math.abs((h(4) - h(1)) - (h(-1) - h(-4))) / 3, `fjord ${i}`).toBeLessThan(1.5);
+    }
+    expect(seen).toBeGreaterThan(80);
+  });
+});
+
 describe('buildings', () => {
-  it('never repeat within a hamlet, nor between one and the next', () => {
+  it('never repeat within a hamlet, nor across adjacent stretches', () => {
     const met = new Set();
     for (let i = -300; i < 300; i++) {
       const pair = [...hamlet(i), ...hamlet(i + 1)];

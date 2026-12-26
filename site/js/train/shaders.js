@@ -58,8 +58,10 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
     float at = p.y / 1100.0 + m.w, off = p.x - m.x - 0.10 * p.y * sin(at), bank = off < 0.0 ? -1.0 : 1.0;
     // Each bank keeps its own line: shoulders, coves, never both the same.
     float wide = m.y * max(1.0 - p.y / m.z, 0.0), wave = p.y / 480.0 + 3.0 * m.w + 1.7 * bank;
-    float q = abs(off) - m.y * (1.0 - p.y / m.z) + wide * (0.25 * sin(wave) + 0.42 * b.x + 0.30 * s.x);
-    vec2 dq = vec2(bank, -bank * 0.10 * (sin(at) + p.y / 1100.0 * cos(at)) + m.y / m.z + wide * 0.25 * cos(wave) / 480.0) + wide * (0.42 * b.yz + 0.30 * s.yz);
+    // Past its end its two sides meet: rounded there, or they would fold the land in a line.
+    float g = clamp((p.y / m.z - 1.0) / 0.2, 0.0, 1.0), s0 = 260.0 * g * g * (3.0 - 2.0 * g), ds0 = 260.0 * 6.0 * g * (1.0 - g) / (0.2 * m.z), far = max(length(vec2(off, s0)), 0.01), lean = s0 > 0.0 ? off / far : bank;
+    float q = far - m.y * (1.0 - p.y / m.z) + wide * (0.25 * sin(wave) + 0.42 * b.x + 0.30 * s.x);
+    vec2 dq = vec2(lean, -lean * 0.10 * (sin(at) + p.y / 1100.0 * cos(at)) + s0 * ds0 / far + m.y / m.z + wide * 0.25 * cos(wave) / 480.0) + wide * (0.42 * b.yz + 0.30 * s.yz);
     if (q < e) { e = q; de = dq; }
     float k = clamp((q - 250.0) / 1250.0, 0.0, 1.0), f = clamp((p.y / m.z - 1.0) / 0.4, 0.0, 1.0); // and none past its end
     float near = (1.0 - k * k * (3.0 - 2.0 * k)) * (1.0 - f);
@@ -77,9 +79,9 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   for (int i = 0; i < 6; i++) {
     vec3 n = i == 2 ? b : oct(i, p);
     if (i < 3) gOct[i] = n;
-    float k = max(0.0, 1.0 - 1.7 * abs(n.x));
+    float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side); // the great ridges are blunt
     r += amp * k * k;
-    dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz;
+    dr -= amp * 2.0 * k * 1.7 * n.x / side * n.yz;
     amp *= 0.36;
   }
   float v = clamp(0.78 + 1.75 * oct(7, p).x, 0.10, 1.5);
@@ -195,8 +197,8 @@ void main() {
   float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
   for (int i = 0; i < 6; i++) { // as in terrain()
     vec3 n = i == 0 ? vA.xyz : i == 1 ? vB.xyz : i == 2 ? vC.xyz : i == 3 ? n3 : i == 4 ? n4 : n5;
-    float k = max(0.0, 1.0 - 1.7 * abs(n.x));
-    r += amp * k * k; dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz; amp *= 0.36;
+    float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side);
+    r += amp * k * k; dr -= amp * 2.0 * k * 1.7 * n.x / side * n.yz; amp *= 0.36;
   }
   vec3 t = vec3(y, vD.xy + vA.w * dr + vD.zw * (0.02 + 0.195 * r + vC.w));
   // Toward the viewer is -d. Far slopes are lit more softly: at full strength
@@ -389,7 +391,7 @@ void main() {
   // A low sun turns leaves close by to mustard, all sun or all shade: they keep
   // more of their own green, and the light goes further round them.
   float by = vM.z * (1.0 - smoothstep(34.0, 60.0, vP.z)) * (1.0 - uSnow);
-  vec3 sun = mix(uSun, vec3(dot(uSun, vec3(0.3, 0.55, 0.15))) * vec3(1.02, 1.04, 0.80), 0.45 * by);
+  vec3 sun = mix(uSun, vec3(dot(uSun, vec3(0.3, 0.55, 0.15))) * vec3(1.02, 1.04, 0.80), 0.45 * by * clamp((uSun.r - uSun.b) * 1.2, 0.0, 1.0)); // not by moonlight
   lit = mix(lit, 0.25 + 0.75 * lit, by);
   vec3 lamp = uAmb * (0.70 + 0.34 * n.y) + sun * lit * 0.94;
   // Thin leaves glow a little with the sun behind them.

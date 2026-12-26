@@ -37,7 +37,9 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 // between steep walls. `x` is where its middle meets the shore; it narrows all
 // the way to `long`, and winds a little as it goes.
 export const ARM = 2000;
-const ARM_STEEP = 4.4, ARM_TALL = 0.06; // mirrored in shaders.js, terrain()
+// The great ridges are blunt: one that runs straight at the window would
+// otherwise part snow from bare rock along a ruled line.
+const BLUNT = 0.008, ROUND = 260, ARM_STEEP = 4.4, ARM_TALL = 0.06; // mirrored in shaders.js, terrain()
 export function arm(i) {
   const r = rng((Math.imul(i, 0x2545f491) ^ 0x6a09) >>> 0);
   return { x: i * ARM + 600 + r() * 800, wide: 190 + r() * 120, long: 4000 + r() * 3500, turn: r() * Math.PI * 2 };
@@ -98,7 +100,8 @@ export function landHeight(noise, x, d) {
   const cove = 0.42 * n(2) + 0.30 * n(6);
   for (const m of armsAt(Math.floor(x / ARM))) {
     const off = x - armMiddle(m, d), wide = m.wide * Math.max(0, 1 - d / m.long);
-    const q = Math.abs(off) - m.wide * (1 - d / m.long) + wide * (0.25 * Math.sin(d / 480 + 3 * m.turn + (off < 0 ? -1.7 : 1.7)) + cove);
+    // Past its end its two sides meet: rounded there, or they would fold the land in a line.
+    const q = Math.hypot(off, ROUND * smooth(1, 1.2, d / m.long)) - m.wide * (1 - d / m.long) + wide * (0.25 * Math.sin(d / 480 + 3 * m.turn + (off < 0 ? -1.7 : 1.7)) + cove);
     e = Math.min(e, q);
     clear *= 1 - (1 - smooth(250, 1500, q)) * (1 - clamp((d / m.long - 1) / 0.4, 0, 1));
   }
@@ -107,7 +110,7 @@ export function landHeight(noise, x, d) {
   const low = clamp(a * 0.15, -8, 48) - clamp(a * 0.15 - 20, 0, 28) ** 2 / 56;
   if (a < 40) return low;
   let ridge = 0;
-  for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.abs(n(i))) ** 2;
+  for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.hypot(n(i), i < 2 ? BLUNT : 0)) ** 2;
   const open = clamp(0.78 + 1.75 * n(7), 0.10, 1.5), valley = open + (Math.max(open, 1) - open) * by;
   const t = clamp((a - 40) / 1660, 0, 1), even = t * t * (3 - 2 * t), rise = even + 0.4 * by * (1 - (1 - t) ** 3 - even);
   const h = low + rise * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley, over = h / d - 0.175;
@@ -191,7 +194,7 @@ function lanes(noise, sprites) {
       const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 40);
       if (!red) return;
       put(...red.args);
-      let x = from;
+      let x = Math.max(from, red.x - 28 * (k + 1)); // where the red one had to walk, they follow
       for (const name of names) {
         if (name === names[k]) continue;
         x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here

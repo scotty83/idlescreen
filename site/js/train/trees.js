@@ -118,7 +118,7 @@ function pine(seed, { cushions, sheets }) {
 }
 
 // A broad-leaved tree: limbs that fork, and leaves (or, bare, twigs) at the ends.
-function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, size, sheets, thick = 0.014, stems = 1, droop = 0, trim = 0, dim = 1 }) {
+function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, size, sheets, thick = 0.014, stems = 1, droop = 0, trim = 0, dim = 1, uneven = 0 }) {
   const r = rng(seed), m = mesh(), tips = [];
   function grow(p, dir, long, radius, left) {
     const mid = add(add(p, dir, long * 0.5), [(r() - 0.5) * long * 0.10, 0, (r() - 0.5) * long * 0.10]);
@@ -136,7 +136,7 @@ function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, si
   for (let s = 0; s < stems; s++) {
     const lean = stems > 1 ? heading(s / stems * TAU + r(), 0) : heading(r() * TAU, 0), tilt = stems > 1 ? 0.16 + 0.55 * (clear < 0.1) : 0.05;
     const up = unit(add([0, 1, 0], lean, tilt)), spine = (h) => add(add([0, 0, 0], up, h), heading(h * 7 + seed), 0.010 * h);
-    const top = 0.86;
+    const top = 0.86 * (uneven && s ? 1 - uneven * r() : 1); // the first stem is the tallest
     m.limb([0, 0.18, 0.36, 0.54, 0.72, 1].map((q) => [spine(q * top - 0.03 * (q === 0)), thick * (1 - 0.86 * q)]), bark, trim || bare && size > 0.09 ? 5 : 9);
     for (let i = 0; i < limbs; i++) {
       const t = i / (limbs - 1), h = clear + (top - 0.02 - clear) * t, a = i * 2.4 + r() * 0.8;
@@ -173,7 +173,7 @@ const NEAR = { ...BIRCH, clear: 0.36, spread: 0.52, forks: 3, limbs: 12, size: 0
 const NEAR_BARE = { ...NEAR, bare: true, sheets: 1, size: 0.046, forks: 3 };
 const FAR = { ...BIRCH, forks: 2, limbs: 9, size: 0.056, sheets: 2, thick: 0.013, trim: 0.002 };
 const BUSH = { bark: CELL.bark, leaf: CELL.broad, spread: 1.5, clear: 0.03, forks: 1, limbs: 6, size: 0.17, sheets: 3, stems: 4, thick: 0.014, dim: 0.72 };
-const SCRUB = { ...BUSH, leaf: CELL.birch, forks: 1, limbs: 4, stems: 6, spread: 1.5, size: 0.17, sheets: 2, trim: 0.004, dim: 0.86 };
+const SCRUB = { ...BUSH, leaf: CELL.birch, forks: 1, limbs: 4, stems: 6, spread: 1.5, size: 0.115, sheets: 3, trim: 0.004, dim: 0.86, uneven: 0.6 };
 const CONIFER = { whorls: 15, boughs: 7 };
 
 export function growTrees(winter = false) {
