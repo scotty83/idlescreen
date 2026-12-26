@@ -416,6 +416,13 @@ function createRenderer(gl, route, noise, art, winter) {
     gl.viewport(0, 0, width, height);
     // Nearest first, so the costly hillsides are not worked out behind a tree.
     wipe();
+    if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    {
+      const u = use(prog.strips, false);
+      unit(1, tex.grass); unit(2, tex.corn ?? tex.grass);
+      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uCorn, 2);
+      drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount);
+    }
     wood(false);
     if (water) {
       const u = use(prog.water, false);
@@ -435,22 +442,11 @@ function createRenderer(gl, route, noise, art, winter) {
     }
     backdrop(false);
     sky(false);
-    const strip = (from, to, cut) => {
-      const u = use(prog.strips, false);
-      unit(1, tex.grass); unit(2, tex.corn ?? tex.grass);
-      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uCorn, 2); gl.uniform1f(u.uCut, cut);
-      drawRun(strips, STRIP_FLOATS, 3, from, to - from);
-    };
     standing(false);
-    strip(0, scenery.view.stripCount, 0.01);
-    // The grass and corn again, for their distance alone, which soft edges
-    // could not leave behind the first time.
-    gl.colorMask(false, false, false, false); gl.depthMask(true);
-    strip(0, scenery.view.stripCount, 0.5);
-    gl.colorMask(true, true, true, true); gl.depthMask(false);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, raw.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flatView.fbo);
     gl.depthMask(true);
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
     const { p, u } = prog.shutter;
@@ -464,9 +460,14 @@ function createRenderer(gl, route, noise, art, winter) {
     if (prog.flakes && fall > 0.01) {
       const u = use(prog.flakes, false);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform4fv(u.uAt, FLAKES.flatMap(([d, size], i) => [(x + clock * 0.9 + 31 * i) % (1024 * size), (clock * (1.05 + 0.1 * i) + 2000 + 17 * i) % (1024 * size), size, d]));
       gl.uniform1f(u.uPx, 2 * HALF_FOV / width); gl.uniform1f(u.uStreak, moved * 0.55);
-      gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(empty);
+      FLAKES.forEach(([d, size], i) => {
+        const across = Math.ceil(2 / proj[0] * d / size) + 1, down = Math.ceil(2 / proj[1] * d / size) + 1;
+        gl.uniform4f(u.uAt, (x + clock * 0.9 + 31 * i) % (1024 * size), (clock * (1.05 + 0.1 * i) + 2000 + 17 * i) % (1024 * size), size, d);
+        gl.uniform1i(u.uAcross, across); gl.uniform1i(u.uDepth, i);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, across * down);
+      });
     }
     gl.bindVertexArray(null);
   }

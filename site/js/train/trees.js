@@ -135,7 +135,7 @@ function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, si
     const lean = stems > 1 ? heading(s / stems * TAU + r(), 0) : heading(r() * TAU, 0), tilt = stems > 1 ? 0.16 + 0.55 * (clear < 0.1) : 0.05;
     const up = unit(add([0, 1, 0], lean, tilt)), spine = (h) => add(add([0, 0, 0], up, h), heading(h * 7 + seed), 0.010 * h);
     const top = 0.86;
-    m.limb([0, 0.18, 0.36, 0.54, 0.72, 1].map((q) => [spine(q * top - 0.03 * (q === 0)), thick * (1 - 0.86 * q)]), bark, 9);
+    m.limb([0, 0.18, 0.36, 0.54, 0.72, 1].map((q) => [spine(q * top - 0.03 * (q === 0)), thick * (1 - 0.86 * q)]), bark, trim || bare && size > 0.09 ? 5 : 9);
     for (let i = 0; i < limbs; i++) {
       const t = i / (limbs - 1), h = clear + (top - 0.02 - clear) * t, a = i * 2.4 + r() * 0.8;
       grow(spine(h), unit(add(heading(a), [0, 1, 0], 0.55 + 0.9 * t - droop)), spread * (0.27 * (1 - 0.62 * t)) * (0.8 + 0.4 * r()), thick * 0.40 * (1 - 0.7 * t), forks);

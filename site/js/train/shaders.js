@@ -42,7 +42,9 @@ vec3 oct(int i, vec2 p) {
 
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 const TERRAIN = `
-float gBroad, gFine; // octaves 3 and 5, which the colouring wants too
+// The slope's slow parts, for the land's fragments to finish: the first three
+// octaves as read, the slope without its ridges, and what the ridges weigh.
+vec3 gOct[3]; vec2 gLow, gRise; float gWeigh;
 vec3 terrain(vec2 p) { // height, d/dx, d/dd
   vec3 s = oct(6, p);
   vec3 b = oct(2, p);
@@ -55,8 +57,7 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
   for (int i = 0; i < 6; i++) {
     vec3 n = i == 2 ? b : oct(i, p);
-    if (i == 3) gBroad = n.x;
-    if (i == 5) gFine = n.x;
+    if (i < 3) gOct[i] = n;
     float k = max(0.0, 1.0 - 1.7 * abs(n.x));
     r += amp * k * k;
     dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz;
@@ -66,6 +67,7 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float t = clamp((a - 40.0) / 1660.0, 0.0, 1.0);
   float m = t * t * (3.0 - 2.0 * t), dm = 6.0 * t * (1.0 - t) / 1660.0;
   float w = min(p.y, 6500.0) * v, q = 0.02 + 0.195 * r;
+  gLow = dlow; gRise = dm * w * da; gWeigh = m * w * 0.195;
   return vec3(low + m * w * q, dlow + m * w * 0.195 * dr + dm * w * q * da);
 }`;
 
@@ -139,27 +141,37 @@ export const LAND = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
 uniform float uAlong;
-out vec3 vP;
+out vec3 vP; out vec4 vA, vB, vC, vD;
 void main() {
+  // Everything slow to change is worked out here, at the corners: there are many
+  // fewer of them than pixels.
   vec2 p = vec2(aGrid.x * aGrid.z - mod(uAlong, aGrid.z), aGrid.y);
   float h = terrain(p).x;
+  vA = vec4(gOct[0], gWeigh); vB = vec4(gOct[1], oct(9, p).x); vC = vec4(gOct[2], 0.0); vD = vec4(gLow, gRise);
   vP = vec3(p, h);
   gl_Position = place(p.x, h, p.y);
 }`,
-  frag: `${HEAD}${NOISE}${TERRAIN}${AIR}
-in vec3 vP; out vec4 o;
+  frag: `${HEAD}${NOISE}${AIR}
+in vec3 vP; in vec4 vA, vB, vC, vD; out vec4 o;
 uniform vec2 uGrain; uniform sampler2D uCanopy;
 void main() {
   float y = vP.z, d = vP.y;
   if (y < 0.0) discard;
-  vec3 t = terrain(vP.xy);
+  vec3 n3 = oct(3, vP.xy), n4 = oct(4, vP.xy), n5 = oct(5, vP.xy);
+  float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
+  for (int i = 0; i < 6; i++) { // as in terrain()
+    vec3 n = i == 0 ? vA.xyz : i == 1 ? vB.xyz : i == 2 ? vC.xyz : i == 3 ? n3 : i == 4 ? n4 : n5;
+    float k = max(0.0, 1.0 - 1.7 * abs(n.x));
+    r += amp * k * k; dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz; amp *= 0.36;
+  }
+  vec3 t = vec3(y, vD.xy + vA.w * dr + vD.zw * (0.02 + 0.195 * r));
   // Toward the viewer is -d. Far slopes are lit more softly: at full strength
   // their detail reads as crumpled metal.
   float soft = mix(0.85, 0.50, smoothstep(700.0, 4200.0, d)) * mix(0.22, 1.0, smoothstep(30.0, 190.0, y));
   vec3 n = normalize(vec3(-t.y * soft, 1.0, t.z * soft));
   // Treetops, laid on the slope as it is seen rather than as it is walked.
   float g1 = texture(uNoise, vec2(vP.x / 640.0 + uGrain.x, y / 830.0)).x, g2 = texture(uNoise, vec2(vP.x / 290.0 + uGrain.y, y / 520.0 + 0.4)).x;
-  float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = gBroad, fine = gFine;
+  float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = n3.x, fine = n5.x;
   float flatness = 1.0 / sqrt(1.0 + dot(t.yz, t.yz) * 0.75);
   vec3 rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
   rock *= 0.94 + 0.07 * sin(y * 0.055 + broad * 16.0 + fine * 9.0) + 0.55 * oct(8, vP.xy).x * (1.0 - smoothstep(1500.0, 5000.0, d)) + 0.20 * g2;
@@ -180,7 +192,7 @@ void main() {
   cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), trees * smoothstep(12.0, 26.0, y + 14.0 * broad));
   c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine + 0.10 * g1), cover * uSnow * smoothstep(0.5, 1.5, y + 1.2 * g1));
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
-  float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, oct(9, vP.xy).x);
+  float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
   o = vec4(air(c, d, y), 1.0);
 }`,
@@ -371,40 +383,44 @@ void main() {
 }`,
   frag: `${HEAD}${AIR}
 in vec2 vUv; in vec3 vM; flat in vec4 vT; out vec4 o;
-uniform sampler2D uArt, uCorn; uniform float uCut;
+uniform sampler2D uArt, uCorn;
 void main() {
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
   vec4 t = vT.w > 0.5 ? textureGrad(uCorn, vUv, gx, gy) : textureGrad(uArt, vUv, gx, gy);
-  if (t.a < uCut) discard;
+  float a = clamp((t.a - 0.42) / max(fwidth(t.a), 0.18) + 0.5, 0.0, 1.0);
+  if (a < 0.06) discard;
   vec3 k = min(t.rgb / t.a * vT.rgb, 1.0);
   k = mix(k, vec3(0.86, 0.91, 1.0), uSnow * mix(1.0, 0.82, (vM.y - 0.62) / 0.38));
   vec3 lamp = mix(uCard * vM.y, (uAmb + uSun * 0.46) * vec3(0.86, 0.90, 0.96) / vec3(0.86, 0.91, 1.0), uSnow);
-  vec3 c = air(k * lamp, vM.x, vM.z);
-  o = vec4(c * t.a, t.a);
+  o = vec4(air(k * lamp, vM.x, vM.z), a);
 }`,
 };
 
 // Snow in the air: four depths of flakes, each drawn out along the line by the
 // speed of the train. None is nearer than 14 m, where it would only flicker.
+// One small quad to a flake, placed by its cell of an endless pattern.
 export const FLAKES = {
-  vert: SKY.vert,
-  frag: `${HEAD}
-in vec2 vN; out vec4 o;
-uniform vec4 uAt[4]; // travel and fall within the pattern, cell size, distance
-uniform float uFalling; uniform float uPx; uniform float uStreak; // how far a flake is drawn out, metres
+  vert: `${HEAD}
+uniform vec4 uAt; // travel and fall within the pattern, cell size, distance
+uniform float uFalling, uPx, uStreak; // uStreak: how far a flake is drawn out, metres
+uniform int uAcross, uDepth;
+out vec2 vV; flat out vec4 vF;
 void main() {
-  float sx = vN.x / uProj.x, s = (vN.y + uProj.z) / uProj.y, a = 0.0;
-  for (int i = 0; i < 4; i++) {
-    float size = uAt[i].z, d = uAt[i].w;
-    vec2 p = (vec2(sx * d, s * d) + uAt[i].xy) / size;
-    vec2 c = floor(p), f = (p - c) * size;
-    uvec2 q = uvec2(ivec2(c)) & 1023u; uint h = (q.x + uint(i) * 131u) * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
-    vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
-    float px = d * uPx, big = 0.016 + 0.030 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.6);
-    vec2 v = f - size * (0.22 + 0.56 * r.xy);
-    float away = length(vec2(max(abs(v.x) - 0.012 - 0.5 * uStreak, 0.0) * 0.72, v.y));
-    a = max(a, (1.0 - smoothstep(0.0, big + px, away)) * step(r.z, 0.92 * uFalling) * (0.88 - 0.10 * float(i)) * mix(1.0, (2.0 * big + px) / (2.0 * big + px + uStreak), 0.6));
-  }
+  float size = uAt.z, d = uAt.w;
+  vec2 corner = vec2(-1.0 / uProj.x, (uProj.z - 1.0) / uProj.y) * d;
+  vec2 c = floor((corner + uAt.xy) / size) + vec2(gl_InstanceID % uAcross, gl_InstanceID / uAcross);
+  uvec2 q = uvec2(ivec2(c)) & 1023u; uint h = (q.x + uint(uDepth) * 131u) * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
+  vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
+  float px = d * uPx, big = 0.016 + 0.030 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.6), wide = 0.012 + 0.5 * uStreak;
+  vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * vec2(wide + (big + px) / 0.72, big + px);
+  vF = vec4(big + px, wide, (0.88 - 0.10 * float(uDepth)) * mix(1.0, (2.0 * big + px) / (2.0 * big + px + uStreak), 0.6), 0.0);
+  vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV) / d;
+  gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at.x * uProj.x, at.y * uProj.y - uProj.z, 0.0, 1.0);
+}`,
+  frag: `${HEAD}
+in vec2 vV; flat in vec4 vF; out vec4 o;
+void main() {
+  float a = (1.0 - smoothstep(0.0, vF.x, length(vec2(max(abs(vV.x) - vF.y, 0.0) * 0.72, vV.y)))) * vF.z;
   o = vec4(min(uAmb * 1.15 + uSun * 0.55, 1.0) * a, a);
 }`,
 };
@@ -430,13 +446,13 @@ float reach(vec2 uv) {
 void main() {
   vec2 uv = vN * 0.5 + 0.5;
   vec3 sum = texture(uSeen, uv).rgb; float all = 1.0, own = reach(uv), px = uSmear.z;
-  for (int i = 0; i < 6; i++) {
-    float off = (float(i) * 2.0 - 5.0) / 5.0 * uSmear.y;
+  for (int i = 0; i < 4; i++) {
+    float off = (float(i) * 2.0 - 3.0) / 3.0 * uSmear.y;
     vec2 at = uv + vec2(off, 0.0);
     // Something nearer spreads over this; something farther only fills in.
     float far = max(reach(at), own);
     float w = far < 0.5 * px ? 0.0 : clamp((far - abs(off)) / px + 0.5, 0.0, 1.0);
-    sum += texture(uSeen, at).rgb * w; all += w;
+    if (w > 0.0) { sum += textureLod(uSeen, at, 0.0).rgb * w; all += w; }
   }
   o = vec4(sum / all, 1.0);
 }`,

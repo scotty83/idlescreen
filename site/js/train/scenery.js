@@ -201,16 +201,19 @@ export function createScenery(route, noise, winter = false, solid = []) {
   function writeStrips(x) {
     view.stripCount = 0;
     if (route === 'norway') {
-      for (const [d, y, h, p] of [[40, 2.2, 1.6, 0.1], [36.5, 2.8, 1.6, 0.62], [33.5, 3.2, 1.5, 0.43], [31, 3.5, 1.4, 0.71], [29, 3.72, 1.3, 0.27], [27.2, 3.85, 1.2, 0.87], [25.6, 3.9, 1.15, 0.5], [24.2, 3.9, 1.1, 0.15]]) {
+      for (const [d, y, h, p] of [[24.2, 3.9, 1.1, 0.15], [25.6, 3.9, 1.15, 0.5], [27.2, 3.85, 1.2, 0.87], [29, 3.72, 1.3, 0.27], [31, 3.5, 1.4, 0.71], [33.5, 3.2, 1.5, 0.43], [36.5, 2.8, 1.6, 0.62], [40, 2.2, 1.6, 0.1]]) {
         const k = 0.70 + (40 - d) * 0.017;
         strip(x - 60, x + 80, d, y, winter ? h * 0.62 : h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
       }
       return;
     }
-    // The near field as rows of cards, back to front: corn, or ripe wheat.
+    // Nearest first, so that what each row hides is never drawn.
+    strip(x - 60, x + 80, 24.5, -0.35, 1.05, 7, [0.95, 0.96, 0.88], 0.6);
+    strip(x - 60, x + 80, 26, -0.5, 1.25, 8, [0.86, 0.88, 0.8], 0.2);
+    // The near field as rows of cards: corn, or ripe wheat.
     const rows = [];
     for (let d = 27.5; d < 126; d *= 1.052) rows.push(d);
-    for (let i = rows.length - 1; i >= 0; i--) {
+    for (let i = 0; i < rows.length; i++) {
       const d = rows[i], half = d * HALF_FOV * 1.1 + 24;
       for (let c = Math.floor((x - half) / FIELD); c <= Math.floor((x + half) / FIELD); c++) {
         const corn = isCorn(c), k = 0.80 + 0.2 * (i * 7 % 5) / 4;
@@ -220,8 +223,6 @@ export function createScenery(route, noise, winter = false, solid = []) {
           corn ? [k * (0.95 - 0.23 * far), k * (0.95 + 0.03 * far), k * 0.86] : [k * 1.24, k * 1.02, k * 0.70], i * 0.377, corn ? 1 : 0);
       }
     }
-    strip(x - 60, x + 80, 26, -0.5, 1.25, 8, [0.86, 0.88, 0.8], 0.2);
-    strip(x - 60, x + 80, 24.5, -0.35, 1.05, 7, [0.95, 0.96, 0.88], 0.6);
   }
 
   // Bring the buffers up to track position `x`. Answers true when they changed.
