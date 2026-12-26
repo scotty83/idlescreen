@@ -11,9 +11,10 @@
 
 import { GLASS, PLATE_ASPECT } from './atlas.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, OCTAVES, HALF_FOV, FIELD, CARD_FLOATS, STRIP_FLOATS, createScenery, wrapCell } from './scenery.js';
+import { ROUTES, OCTAVES, HALF_FOV, FIELD, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, createScenery, wrapCell } from './scenery.js';
 import { sunAltitude, moodAt, moodName, isWinter, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
+import { growTrees, TREE_FLOATS } from './trees.js';
 import * as S from './shaders.js';
 
 const SPEED = 11; // metres a second. Faster, and the near bank strobes.
@@ -30,6 +31,7 @@ const SKIES = { norway: 'sky-no', midwest: 'sky-mw' };
 let blocked = null;
 let losses = 0;
 let calmAt = 0;
+let even = false; // this board's timer beats against its panel: a steady 30 from the start
 const CALM_MS = 60 * 1000;
 function lose() {
   if (Date.now() < calmAt) return; // one reset takes the preview and the view under it: one loss
@@ -178,18 +180,18 @@ function createRenderer(gl, route, noise, art, winter) {
   const { eye, horizon } = ROUTES[route];
   const plain = route === 'midwest';
   const prog = buildPrograms(gl, plain
-    ? { sky: S.SKY, ground: S.GROUND, cards: S.CARDS, strips: S.STRIPS }
-    : { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, cards: S.CARDS, strips: S.STRIPS, ...(winter && { flakes: S.FLAKES }) });
+    ? { sky: S.SKY, ground: S.GROUND, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS }
+    : { sky: S.SKY, land: S.LAND, ground: S.GROUND, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
     atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
-    near: art.near && imageTexture(gl, art.near, { premultiply: true }), form: art.form && imageTexture(gl, art.form),
+    foliage: imageTexture(gl, art.foliage),
     corn: art.corn && imageTexture(gl, art.corn, { repeat: true, premultiply: true }),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const t of [tex.atlas, tex.near, tex.corn, tex.grass]) {
+  if (aniso) for (const t of [tex.atlas, tex.foliage, tex.corn, tex.grass]) {
     if (!t) continue;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
@@ -203,6 +205,7 @@ function createRenderer(gl, route, noise, art, winter) {
     const data = sheet(profile);
     return { count: data.length / 3, vao: vao(() => { buffer(data); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); }) };
   };
+  const smoothed = gl.getParameter(gl.SAMPLES) > 1;
   const empty = gl.createVertexArray();
   const land = plain ? null : (() => {
     const { at, index } = landGrid(600, 170, 170, 9500);
@@ -214,7 +217,15 @@ function createRenderer(gl, route, noise, art, winter) {
   const ground = flat(plain ? [[18, 0], [40, 0], [126, 0], [600, 0], [16000, 0]] : [[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = plain ? null : flat([[40, 0], [160, 0], [640, 0]]);
 
-  const scenery = createScenery(route, noise, winter);
+  const models = growTrees(route, winter);
+  const scenery = createScenery(route, noise, winter, Object.keys(models));
+  const standing3d = buffer(scenery.view.stands, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+  const trees = Object.fromEntries(Object.entries(models).map(([name, { at, index }]) => [name, { count: index.length, vao: vao(() => {
+    buffer(at);
+    [[3, 0], [3, 3], [2, 6], [4, 8]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, TREE_FLOATS * 4, from * 4); });
+    buffer(index, gl.ELEMENT_ARRAY_BUFFER);
+    for (const i of [4, 5]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+  }) }]));
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
   const instanced = (data, floats, attrs) => {
     const live = { };
@@ -280,11 +291,16 @@ function createRenderer(gl, route, noise, art, winter) {
       look.amb[1] += 0.045 * lights; look.amb[2] += 0.02 * lights;
     }
     if (winter) look.water = look.water.map((v) => v * 0.8);
-    if (scenery.update(x)) {
+    const fresh = scenery.update(x);
+    if (fresh) {
       gl.bindBuffer(gl.ARRAY_BUFFER, cards.buf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.cards, 0, scenery.view.cardCount * CARD_FLOATS);
       gl.bindBuffer(gl.ARRAY_BUFFER, strips.buf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.strips, 0, scenery.view.stripCount * STRIP_FLOATS);
+    }
+    if (fresh) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.stands);
     }
     const shift = scenery.view.base - x;
     // Travel reaches the shaders only as a position within a repeating tile,
@@ -320,6 +336,22 @@ function createRenderer(gl, route, noise, art, winter) {
         gl.drawElements(gl.TRIANGLES, land.count, gl.UNSIGNED_INT, 0);
       }
     };
+    const wood = (mirror) => {
+      gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+      if (!mirror) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      const u = use(prog.trees, mirror);
+      unit(1, tex.foliage); gl.uniform1i(u.uArt, 1); gl.uniform1f(u.uHard, mirror || !smoothed ? 1 : 0);
+      gl.uniform1f(u.uWind, (clock * 1.3) % (Math.PI * 2000));
+      gl.uniform3fv(u.uGain, plain ? [1.12, 1.12, 1.05] : [1.0, 0.98, 1.0]);
+      for (const { name, from, count } of scenery.view.runs) {
+        if (mirror && name.startsWith('near')) continue; // on our own bank, too close to be in the water
+        gl.bindVertexArray(trees[name].vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
+        for (const i of [0, 1]) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, STAND_FLOATS * 4, (from * STAND_FLOATS + i * 4) * 4);
+        gl.drawElementsInstanced(gl.TRIANGLES, trees[name].count, gl.UNSIGNED_INT, 0, count);
+      }
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    };
     const sky = (mirror) => {
       gl.disable(gl.BLEND); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
       const u = use(prog.sky, mirror);
@@ -330,23 +362,23 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LESS);
     };
-    const standing = (mirror, from, to, near = false) => {
+    const standing = (mirror) => {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       const u = use(prog.cards, mirror);
-      unit(1, near ? tex.near : tex.atlas); unit(2, tex.glow); unit(3, near ? tex.form : tex.glow);
-      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1i(u.uForm, 3); gl.uniform1f(u.uLit, look.lit);
-      gl.uniform1f(u.uRelief, near ? 1 : 0); gl.uniform1f(u.uWind, (clock * 1.3) % (Math.PI * 2000));
-      drawRun(cards, CARD_FLOATS, 3, from, to - from);
+      unit(1, tex.atlas); unit(2, tex.glow);
+      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit);
+      drawRun(cards, CARD_FLOATS, 3, 0, scenery.view.cardCount);
     };
 
     if (seen) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo); gl.viewport(0, 0, seen.w, seen.h);
-      backdrop(true); sky(true); standing(true, 0, scenery.view.nearCard);
+      backdrop(true); wood(true); sky(true); standing(true);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     gl.viewport(0, 0, width, height);
     backdrop(false);
+    wood(false);
     if (water) {
       const u = use(prog.water, false);
       unit(1, seen.tex); gl.uniform1i(u.uSeen, 1);
@@ -370,13 +402,8 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uCorn, 2);
       drawRun(strips, STRIP_FLOATS, 3, from, to - from);
     };
-    // Back to front across the bank: far cards, the grass behind the near
-    // trees, those trees, and the grass in front of them.
-    const { nearCard, cardCount, nearStrip, stripCount } = scenery.view;
-    standing(false, 0, nearCard);
-    strip(0, nearStrip);
-    if (tex.near) standing(false, nearCard, cardCount, true);
-    strip(nearStrip, stripCount);
+    standing(false);
+    strip(0, scenery.view.stripCount);
     if (prog.flakes && fall > 0.01) {
       const u = use(prog.flakes, false);
       gl.disable(gl.DEPTH_TEST);
@@ -486,8 +513,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass' };
-    if (route === 'norway') { names.near = `${set}-near`; names.form = `${set}-near-depth`; }
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage' };
     if (route === 'midwest') names.corn = 'corn';
     const art = Object.fromEntries(await Promise.all([
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
@@ -506,7 +532,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     ({ gl, name } = opened);
     canvas.addEventListener('webglcontextlost', lost);
     paint = createRenderer(gl, route, buildNoise(), art, winter);
-    pacer = createPacer(sharp);
+    pacer = createPacer(sharp, even);
     gpu = createGpuClock(gl);
   } catch (err) {
     // A picture that did not arrive is the network's fault and worth another
@@ -583,6 +609,7 @@ export async function createTrain(host, { route, before = null, loc, tour = null
     const verdict = pacer.tick(now);
     if (verdict === 'fail') { fail('too slow'); return; }
     if (verdict === 'skip') return;
+    even = pacer.stats().even;
     if (show(now)) tell(now);
   }
   view.resume = () => {

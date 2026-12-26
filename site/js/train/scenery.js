@@ -106,7 +106,7 @@ function lanes(route, noise) {
         const at = x0 + r() * 60, n = 1 + Math.floor(r() * 3);
         for (let i = 0; i < n; i++) {
           const d = 31.2 + r() * 2.1;
-          put(pick(r, ['near1', 'near2', 'near3', 'near4']), at + i * (3.4 + r() * 4.5), d, 3.5 - (d - 30) * 0.12, 8 + r() * 4, 0.94 + r() * 0.1);
+          put(pick(r, ['near1', 'near2', 'near3', 'near4', 'near1', 'near3', 'nearspruce']), at + i * (3.4 + r() * 4.5), d, 3.5 - (d - 30) * 0.12, 8 + r() * 4, 0.94 + r() * 0.1);
         }
         if (r() < 0.6) put('nearbush', at + 9 + r() * 8, 31.2 + r() * 2, 3.2, 1.8 + r(), 1);
       } },
@@ -148,6 +148,9 @@ function lanes(route, noise) {
 }
 
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 wire, 2 ground shadow), hue
+export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
+export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
+const MAX_STANDS = 1100;
 export const STRIP_FLOATS = 12; // x0, x1, d, y | height, u at x0, tiles per metre, corn? | tint, spare
 const MAX_CARDS = 1400;
 const MAX_STRIPS = 220;
@@ -155,14 +158,19 @@ const MAX_STRIPS = 220;
 // The scenery now in view, as two instance buffers written in place. `base` is
 // the track position the x values are measured from: the shader only ever sees
 // small numbers, however far the train has come.
-export function createScenery(route, noise, winter = false) {
+//
+// `solid` names the trees there is a 3D model for. Those are listed in
+// `stands`, grouped by kind, with `runs` saying where each kind starts.
+export function createScenery(route, noise, winter = false, solid = []) {
   const sprites = ATLAS[winter ? `${route}-winter` : route];
   const made = lanes(route, noise);
   const cells = made.map(() => new Map());
   const cards = new Float32Array(MAX_CARDS * CARD_FLOATS);
   const strips = new Float32Array(MAX_STRIPS * STRIP_FLOATS);
   const { seed } = ROUTES[route];
-  const view = { cards, strips, cardCount: 0, stripCount: 0, nearCard: 0, nearStrip: 0, base: 0 };
+  const stands = new Float32Array(MAX_STANDS * STAND_FLOATS);
+  const byKind = new Map(solid.map((name) => [name, []]));
+  const view = { cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -172,12 +180,13 @@ export function createScenery(route, noise, winter = false) {
     const list = [];
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false) => {
       const wire = name === 'wire';
-      const [u, v, w, th] = wire ? [0, 0, 0, 0] : sprites[name];
-      const wide = wire ? lane.len : h * (w / th);
+      const tree = d < SOLID_TO && byKind.has(name) ? name : null;
+      const [u, v, w, th] = wire || !sprites[name] ? [0, 0, 0, 0] : sprites[name];
+      const wide = wire ? lane.len : tree ? h * 0.8 : h * (w / th);
       // Something standing in the open throws a soft shadow away from the sun.
-      if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.5, shade: 1, kind: 2, hue: 0 });
+      if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
-      list.push({ x, d, y, h, u, v, w, th, wide, shade, kind: wire ? 1 : 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1 });
+      list.push({ x, d, y, h, u, v, w, th, wide, shade, kind: wire ? 1 : 0, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     });
     cells[k].set(i, list);
     return list;
@@ -196,7 +205,6 @@ export function createScenery(route, noise, winter = false) {
         const k = 0.70 + (40 - d) * 0.017;
         strip(x - 60, x + 80, d, y, winter ? h * 0.62 : h, 9, [k * 0.92, k * 0.94, k * 0.86], p);
       }
-      view.nearStrip = 3; // the near trees stand between the third and the fourth
       return;
     }
     // The near field as rows of cards, back to front: corn, or ripe wheat.
@@ -214,7 +222,6 @@ export function createScenery(route, noise, winter = false) {
     }
     strip(x - 60, x + 80, 26, -0.5, 1.25, 8, [0.86, 0.88, 0.8], 0.2);
     strip(x - 60, x + 80, 24.5, -0.35, 1.05, 7, [0.95, 0.96, 0.88], 0.6);
-    view.nearStrip = view.stripCount;
   }
 
   // Bring the buffers up to track position `x`. Answers true when they changed.
@@ -224,13 +231,14 @@ export function createScenery(route, noise, winter = false) {
     built = step;
     view.base = step * 20;
     const seen = [];
+    for (const list of byKind.values()) list.length = 0;
     made.forEach((lane, k) => {
       const half = lane.reach * HALF_FOV * 1.08 + 60;
       const from = Math.floor((x - half) / lane.len), to = Math.floor((x + half + 20) / lane.len);
       for (const i of cells[k].keys()) if (i < from || i > to) cells[k].delete(i);
       for (let i = from; i <= to; i++) {
         for (const c of contents(k, i)) {
-          if (Math.abs(c.x - x) < c.d * HALF_FOV * 1.08 + c.wide + 24) seen.push(c);
+          if (Math.abs(c.x - x) < c.d * HALF_FOV * 1.08 + c.wide + 24) (c.tree ? byKind.get(c.tree) : seen).push(c);
         }
       }
     });
@@ -242,8 +250,17 @@ export function createScenery(route, noise, winter = false) {
       cards[o + 4] = c.u; cards[o + 5] = c.v; cards[o + 6] = c.w; cards[o + 7] = c.th;
       cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = c.kind; cards[o + 11] = c.hue;
     }
-    view.nearCard = view.cardCount;
-    while (view.nearCard > 0 && cards[(view.nearCard - 1) * CARD_FLOATS + 2] < 45) view.nearCard--;
+    let n = 0;
+    view.runs = [];
+    for (const [name, list] of byKind) {
+      const from = n;
+      list.sort((a, b) => a.d - b.d); // nearest first: what it hides is never shaded
+      for (const c of list) {
+        if (n >= MAX_STANDS) break;
+        stands.set([c.x - view.base, c.y, c.d, c.h, Math.cos(c.turn), Math.sin(c.turn), c.shade, c.hue], n++ * STAND_FLOATS);
+      }
+      if (n > from) view.runs.push({ name, from, count: n - from });
+    }
     writeStrips(x);
     return true;
   }

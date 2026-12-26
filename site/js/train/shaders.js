@@ -255,31 +255,73 @@ void main() {
 }`,
 };
 
+// Trees near enough to have a far side. Their edges are left to the
+// multisampling (alpha to coverage), so nothing needs sorting.
+export const TREES = {
+  vert: `${HEAD}${PLACE}
+layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv; layout(location=3) in vec4 aMore;
+layout(location=4) in vec4 aStand; layout(location=5) in vec4 aTurn;
+uniform float uShift; uniform float uWind;
+out vec3 vN; out vec2 vUv; out vec4 vM; out vec3 vP; flat out vec2 vTone;
+void main() {
+  vec2 t = aTurn.xy; float tall = aStand.w;
+  vec3 p = vec3(t.x * aAt.x - t.y * aAt.z, aAt.y, t.y * aAt.x + t.x * aAt.z) * tall;
+  vN = vec3(t.x * aNormal.x - t.y * aNormal.z, aNormal.y, t.y * aNormal.x + t.x * aNormal.z);
+  float beat = uWind * (1.0 + 0.2 * aTurn.w) + aTurn.w * 9.0;
+  p.x += aMore.w * tall * 0.006 * (sin(beat) + 0.5 * sin(beat * 2.7 + aAt.z * 14.0)) ;
+  p.xy += aMore.z * tall * 0.0014 * vec2(sin(beat * 4.1 + aAt.x * 60.0), sin(beat * 3.7 + aAt.y * 70.0));
+  vUv = aUv; vM = aMore; vTone = aTurn.zw;
+  vP = vec3(aStand.x + uShift + p.x, aStand.y + p.y, aStand.z - p.z);
+  gl_Position = place(vP.x, vP.y, vP.z);
+}`,
+  frag: `${HEAD}${AIR}
+in vec3 vN; in vec2 vUv; in vec4 vM; in vec3 vP; flat in vec2 vTone; out vec4 o;
+uniform sampler2D uArt; uniform float uHard; uniform vec3 uGain;
+void main() {
+  if (vP.y < 0.0 && uMirror > 0.5) discard;
+  vec4 t = texture(uArt, vUv);
+  float a = 1.0;
+  if (vM.z > 0.5) {
+    // Small sizes average a leaf with the gap beside it: give the leaf back.
+    vec2 fine = vUv * vec2(1024.0, 512.0);
+    float level = 0.5 * log2(max(max(dot(dFdx(fine), dFdx(fine)), dot(dFdy(fine), dFdy(fine))), 1.0));
+    a = t.a * (1.0 + 0.24 * level);
+    a = clamp((a - 0.45) / max(fwidth(a), 0.12) + 0.5, 0.0, 1.0);
+    if (a < mix(0.06, 0.5, uHard)) discard;
+  }
+  vec3 n = normalize(vN), c = t.rgb;
+  c *= 1.0 + vec3(0.13, 0.05, -0.06) * vTone.y * vM.z * (1.0 - 0.7 * uSnow);
+  float lies = uSnow * smoothstep(0.30, 0.62, vM.y + 0.42 * (dot(t.rgb, vec3(0.6)) - 0.28));
+  c = mix(c, vec3(0.80, 0.85, 0.93), lies);
+  float lit = smoothstep(-0.55, 1.05, dot(n, uDir));
+  vec3 lamp = uAmb * (0.70 + 0.34 * n.y) + uSun * lit * 0.94;
+  // Thin leaves glow a little with the sun behind them.
+  lamp += uSun * vec3(0.20, 0.24, 0.06) * vM.z * (1.0 - uSnow) * smoothstep(0.1, -0.9, dot(n, uDir)) * vM.x;
+  c *= lamp * vM.x * vTone.x * uGain;
+  o = vec4(air(c, vP.z, vP.y), a);
+}`,
+};
+
 // Trees and buildings: painted cards standing square to the window.
 export const CARDS = {
   vert: `${HEAD}${PLACE}
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aMore;
-uniform float uShift; uniform float uRelief; uniform float uWind;
-out vec2 vUv; out vec4 vM; out vec3 vW;
-flat out vec4 vCut; flat out vec3 vReach; out vec2 vRay; flat out float vHue;
+uniform float uShift;
+out vec2 vUv; out vec4 vM; out vec3 vW; flat out float vHue;
 void main() {
-  // A little wider than its picture, for the parts the relief slides outward.
-  vec2 aCorner = vec2((aCorner.x - 0.5) * (1.0 + 0.24 * uRelief) + 0.5, aCorner.y);
   vW = vec3(aCorner, aMore.z);
   float y = aAt.y + aCorner.y * aAt.w;
   vUv = aCut.xy + vec2(aCorner.x, 1.0 - aCorner.y) * aCut.zw;
-  vCut = aCut; vReach = vec3(aCut.z / aMore.x, aCut.w / aAt.w, aMore.x * 0.46); vHue = aMore.w;
+  vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
-  vRay = vec2(x, y - uEye) / aAt.z;
-  x += uRelief * aCorner.y * aCorner.y * 0.07 * sin(uWind * (1.0 + 0.2 * aMore.w) + aMore.w * 9.0);
   gl_Position = place(x, y, aAt.z);
 }`,
   frag: `${HEAD}${AIR}
 in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;
-flat in vec4 vCut; flat in vec3 vReach; in vec2 vRay; flat in float vHue;
-uniform sampler2D uArt, uGlow, uForm; uniform float uLit; uniform float uRelief;
+flat in float vHue;
+uniform sampler2D uArt, uGlow; uniform float uLit;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
   if (vW.z > 1.5) { // a shadow lying on the ground
@@ -289,17 +331,8 @@ void main() {
     o = vec4(vec3(0.05, 0.08, 0.11) * a, a);
     return;
   }
-  vec2 uv = vUv, gx = dFdx(vUv), gy = dFdy(vUv);
-  float z = 0.0;
-  if (uRelief > 0.5) {
-    // The picture has a depth of its own, so near boughs slide across far ones
-    // as the train goes by. Found by following the line of sight in.
-    vec2 k = vec2(-vRay.x * vReach.x, vRay.y * vReach.y) * vReach.z;
-    for (int i = 0; i < 5; i++) { z = textureLod(uForm, uv, 0.0).r - 0.5; uv = vUv + k * z; }
-    vec2 in01 = (uv - vCut.xy) / vCut.zw;
-    if (in01.x < 0.0 || in01.x > 1.0 || in01.y < 0.0 || in01.y > 1.0) discard;
-  }
-  vec4 t = textureGrad(uArt, uv, gx * 0.76, gy * 0.76);
+  vec2 gx = dFdx(vUv), gy = dFdy(vUv);
+  vec4 t = textureGrad(uArt, vUv, gx * 0.76, gy * 0.76);
   float wide = fwidth(vW.y) * 0.75;
   if (vW.z > 0.5) { // a wire hung between two poles
     float a = 0.62 * (1.0 - smoothstep(0.0, wide * 1.6, abs(vW.y - 1.0 + wide + 3.4 * vW.x * (1.0 - vW.x) * 0.9)));
@@ -308,8 +341,8 @@ void main() {
   }
   if (t.a < 0.01) discard;
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
-  c *= 1.0 + vec3(0.11, 0.05, -0.05) * vHue * (1.0 - uSnow) + 0.45 * z;
-  float g = uRelief > 0.5 ? 0.0 : texture(uGlow, vUv).r;
+  c *= 1.0 + vec3(0.11, 0.05, -0.05) * vHue * (1.0 - uSnow);
+  float g = texture(uGlow, vUv).r;
   c = air(c, vM.x, vM.y);
   c = mix(c, vec3(1.0, 0.78, 0.42), g * uLit);
   o = vec4(c * t.a, t.a);

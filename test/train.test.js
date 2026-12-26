@@ -8,9 +8,10 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE } from '../site/js/train/noise.js';
-import { createScenery, landHeight, isCorn, ROUTES, CARD_FLOATS } from '../site/js/train/scenery.js';
+import { createScenery, landHeight, isCorn, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, sunAltitude, moodAt, lookFor } from '../site/js/train/light.js';
 import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
+import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
 import { ATLAS, GLASS } from '../site/js/train/atlas.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
@@ -175,6 +176,36 @@ describe('the pace', () => {
     expect(run(createPacer(1.5), 60000, 1000 / 60)).not.toContain('skip');
   });
 
+  // The Desk Pro G2's own pattern: every 8 s its timer crosses the panel's, and
+  // about eleven frames in a row take two refreshes.
+  const crossing = (p, ms) => {
+    let t = 0; const drawn = [];
+    while (t < ms) { if (p.tick(t) === 'draw') drawn.push(t); t += p.stats().step === 0 && !p.stats().even && t % 8000 > 7500 ? 1000 / 30 : 1000 / 60; }
+    return drawn;
+  };
+  it('settles at an even 30, just as sharp, on a board whose timer beats against its panel', () => {
+    const p = createPacer(1.5), drawn = crossing(p, 60000);
+    expect(p.stats()).toMatchObject({ even: true, step: 0 });
+    expect(p.scale).toBe(1.5);
+    const late = drawn.filter((t) => t > 30000);
+    expect(late.slice(1).every((t, i) => Math.abs(t - late[i] - 1000 / 30) < 0.01)).toBe(true);
+  });
+  it('starts there when told the board needs it, and still gives up pixels if it must', () => {
+    const p = createPacer(1.5, true);
+    expect(run(p, 20000, 1000 / 60).filter((v) => v === 'draw').length).toBeLessThan(610);
+    expect(p.stats().step).toBe(0);
+    run(p, 60000, 1000 / 24);
+    const q = createPacer(1.5, true);
+    for (let t = 0; t < 60000; t += 50) q.tick(t);
+    expect(q.scale).toBeLessThan(1.5);
+  });
+  it('is not talked into it by one busy moment, or by odd late frames', () => {
+    const p = createPacer(1.5);
+    let t = 0;
+    for (let i = 0; i < 7200; i++) p.tick(t += (i > 900 && i < 912) || i % 45 === 0 ? 1000 / 30 : 1000 / 60);
+    expect(p.stats()).toMatchObject({ even: false, step: 0 });
+  });
+
   it('gives up on a board that cannot manage even that', () => {
     expect(run(createPacer(), 120000, 90)).toContain('fail');
     expect(run(createPacer(), 120000, 1100)).toContain('fail');
@@ -296,5 +327,45 @@ describe('as a screensaver', () => {
     go(); await flush();
     expect(shownSource()).toBe('trainnorway');
     expect(document.querySelector('#clockface').hidden).toBe(true);
+  });
+});
+
+describe('the 3D trees', () => {
+  const all = [['norway', false], ['norway', true], ['midwest', false]].map(([route, winter]) => ({ route, winter, set: growTrees(route, winter) }));
+
+  it('are whole: every corner is a number, every face points at a corner, each about a unit tall', () => {
+    for (const { set } of all) for (const [name, { at, index }] of Object.entries(set)) {
+      const n = at.length / TREE_FLOATS;
+      expect(at.every(Number.isFinite), name).toBe(true);
+      expect(index.length % 3, name).toBe(0);
+      expect(index.reduce((a, b) => Math.max(a, b), 0), name).toBeLessThan(n);
+      let top = 0;
+      for (let i = 1; i < at.length; i += TREE_FLOATS) top = Math.max(top, at[i]);
+      expect(top, name).toBeGreaterThan(0.8);
+      expect(top, name).toBeLessThan(1.35);
+    }
+  });
+
+  it('grow the same every time', () => {
+    expect(growTrees('norway').near1.at).toEqual(all[0].set.near1.at);
+  });
+
+  it('stand wherever the scenery puts a near tree, and nowhere it has a picture for the far ones', () => {
+    const noise = buildNoise();
+    for (const { route, winter, set } of all) {
+      const s = createScenery(route, noise, winter, Object.keys(set));
+      let stood = 0;
+      for (let x = 20000; x < 26000; x += 400) {
+        s.update(x);
+        for (const { name, from, count } of s.view.runs) {
+          expect(set[name]).toBeDefined();
+          stood += count;
+          for (let i = from; i < from + count; i++) expect(s.view.stands[i * STAND_FLOATS + 2]).toBeLessThan(SOLID_TO);
+        }
+        const last = s.view.runs.at(-1);
+        if (last) expect((last.from + last.count) * STAND_FLOATS).toBeLessThanOrEqual(s.view.stands.length);
+      }
+      expect(stood).toBeGreaterThan(0);
+    }
   });
 });
