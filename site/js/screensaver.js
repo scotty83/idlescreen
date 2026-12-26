@@ -343,7 +343,7 @@ async function startTrain(src, cfg, stale) {
     if (stale()) return null;
     let view = null;
     view = await createTrain($('#ambient'), {
-      route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, light: cfg.screensaver?.light, stale,
+      route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, light: cfg.screensaver?.light, snow: cfg.screensaver?.snow, stale,
       onFail: () => {
         if (!view || train !== view) return;
         train = null;

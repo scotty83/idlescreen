@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
 import { createScenery, hamlet, wood, wooded, woodHeight, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
-import { isWinter, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
+import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
 import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
 import { ATLAS, GLASS } from '../site/js/train/atlas.js';
@@ -319,6 +319,12 @@ describe('as a screensaver', () => {
     expect(live()).toBe(0);
   });
 
+  it('is told the light and snow chosen for it', async () => {
+    setMode('ambient', { ...TRAIN, screensaver: { ...TRAIN.screensaver, light: 'night', snow: 'never' } });
+    await flush();
+    expect(engine.views[0].opts).toMatchObject({ light: 'night', snow: 'never' });
+  });
+
   it('never leaves a view running behind the dashboard when it arrives late', async () => {
     let go; engine.hold = new Promise((r) => { go = r; });
     setMode('ambient', TRAIN);
@@ -573,5 +579,16 @@ describe('the light setting', () => {
   it('is kept with the train, and only when it is not the default', () => {
     const light = (v) => normalizeConfig({ screensaver: { source: 'trainnorway', light: v } }).screensaver.light;
     expect([light('real'), light('night'), light('cycle'), light('nonsense'), light()]).toEqual(['real', 'night', undefined, undefined, undefined]);
+  });
+});
+
+describe('the snow setting', () => {
+  it('follows the season unless told always or never', () => {
+    const jan = new Date(2026, 0, 10), jul = new Date(2026, 6, 10);
+    expect([undefined, 'season', 'always', 'never'].map((s) => [snowLies(s, jan), snowLies(s, jul)])).toEqual([[true, false], [true, false], [true, true], [false, false]]);
+  });
+  it('is kept with the train, and only when it is not the default', () => {
+    const snow = (v) => normalizeConfig({ screensaver: { source: 'trainnorway', snow: v } }).screensaver.snow;
+    expect([snow('always'), snow('never'), snow('season'), snow('nonsense'), snow()]).toEqual(['always', 'never', undefined, undefined, undefined]);
   });
 });

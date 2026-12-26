@@ -47,6 +47,9 @@ export function isWinter(date) {
   return m === 11 || m < 3 || (m === 10 && date.getDate() >= 15);
 }
 
+// The same, unless the board's setting says snow always or never.
+export const snowLies = (snow, date) => snow === 'always' || (snow !== 'never' && isWinter(date));
+
 export function moodName(m) {
   if (m.night > 0.5) return 'Night';
   return m.gold > 0.5 ? 'Golden hour' : 'Day';

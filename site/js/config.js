@@ -197,6 +197,10 @@ export const TRAIN_SOURCES = Object.freeze({
 // of the saved config.
 export const TRAIN_LIGHTS = Object.freeze({ cycle: 'Day to night, every 20 min', real: 'Real time', night: 'Always night' });
 
+// Whether snow lies outside: by the time of year, or one way all year round.
+// Again the first is the default and is not saved.
+export const TRAIN_SNOW = Object.freeze({ season: 'Snow in winter', always: 'Always snow', never: 'No snow' });
+
 export const SCREENSAVER_SOURCES = Object.freeze([
   'art', 'photos', 'gdrivephotos', ...Object.keys(CURATED_SOURCES), ...Object.keys(TRAIN_SOURCES), 'clock', 'worldclocks', 'clockrow',
 ]);
@@ -267,7 +271,8 @@ export function normalizeConfig(raw) {
     // beta) reads as unknown there and lands on the default, Art.
     if (s && SCREENSAVER_SOURCES.includes(s.source) && isLaunched(s.source)) {
       const light = s.light === 'real' || s.light === 'night' ? { light: s.light } : {};
-      return { source: s.source, strip: s.strip !== false, markers, backdrop, ...light };
+      const snow = s.snow === 'always' || s.snow === 'never' ? { snow: s.snow } : {};
+      return { source: s.source, strip: s.strip !== false, markers, backdrop, ...light, ...snow };
     }
     if (raw.photos?.screensaver === true && photos.album) return { source: 'photos', strip: true, markers, backdrop };
     if (raw.gdrivephotos?.screensaver === true && gdrivephotos.album) return { source: 'gdrivephotos', strip: true, markers, backdrop };

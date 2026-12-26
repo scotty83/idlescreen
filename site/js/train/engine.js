@@ -12,7 +12,7 @@
 import { GLASS, PLATE_ASPECT } from './atlas.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, OCTAVES, HALF_FOV, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift } from './scenery.js';
-import { moodNow, moodName, isWinter, lookFor } from './light.js';
+import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
 import * as S from './shaders.js';
@@ -550,7 +550,7 @@ function createGpuClock(gl) {
 // `from` is where along the line to start, in metres.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, light = 'cycle', tour = null, readout = false, front = false, from = null, winter = route === 'norway' && isWinter(new Date()), onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, light = 'cycle', tour = null, readout = false, front = false, from = null, snow = 'season', winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
