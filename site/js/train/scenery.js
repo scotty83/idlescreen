@@ -207,6 +207,7 @@ function lanes(noise, sprites) {
       const home = i % 9 === 0 && r() < 0.75 ? { x: x0 + 15, d: 66 + r() * 10, name: pick(r, ['darkcabin', 'turfcabin', 'ochrehouse', 'redhouse']) } : null;
       if (home && wooded(home.x, home.d) > 0.98) put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) - 0.5, HOMES[home.name][0], 1, true, r() < 0.5);
       const feet = [];
+      let room = COVER; // how much more of the view this stretch's trees may fill
       for (let n = 0; n < 40; n++) { // none past the brow, where they would only be hidden
         const x = x0 + r() * 30, d = 43 + r() * 70, y = woodHeight(noise, x, d), birch = r() < 0.16;
         const stand = sampleNoise(noise, x / 9000, d / 9000 + 0.13);
@@ -215,9 +216,12 @@ function lanes(noise, sprites) {
         const c = Math.round(x0 / 30 / 9) * 270 + 15;
         if (Math.abs(x - c) < 13 + (76 - d) * 0.35 && d < 80) continue;
         const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
+        const h = (birch ? 8 : 9) + r() * 9;
+        if ((h / d) ** 2 > room) continue;
+        room -= (h / d) ** 2;
         if (d < 75) feet.push([x, d]);
         put(d < 56 && r() < 0.12 ? 'nearspruce' : d < 80 && kind.startsWith('spruce') ? pick(r, ['near-mid1', 'near-mid2', 'near-mid3']) : `near-${kind}`,
-          x, d, y - 0.4, (birch ? 8 : 9) + r() * 9, 0.66 + r() * 0.32, true);
+          x, d, y - 0.4, h, 0.66 + r() * 0.32, true);
       }
       for (let n = 0; n < 9; n++) { // undergrowth, mostly about the feet of the trees
         const foot = r() < 0.75 && feet.length ? pick(r, feet) : [x0 + r() * 30, 41 + r() * 40];
@@ -282,6 +286,7 @@ export function stream(noise, x, r) {
 export const FALL_FLOATS = 8; // x, y, d, side | way across, metres down, half-width, strength
 const MAX_FALLS = 2600; // corners
 export const WOOD_FLOATS = 6; // x, y, d, how wooded | slope along and out
+const COVER = 0.62; // the most of the view one 30 m stretch's trees may fill, as the sum of (height / distance) squared: what they cost to draw
 const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
 
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue

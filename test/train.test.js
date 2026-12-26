@@ -478,7 +478,7 @@ describe('the woods', () => {
 
   it('stand their trees on the ground, on our side of the water', () => {
     const noise = buildNoise(), i = [...Array(50).keys()].find((k) => wood(k)), { x } = wood(i);
-    const s = createScenery('norway', noise, false, ['near-mid1', 'near-mid2', 'near-mid3', 'near-spruce1', 'near-spruce2', 'near-pine1', 'nearspruce']);
+    const s = createScenery('norway', noise, false, ['nearspruce', ...['mid', 'spruce', 'pine', 'birch'].flatMap((k) => [1, 2, 3, 4, 5].map((n) => `near-${k}${n}`))]);
     s.update(x);
     let trees = 0;
     for (const { name, from, count } of s.view.runs) for (let k = from; k < from + count; k++) {
