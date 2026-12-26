@@ -509,20 +509,25 @@ describe('the woods', () => {
 describe('the ships', () => {
   it('never show a funnel over the brow of a wood', () => {
     const noise = buildNoise(), s = createScenery('norway', noise);
-    let hidden = 0;
+    let fading = 0;
     for (let k = 0; k < 40; k++) {
       const m = wood(k);
       if (!m) continue;
-      for (let clock = 0; clock < 900; clock += 45) {
-        s.move(m.x, clock, 0);
+      for (let clock = 0; clock < 900; clock += 15) {
+        const x = m.x - m.half - 80 + (2 * m.half + 160) * clock / 900;
+        s.move(x, clock, 0);
         for (let i = 0; i < s.view.moverCount; i++) {
-          const [at, y, d, h] = s.view.movers.slice(i * CARD_FLOATS, i * CARD_FLOATS + 4), wide = s.view.movers[i * CARD_FLOATS + 8];
-          const brow = Math.min(...[-0.5, 0, 0.5].map((o) => woodHeight(noise, m.x + (at + o * wide) * 98 / d, 98)));
-          if (brow > 9.6) { hidden++; expect(y + h).toBeLessThan(0.1); }
+          const [at, y, d, h] = s.view.movers.slice(i * CARD_FLOATS, i * CARD_FLOATS + 4), [wide, , kind, hue] = s.view.movers.slice(i * CARD_FLOATS + 8);
+          if (kind !== 0) continue;
+          expect(h).toBeGreaterThan(2);
+          expect(Math.abs(y + 0.18)).toBeLessThan(0.06); // she fades where she floats, never sinks
+          const brow = Math.min(...[-0.5, 0, 0.5].map((o) => woodHeight(noise, x + (at + o * wide) * 98 / d, 98)));
+          expect(brow).toBeLessThan(9.6);
+          if (brow > 7.6) { fading++; expect(hue).toBeLessThan(-1); } else if (brow < 7.5) expect(hue).toBe(0);
         }
       }
     }
-    expect(hidden).toBe(0);
+    expect(fading).toBeGreaterThan(0);
   });
 
   it('are passed within a minute, whichever way they are going', () => {

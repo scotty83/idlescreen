@@ -68,7 +68,7 @@ export function wooded(x, d) {
   const k = Math.floor(x / ARM);
   if (k !== woodsAt) { woodsAt = k; near = [k - 2, k - 1, k, k + 1].map(wood).filter(Boolean); }
   let w = 0;
-  for (const m of near) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60 + 15 * Math.sin(d / 9 + m.x) + 8 * Math.sin(d / 4.3 + 2 * m.x)));
+  for (const m of near) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60 + 9 * Math.sin(d / 11 + x / 19 + m.x) + 6 * Math.sin(d / 5.3 - x / 8 + 2 * m.x)));
   return w;
 }
 export function woodHeight(noise, x, d) {
@@ -333,7 +333,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
       if (own && grounded) { // laid on the ground as it slopes: `u` and `v` are how it rises, along and out
         const y0 = woodHeight(noise, x, d);
         list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? 0.8 : 1.35), shade: 1, kind: 7, hue: 0 });
-      } else if (grounded && HOMES[name]) list.push({ x: x + wide * 0.05, d: d - 2, y: landHeight(noise, x, d - 2) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.3, shade: 1, kind: 2, hue: 0 });
+      } else if (grounded && HOMES[name]) list.push({ x: x + wide * 0.05, d: d - 0.6, y: landHeight(noise, x, d - 0.6) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.3, shade: 1, kind: 2, hue: 0 });
       else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
@@ -478,13 +478,13 @@ export function createScenery(route, noise, winter = false, solid = []) {
         if (r() < 0.2) continue;
         const name = crafts[((i % crafts.length) + crafts.length) % crafts.length], [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
         const at = i * len + r() * (len - (crafts.length > 1 ? 60 : APART)) + speed * clock - x, bob = 0.05 * Math.sin(clock * 1.1 + i * 2);
-        // Where the brow of a wood hides the water, no funnel shows above it: she
-        // goes down behind as the ground comes up.
+        // Where the brow of a wood hides the water no funnel shows above it: she
+        // fades as the ground comes up, and her wake with her.
         const under = Math.min(...[-0.5, 0, 0.5].map((k) => smooth(7.5, 9.6, woodHeight(noise, x + (at + k * wide) * 98 / d, 98))));
         if (under === 1) continue;
         const right = speed > 0; // they are painted heading left
-        if (!under) add(at - Math.sign(speed) * wide * 0.75, 0, d, 0.55 + Math.abs(speed) * 0.06, 0, 0, 0, 0, wide * 2.3, right ? 1 : -1, 4, 0);
-        add(at, -0.18 + bob - h * under, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, 0);
+        add(at - Math.sign(speed) * wide * 0.75, 0, d, 0.55 + Math.abs(speed) * 0.06, 0, 0, 0, 0, wide * 2.3, right ? 1 : -1, 4, under);
+        add(at, -0.18 + bob, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, under ? -1 - under : 0); // under -1 is no tint: how far she has faded
       }
     }
     if (gulls > 0.01) { // 0 to 1: how plainly they show

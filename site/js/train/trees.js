@@ -91,9 +91,10 @@ function spruce(seed, { whorls, boughs, wide, broad = 0.50 }) {
 }
 
 // A crown lit as one body: `c` its middle, `s` its half-size each way.
-const crown = (c, s) => (p) => {
+// `up` is how much light from above reaches its underside.
+const crown = (c, s, up = 0.25) => (p) => {
   const q = [(p[0] - c[0]) / s[0], (p[1] - c[1]) / s[1], (p[2] - c[2]) / s[2]], far = Math.hypot(...q);
-  return { n: unit([q[0], q[1] + 0.25, q[2]]), shade: 0.50 + 0.50 * Math.min(1, far) ** 1.4 * (0.80 + 0.20 * Math.min(1, Math.max(-1, q[1]))), snow: Math.max(0, 0.35 + 0.65 * q[1]) };
+  return { n: unit([q[0], q[1] + up, q[2]]), shade: 0.50 + 0.50 * Math.min(1, far) ** 1.4 * (0.80 + 0.20 * Math.min(1, Math.max(-1, q[1]))), snow: Math.max(0, 0.35 + 0.65 * q[1]) };
 };
 
 // Pine: a bare leaning trunk and flat-topped cushions of needles.
@@ -145,7 +146,7 @@ function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, si
   // Fit it to one unit tall as grown, foliage and all.
   let lo = [9, 9, 9], hi = [-9, -9, -9];
   for (const [p] of tips) { lo = lo.map((v, i) => Math.min(v, p[i])); hi = hi.map((v, i) => Math.max(v, p[i])); }
-  const c = lo.map((v, i) => (v + hi[i]) / 2), round = crown(c, lo.map((v, i) => (hi[i] - v) / 2 + size * 0.6));
+  const c = lo.map((v, i) => (v + hi[i]) / 2), round = crown(c, lo.map((v, i) => (hi[i] - v) / 2 + size * 0.6), 0.7);
   const light = (p) => { const l = round(p); return { ...l, shade: l.shade * dim }; };
   for (const [p, dir, full] of tips) {
     if (bare) {

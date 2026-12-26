@@ -294,16 +294,18 @@ void main() {
   if (y < 0.1 + 1.4 * fine) discard; // the water's edge, never quite straight
   float broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
   // Scrub and litter underfoot, drawn out in depth or the low angle would average it away.
-  float tuft = texture(uNoise, vec2(3.0 * (vP.x / 290.0 + uGrain.y), d / 240.0 + 0.3)).x;
-  float blade = texture(uNoise, vec2(16.0 * (vP.x / 290.0 + uGrain.y), d / 38.0)).x;
-  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.9 * tuft + 1.1 * blade, 0.0, 1.0));
+  // Read across the pattern's own grain, which would otherwise show as rows.
+  vec2 at = vec2(vP.x / 290.0 + uGrain.y, d / 240.0);
+  float tuft = texture(uNoise, vec2(3.0 * at.x + at.y + 0.3, at.y - 2.0 * at.x)).x;
+  float blade = texture(uNoise, vec2(13.0 * at.x + 4.0 * at.y, 5.0 * at.y - 9.0 * at.x) + 0.10 * vec2(fine, broad)).x;
+  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.9 * tuft + 0.7 * blade, 0.0, 1.0));
   vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine + 0.5 * tuft)); // needles on the ground
   c = mix(c, vec3(0.30, 0.38, 0.14), 1.0 - smoothstep(40.0, 52.0, d + 14.0 * fine)); // grass where the light gets in
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.4 * fine), c, smoothstep(0.4, 1.6, y + 2.0 * fine));
   c = mix(c, vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.10 * tuft), uSnow * smoothstep(0.2, 0.9, y + fine));
   vec3 n = normalize(vec3(-vSlope.x, 1.0, vSlope.y));
   float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
-  c *= (uAmb * 0.92 + uSun * 0.52 * lit * shade) * (1.0 + (0.55 - 0.40 * uSnow) * blade);
+  c *= (uAmb * 0.92 + uSun * 0.52 * lit * shade) * (1.0 + (0.30 - 0.15 * uSnow) * (1.0 - smoothstep(55.0, 100.0, d)) * blade);
   o = vec4(air(c, d, 60.0), 1.0);
 }`,
 };
@@ -404,7 +406,7 @@ void main() {
   if (aMore.z > 6.5) { // a shadow lying on the slope, counted a little nearer than the ground it is on
     vec2 off = (aCorner - 0.5) * vec2(aMore.x, aAt.w);
     gl_Position = place(x, aAt.y + dot(off, aCut.xy) + uRaise, aAt.z + off.y);
-    gl_Position.z -= 0.8;
+    gl_Position.z -= 0.35;
   } else gl_Position = place(x, y, aAt.z);
   if (own * uMirror > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`,
@@ -417,6 +419,7 @@ void main() {
   if (vW.z > 3.5) { // the water a boat leaves white
     float along = vM.z > 0.0 ? 1.0 - vW.x : vW.x; // 0 at the bow
     float a = 0.60 * smoothstep(0.0, 0.10, along) * (1.0 - smoothstep(0.25, 1.0, along)) * (1.0 - smoothstep(0.1, 1.0, vW.y));
+    a *= 1.0 - vHue;
     o = vec4(min(uAmb + uSun * 0.5, 1.0) * a, a);
     return;
   }
@@ -438,9 +441,10 @@ void main() {
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
   vec4 t = textureGrad(uArt, vUv, gx * 0.76, gy * 0.76);
   if (t.a < 0.01) discard;
-  float foot = vHue == 0.0 ? 1.0 : smoothstep(0.0, 0.05, vM.w); // the ground laps at it; a hull stays sharp
+  float gone = max(0.0, -1.0 - vHue), hue = gone > 0.0 ? 0.0 : vHue; // below -1: a boat fading behind a wood
+  float foot = hue == 0.0 ? 1.0 - gone : smoothstep(0.0, 0.05, vM.w); // the ground laps at it; a hull stays sharp
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
-  c *= 1.0 + vec3(0.11, 0.05, -0.05) * vHue * (1.0 - uSnow);
+  c *= 1.0 + vec3(0.11, 0.05, -0.05) * hue * (1.0 - uSnow);
   float g = texture(uGlow, vUv).r;
   c = air(c, vM.x, vM.y);
   c = mix(c, vec3(1.0, 0.78, 0.42), g * uLit);
@@ -501,8 +505,8 @@ void main() {
   float a = clamp((t.a - 0.42) / max(fwidth(t.a), 0.18) + 0.5, 0.0, 1.0);
   if (a < 0.06) discard;
   vec3 k = min(t.rgb / t.a * vT.rgb, 1.0);
-  k = mix(k, vec3(0.86, 0.91, 1.0), uSnow * mix(1.0, 0.42, smoothstep(0.35, 1.0, (vM.y - 0.62) / 0.38)));
-  vec3 lamp = mix(uCard * vM.y, (uAmb + uSun * 0.46) * vec3(0.86, 0.90, 0.96) / vec3(0.86, 0.91, 1.0), uSnow);
+  k = mix(k, vec3(0.86, 0.91, 1.0), uSnow * mix(1.0, 0.70, smoothstep(0.35, 1.0, (vM.y - 0.62) / 0.38)));
+  vec3 lamp = mix(uCard * vM.y, (uAmb + uSun * 0.46) * vec3(0.79, 0.85, 0.95) / vec3(0.86, 0.91, 1.0), uSnow);
   o = vec4(air(k * lamp, vM.x, vM.z), a);
 }`,
 };
