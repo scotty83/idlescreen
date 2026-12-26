@@ -228,8 +228,8 @@ function createRenderer(gl, route, noise, art, winter) {
   // spaced so its trees stay where they are as the train goes by.
   const spires = (() => {
     const at = [];
-    for (let d = 320; d < 3400; d *= 1.034) {
-      const gap = gridSpacing(2 * d * HALF_FOV * 1.04 / 330), half = Math.ceil(d * HALF_FOV * 1.04 / gap) + 1;
+    for (let d = 360; d < 2800; d *= 1.046) {
+      const gap = gridSpacing(2 * d * HALF_FOV * 1.04 / 270), half = Math.ceil(d * HALF_FOV * 1.04 / gap) + 1;
       for (let c = -half; c <= half; c++) at.push(c, d, gap);
     }
     return { count: at.length / 3, vao: vao(() => { buffer(new Float32Array(at)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1); }) };

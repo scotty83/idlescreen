@@ -361,7 +361,7 @@ void main() {
   float col = mod(floor((aGrid.x * aGrid.z - mod(uAlong, aGrid.z) + uAlong) / aGrid.z + 0.5), 3072.0 / aGrid.z);
   vec2 key = vec2(col, floor(aGrid.y));
   float r1 = fract(sin(dot(key, vec2(12.9898, 78.233))) * 4375.85), r2 = fract(r1 * 91.7), r3 = fract(r1 * 737.3);
-  vec2 p = vec2((aGrid.x + r2 - 0.5) * aGrid.z - mod(uAlong, aGrid.z), aGrid.y * (1.0 + 0.032 * (r3 - 0.5)));
+  vec2 p = vec2((aGrid.x + r2 - 0.5) * aGrid.z - mod(uAlong, aGrid.z), aGrid.y * (1.0 + 0.044 * (r3 - 0.5)));
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0);
   if (abs(p.x) > p.y / uProj.x * 1.02 + 8.0) return;
   vec3 land = terrain(p);
@@ -375,7 +375,7 @@ void main() {
   vec2 q = gl_VertexID == 0 ? vec2(-1.0, 0.0) : gl_VertexID == 1 ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
   vS = vec4(q, r2, on);
   vP = vec4(p.y, land.x + q.y * tall, 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(normalize(vec3(-land.y, 1.0, land.z)), uDir)), 0.0);
-  gl_Position = place(p.x + q.x * tall * 0.24, land.x - 0.8 + q.y * tall, p.y);
+  gl_Position = place(p.x + q.x * tall * 0.25, land.x - 0.8 + q.y * tall, p.y);
 }`,
   frag: `${HEAD}${AIR}
 in vec4 vS; in vec4 vP; out vec4 o;
