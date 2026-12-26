@@ -124,7 +124,8 @@ function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, si
     const mid = add(add(p, dir, long * 0.5), [(r() - 0.5) * long * 0.10, 0, (r() - 0.5) * long * 0.10]);
     const end = add(p, dir, long);
     if (radius > trim) m.limb([[p, radius], [mid, radius * 0.82], [end, radius * 0.62]], bark, radius > 0.008 ? 7 : radius > 0.003 ? 4 : 3);
-    if (left <= 1) tips.push([mid, dir, 0.8]);
+    // Bare twigs overlap many deep, and every layer is paid for: only at the ends of a tree close by.
+    if (left <= 1 && !(bare && forks === 3)) tips.push([mid, dir, 0.8]);
     if (left === 0) { tips.push([end, dir, 1]); return; }
     const n = left > 1 && r() < 0.4 ? 3 : 2, turn = r() * TAU;
     for (let k = 0; k < n; k++) {
