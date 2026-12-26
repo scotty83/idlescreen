@@ -586,6 +586,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
 
   // Take a seat in a cabin already loaded, in place of the one there now.
   function sit(next) {
+    if (seat !== next) for (const p of seat.plates) p.width = 0; // gives its memory back at once
     seat = next;
     view.cabin = seat.id;
     const switches = !touch ? [] : seat.switches.map(({ lamp, x, y }) => {
@@ -753,12 +754,13 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   // Another cabin, fetched and ready, or null if its pictures would not come;
   // and the change of seat itself. Apart, so the caller can fade in between.
   view.fetchCabin = (id) => loadCabin(id, picture, big, on).catch(() => null);
-  view.sit = (next) => { if (!dead) { sit(next); last = null; show(performance.now()); } };
+  view.sit = (next) => { if (!dead) { sit(next); last = null; pacer.rest(); show(performance.now()); } };
   // Switch whichever lamp was tapped, if one was.
   view.tap = (target) => {
     const lamp = target?.closest?.('.trainwin__lamp')?.dataset.lamp;
     if (!lamp || dead) return;
     on[lamp] = !on[lamp];
+    pacer.rest(); // redrawing the cabin is no sign of a slow board
     for (const b of stage.querySelectorAll(`[data-lamp=${lamp}]`)) b.setAttribute('aria-pressed', String(on[lamp]));
     if (still) seat.step(Infinity);
   };
