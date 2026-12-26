@@ -70,6 +70,8 @@ let slideshow = null;
 let clockface = null; // minute-tick clock screensaver engine (clockfaces.js)
 let train = null; // the live train window (train/engine.js), when that is the source
 let cabinAim = null; // the cabin a swipe is on its way to
+let cabinTurn = 0; // counts the swipes: only the newest may change the seat
+const CABIN_MS = 3000; // how long a swipe waits, in the dark, for a cabin to arrive
 let cfgNow = null; // the config the last enter() ran with, for a restart between minute calls
 let clockSrc = null; // which face `clockface` paints, so a different one replaces it
 // Slideshow lifecycle generation, bumped whenever the board leaves ambient or
@@ -583,10 +585,11 @@ export function step(dir) {
 // The next cabin of the train, or the one before. The aim moves at once, so two
 // quick swipes go two cabins along; one that will not load leaves us seated.
 function stepCabin(dir) {
-  const view = train, id = nextCabin(cabinAim ?? view.cabin, dir);
+  const view = train, id = nextCabin(cabinAim ?? view.cabin, dir), turn = ++cabinTurn;
   cabinAim = id;
-  swipeFadeThrough(view.el, view.fetchCabin(id), (seat) => {
-    if (train !== view) return;
+  const late = new Promise((r) => { setTimeout(() => r(null), CABIN_MS); });
+  swipeFadeThrough(view.el, Promise.race([view.fetchCabin(id), late]), (seat) => {
+    if (train !== view || turn !== cabinTurn) return; // taken down, or swiped on from
     cabinAim = null;
     if (!seat) return;
     view.sit(seat);

@@ -26,7 +26,7 @@ vi.mock('../site/js/train/engine.js', () => ({
     const view = {
       opts, live: true, cabin: opts.cabin, el: document.createElement('div'), tapped: [],
       stop: () => { view.live = false; }, tap: (t) => view.tapped.push(t),
-      fetchCabin: async (id) => (engine.missing ? null : { id }), sit: (seat) => { view.cabin = seat.id; },
+      fetchCabin: async (id) => { await engine.slow?.(id); return engine.missing ? null : { id }; }, sit: (seat) => { view.cabin = seat.id; },
     };
     engine.views.push(view);
     return view;
@@ -419,6 +419,22 @@ describe('as a screensaver', () => {
     engine.missing = false;
     setMode('dashboard', TRAIN); setMode('ambient', TRAIN); await flush();
     expect(engine.views.at(-1).cabin).toBe('birch');
+  });
+
+  it('comes back to the cabin it was in when the next one is too slow, and lands on the newest swipe', async () => {
+    setMode('ambient', TRAIN); await flush();
+    const [view] = engine.views;
+    engine.slow = () => new Promise(() => {});
+    swipe(-300); await vi.advanceTimersByTimeAsync(2500);
+    expect(view.el.style.opacity).toBe('0');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect([view.cabin, view.el.style.opacity]).toEqual(['birch', '']);
+    // Without motion there is no fade to supersede: the first cabin arriving last must not win.
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    engine.slow = (id) => new Promise((r) => { setTimeout(r, id === 'dining' ? 800 : 100); });
+    swipe(-300); swipe(-300); await vi.advanceTimersByTimeAsync(1500);
+    expect(view.cabin).toBe('heritage');
+    engine.slow = null;
   });
 
   it('hands a tap to the train, and only the train', async () => {
