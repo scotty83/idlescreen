@@ -20,7 +20,7 @@ import * as S from './shaders.js';
 const SPEED = 8; // metres a second. Faster, and the near bank strobes.
 const SHUTTER = 0.6; // of the time between frames, how long the shutter is open
 const ART = 'assets/train/';
-const SHARPEST = 1.5; // canvas pixels to a CSS one, at most, where the screen has them
+const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen has them: more is lost in the motion, and costs smoothness
 const FLAKES = [[14, 0.95], [22, 1.25], [36, 1.7], [60, 2.4]]; // distance, cell size
 const SKIES = { norway: 'sky-no', midwest: 'sky-mw' };
 
@@ -219,7 +219,7 @@ function createRenderer(gl, route, noise, art, winter) {
       buffer(index, gl.ELEMENT_ARRAY_BUFFER);
     }) };
   };
-  const land = plain ? null : slopes(600, 170), landSeen = plain ? null : slopes(300, 86); // ripples hide the difference
+  const land = plain ? null : slopes(380, 150), landSeen = plain ? null : slopes(220, 80); // ripples hide the difference
   const ground = flat(plain ? [[18, 0], [40, 0], [126, 0], [600, 0], [16000, 0]] : [[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = plain ? null : flat([[40, 0], [160, 0], [640, 0]]);
 

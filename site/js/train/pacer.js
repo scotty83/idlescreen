@@ -27,7 +27,7 @@ const WARMUP_MS = 3000; // shaders and textures settle in the first moments
 const WINDOW_MS = 4000;
 const LATE_SHARE = 1 / 6;
 const SLOW_SHARE = 0.82; // of the rate asked for; a 50 Hz screen's 50 and 25 pass
-const FULL = 0.80; // of a frame's time, the most the GPU may take
+const FULL = 0.68; // of a frame, the most the GPU may take: the browser needs its share of it too
 const EARLY_MS = 4; // a refresh this close before its time is that frame's own
 const LATE_MS = 12; // past its time by this is a missed refresh, not a screen whose beat falls between
 
