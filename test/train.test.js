@@ -176,34 +176,16 @@ describe('the pace', () => {
     expect(run(createPacer(1.5), 60000, 1000 / 60)).not.toContain('skip');
   });
 
-  // The Desk Pro G2's own pattern: every 8 s its timer crosses the panel's, and
-  // about eleven frames in a row take two refreshes.
-  const crossing = (p, ms) => {
-    let t = 0; const drawn = [];
-    while (t < ms) { if (p.tick(t) === 'draw') drawn.push(t); t += p.stats().step === 0 && !p.stats().even && t % 8000 > 7500 ? 1000 / 30 : 1000 / 60; }
-    return drawn;
-  };
-  it('settles at an even 30, just as sharp, on a board whose timer beats against its panel', () => {
-    const p = createPacer(1.5), drawn = crossing(p, 60000);
-    expect(p.stats()).toMatchObject({ even: true, step: 0 });
-    expect(p.scale).toBe(1.5);
-    const late = drawn.filter((t) => t > 30000);
-    expect(late.slice(1).every((t, i) => Math.abs(t - late[i] - 1000 / 30) < 0.01)).toBe(true);
-  });
-  it('starts there when told the board needs it, and still gives up pixels if it must', () => {
-    const p = createPacer(1.5, true);
-    expect(run(p, 20000, 1000 / 60).filter((v) => v === 'draw').length).toBeLessThan(610);
-    expect(p.stats().step).toBe(0);
-    run(p, 60000, 1000 / 24);
-    const q = createPacer(1.5, true);
-    for (let t = 0; t < 60000; t += 50) q.tick(t);
-    expect(q.scale).toBeLessThan(1.5);
-  });
-  it('is not talked into it by one busy moment, or by odd late frames', () => {
+  it('keeps 60, and its pixels, through the Desk Pro G2 timer crossing its panel every 8 s', () => {
     const p = createPacer(1.5);
-    let t = 0;
-    for (let i = 0; i < 7200; i++) p.tick(t += (i > 900 && i < 912) || i % 45 === 0 ? 1000 / 30 : 1000 / 60);
-    expect(p.stats()).toMatchObject({ even: false, step: 0 });
+    for (let t = 0; t < 120000;) { p.tick(t, 11); t += t % 8000 > 7550 ? 1000 / 30 : 1000 / 60; }
+    expect(p.stats().step).toBe(0);
+  });
+
+  it('gives up pixels when the GPU only just fits, before frames are lost', () => {
+    const p = createPacer(1.5);
+    for (let t = 0; t < 40000; t += 1000 / 60) p.tick(t, p.scale === 1.5 ? 15 : 11);
+    expect(p.scale).toBe(1.25);
   });
 
   it('gives up on a board that cannot manage even that', () => {

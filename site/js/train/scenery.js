@@ -259,8 +259,9 @@ export function createScenery(route, noise, winter = false, solid = []) {
         if (n >= MAX_STANDS) break;
         stands.set([c.x - view.base, c.y, c.d, c.h, Math.cos(c.turn), Math.sin(c.turn), c.shade, c.hue], n++ * STAND_FLOATS);
       }
-      if (n > from) view.runs.push({ name, from, count: n - from });
+      if (n > from) view.runs.push({ name, from, count: n - from, d: list[0].d });
     }
+    view.runs.sort((a, b) => a.d - b.d);
     writeStrips(x);
     return true;
   }

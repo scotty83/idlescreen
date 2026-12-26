@@ -20,8 +20,7 @@ uniform float uSnow; // 1 with winter on the ground
 const PLACE = `
 vec4 place(float x, float y, float d) {
   float yy = mix(y, -y, uMirror);
-  float z = (d - 10.0) / (d + 10.0); // monotone, and finite at any distance
-  return vec4(x * uProj.x, (yy - uEye) * uProj.y - uProj.z * d, z * d, d);
+  return vec4(x * uProj.x, (yy - uEye) * uProj.y - uProj.z * d, d - 20.0, d); // finite at any distance
 }`;
 
 // Distance and low mist, the depth cue the whole look leans on.
@@ -43,6 +42,7 @@ vec3 oct(int i, vec2 p) {
 
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 const TERRAIN = `
+float gBroad, gFine; // octaves 3 and 5, which the colouring wants too
 vec3 terrain(vec2 p) { // height, d/dx, d/dd
   vec3 s = oct(6, p);
   vec3 b = oct(2, p);
@@ -54,7 +54,9 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   vec2 dlow = raw > -8.0 ? 0.15 * da * (1.0 - knee / 28.0) : vec2(0.0);
   float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
   for (int i = 0; i < 6; i++) {
-    vec3 n = oct(i, p);
+    vec3 n = i == 2 ? b : oct(i, p);
+    if (i == 3) gBroad = n.x;
+    if (i == 5) gFine = n.x;
     float k = max(0.0, 1.0 - 1.7 * abs(n.x));
     r += amp * k * k;
     dr -= amp * 2.0 * k * 1.7 * sign(n.x) * n.yz;
@@ -146,7 +148,7 @@ void main() {
 }`,
   frag: `${HEAD}${NOISE}${TERRAIN}${AIR}
 in vec3 vP; out vec4 o;
-uniform vec2 uGrain;
+uniform vec2 uGrain; uniform sampler2D uCanopy;
 void main() {
   float y = vP.z, d = vP.y;
   if (y < 0.0) discard;
@@ -157,11 +159,15 @@ void main() {
   vec3 n = normalize(vec3(-t.y * soft, 1.0, t.z * soft));
   // Treetops, laid on the slope as it is seen rather than as it is walked.
   float g1 = texture(uNoise, vec2(vP.x / 640.0 + uGrain.x, y / 830.0)).x, g2 = texture(uNoise, vec2(vP.x / 290.0 + uGrain.y, y / 520.0 + 0.4)).x;
-  float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = oct(3, vP.xy).x, fine = oct(5, vP.xy).x;
+  float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = gBroad, fine = gFine;
   float flatness = 1.0 / sqrt(1.0 + dot(t.yz, t.yz) * 0.75);
   vec3 rock = mix(vec3(0.33, 0.35, 0.41), vec3(0.50, 0.50, 0.52), clamp(0.5 + broad + 0.6 * fine, 0.0, 1.0));
-  rock *= 0.92 + 0.12 * sin(y * 0.10 + broad * 9.0);
-  vec3 wood = mix(vec3(0.075, 0.145, 0.10), vec3(0.22, 0.31, 0.155), clamp(0.36 + 0.75 * grain + 0.60 * broad, 0.0, 1.0));
+  rock *= 0.94 + 0.07 * sin(y * 0.055 + broad * 16.0 + fine * 9.0) + 0.55 * oct(8, vP.xy).x * (1.0 - smoothstep(1500.0, 5000.0, d)) + 0.20 * g2;
+  // The wood is a picture of crowns behind crowns, hung on the slope. The share
+  // of distance keeps it from drawing out into streaks where the ground is level.
+  vec2 crowns = texture(uCanopy, vec2(vP.x / 320.0 + 2.0 * uGrain.x, -(y * 1.25 + d * 0.10) / 320.0)).rg;
+  crowns = mix(vec2(0.36, 0.42), crowns, smoothstep(0.10, 0.26, t.z)); // on the level stand real ones
+  vec3 wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
   vec3 meadow = mix(vec3(0.27, 0.36, 0.16), vec3(0.42, 0.47, 0.23), clamp(0.5 + g1 + fine, 0.0, 1.0));
   float trees = smoothstep(0.50, 0.70, flatness + 0.10 * broad) * (1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad));
   vec3 c = mix(rock, wood, trees);
@@ -171,8 +177,8 @@ void main() {
   c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
   // Winter: open ground white, the forest dark under a broken cover.
   float cover = smoothstep(0.50, 0.74, flatness + 0.22 * fine);
-  cover = mix(cover, clamp(0.34 + 0.62 * grain, 0.10, 0.72), trees * smoothstep(12.0, 26.0, y + 14.0 * broad));
-  c = mix(c, vec3(0.76, 0.81, 0.90) * (0.95 + 0.12 * fine), cover * uSnow * smoothstep(0.5, 1.5, y + 1.2 * g1));
+  cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), trees * smoothstep(12.0, 26.0, y + 14.0 * broad));
+  c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine + 0.10 * g1), cover * uSnow * smoothstep(0.5, 1.5, y + 1.2 * g1));
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, oct(9, vP.xy).x);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
@@ -267,7 +273,7 @@ void main() {
   vec2 t = aTurn.xy; float tall = aStand.w;
   vec3 p = vec3(t.x * aAt.x - t.y * aAt.z, aAt.y, t.y * aAt.x + t.x * aAt.z) * tall;
   vN = vec3(t.x * aNormal.x - t.y * aNormal.z, aNormal.y, t.y * aNormal.x + t.x * aNormal.z);
-  float beat = uWind * (1.0 + 0.2 * aTurn.w) + aTurn.w * 9.0;
+  float beat = uWind * floor(1000.0 + 200.0 * aTurn.w) * 0.001 + aTurn.w * 9.0;
   p.x += aMore.w * tall * 0.006 * (sin(beat) + 0.5 * sin(beat * 2.7 + aAt.z * 14.0)) ;
   p.xy += aMore.z * tall * 0.0014 * vec2(sin(beat * 4.1 + aAt.x * 60.0), sin(beat * 3.7 + aAt.y * 70.0));
   vUv = aUv; vM = aMore; vTone = aTurn.zw;
@@ -296,7 +302,7 @@ void main() {
   float lit = smoothstep(-0.55, 1.05, dot(n, uDir));
   vec3 lamp = uAmb * (0.70 + 0.34 * n.y) + uSun * lit * 0.94;
   // Thin leaves glow a little with the sun behind them.
-  lamp += uSun * vec3(0.20, 0.24, 0.06) * vM.z * (1.0 - uSnow) * smoothstep(0.1, -0.9, dot(n, uDir)) * vM.x;
+  lamp += uSun * vec3(0.20, 0.24, 0.06) * vM.z * (1.0 - uSnow) * (1.0 - smoothstep(-0.9, 0.1, dot(n, uDir))) * vM.x;
   c *= lamp * vM.x * vTone.x * uGain;
   o = vec4(air(c, vP.z, vP.y), a);
 }`,
@@ -365,11 +371,11 @@ void main() {
 }`,
   frag: `${HEAD}${AIR}
 in vec2 vUv; in vec3 vM; flat in vec4 vT; out vec4 o;
-uniform sampler2D uArt, uCorn;
+uniform sampler2D uArt, uCorn; uniform float uCut;
 void main() {
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
   vec4 t = vT.w > 0.5 ? textureGrad(uCorn, vUv, gx, gy) : textureGrad(uArt, vUv, gx, gy);
-  if (t.a < 0.01) discard;
+  if (t.a < uCut) discard;
   vec3 k = min(t.rgb / t.a * vT.rgb, 1.0);
   k = mix(k, vec3(0.86, 0.91, 1.0), uSnow * mix(1.0, 0.82, (vM.y - 0.62) / 0.38));
   vec3 lamp = mix(uCard * vM.y, (uAmb + uSun * 0.46) * vec3(0.86, 0.90, 0.96) / vec3(0.86, 0.91, 1.0), uSnow);
@@ -385,7 +391,7 @@ export const FLAKES = {
   frag: `${HEAD}
 in vec2 vN; out vec4 o;
 uniform vec4 uAt[4]; // travel and fall within the pattern, cell size, distance
-uniform float uFalling; uniform float uPx;
+uniform float uFalling; uniform float uPx; uniform float uStreak; // how far a flake is drawn out, metres
 void main() {
   float sx = vN.x / uProj.x, s = (vN.y + uProj.z) / uProj.y, a = 0.0;
   for (int i = 0; i < 4; i++) {
@@ -396,9 +402,42 @@ void main() {
     vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
     float px = d * uPx, big = 0.016 + 0.030 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.6);
     vec2 v = f - size * (0.22 + 0.56 * r.xy);
-    float away = length(vec2(max(abs(v.x) - 0.012, 0.0) * 0.72, v.y));
-    a = max(a, (1.0 - smoothstep(0.0, big + px, away)) * step(r.z, 0.92 * uFalling) * (0.88 - 0.10 * float(i)));
+    float away = length(vec2(max(abs(v.x) - 0.012 - 0.5 * uStreak, 0.0) * 0.72, v.y));
+    a = max(a, (1.0 - smoothstep(0.0, big + px, away)) * step(r.z, 0.92 * uFalling) * (0.88 - 0.10 * float(i)) * mix(1.0, (2.0 * big + px) / (2.0 * big + px + uStreak), 0.6));
   }
   o = vec4(min(uAmb * 1.15 + uSun * 0.55, 1.0) * a, a);
+}`,
+};
+
+// What a camera's shutter does: each thing smeared along the line by as far as
+// it moved, which is a lot on the near bank and nothing on the mountains. At 30
+// a second the near trees otherwise jump from place to place.
+export const SHUTTER = {
+  vert: SKY.vert,
+  frag: `#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 vN; out vec4 o;
+uniform sampler2D uSeen, uDeep;
+uniform vec4 uSmear; // half the smear of something one metre off, its limit, a pixel, then the eye's height
+uniform vec3 uProj; uniform float uWet;
+float reach(vec2 uv) {
+  float w = texture(uDeep, uv).r, d = 10.0 / max(1.0 - w, 1e-6); // place(), undone
+  float s = ((uv.y * 2.0 - 1.0) + uProj.z) / uProj.y;
+  if (uWet > 0.5 && uSmear.w + s * d < 0.4) return 0.0; // water: what shows in it is far away
+  return min(uSmear.x / d, uSmear.y);
+}
+void main() {
+  vec2 uv = vN * 0.5 + 0.5;
+  vec3 sum = texture(uSeen, uv).rgb; float all = 1.0, own = reach(uv), px = uSmear.z;
+  for (int i = 0; i < 6; i++) {
+    float off = (float(i) * 2.0 - 5.0) / 5.0 * uSmear.y;
+    vec2 at = uv + vec2(off, 0.0);
+    // Something nearer spreads over this; something farther only fills in.
+    float far = max(reach(at), own);
+    float w = far < 0.5 * px ? 0.0 : clamp((far - abs(off)) / px + 0.5, 0.0, 1.0);
+    sum += texture(uSeen, at).rgb * w; all += w;
+  }
+  o = vec4(sum / all, 1.0);
 }`,
 };
