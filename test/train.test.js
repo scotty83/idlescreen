@@ -74,7 +74,8 @@ describe('the scenery', () => {
     });
 
     it(`${route}: draws back to front, and nothing regular close enough to strobe`, () => {
-      const s = createScenery(route, noise);
+      const s = createScenery(route, noise, false, Object.keys(growTrees()));
+      let nearest = Infinity;
       for (let x = 0; x < 20000; x += 20) {
         s.update(x);
         let last = Infinity;
@@ -84,7 +85,15 @@ describe('the scenery', () => {
           last = d;
         }
         expect(last).toBeGreaterThanOrEqual(30);
+        for (const { name, from, count } of s.view.runs) for (let i = from; i < from + count; i++) {
+          const at = s.view.stands[i * STAND_FLOATS] + s.view.base, d = s.view.stands[i * STAND_FLOATS + 2];
+          nearest = Math.min(nearest, d);
+          // Before a wood one birch is all there is time to draw: no spruce beside it.
+          if (name === 'nearspruce' && d < 40 && [0, 7, 12].every((o) => wooded(at + o, 48) > 0.5)) expect.fail(`a spruce before the wood at ${at}`);
+        }
       }
+      expect(nearest).toBeGreaterThanOrEqual(28); // bushes; the shutter smears from 24
+      expect(nearest).toBeLessThan(30); // and they were there to be measured
     });
   }
 

@@ -169,7 +169,7 @@ function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, si
 // Every tree the scenery can ask for. The near bank's are grown in full; those
 // across the water are the same trees with fewer, larger parts.
 const BIRCH = { bark: CELL.birchBark, leaf: CELL.birch, spread: 0.62, clear: 0.26, droop: 0.10 };
-const NEAR = { ...BIRCH, clear: 0.34, spread: 0.52, forks: 3, limbs: 14, size: 0.026, sheets: 2, thick: 0.011 };
+const NEAR = { ...BIRCH, clear: 0.36, spread: 0.52, forks: 3, limbs: 12, size: 0.022, sheets: 2, thick: 0.011 };
 const NEAR_BARE = { ...NEAR, bare: true, sheets: 1, size: 0.046, forks: 3 };
 const FAR = { ...BIRCH, forks: 2, limbs: 9, size: 0.056, sheets: 2, thick: 0.013, trim: 0.002 };
 const BUSH = { bark: CELL.bark, leaf: CELL.broad, spread: 1.5, clear: 0.03, forks: 1, limbs: 6, size: 0.17, sheets: 3, stems: 4, thick: 0.014, dim: 0.72 };

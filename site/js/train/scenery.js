@@ -247,20 +247,20 @@ function lanes(noise, sprites) {
     { len: 84, reach: 60, fill(x0, r, put) {
       if (r() < 0.3) return;
       const at = x0 + r() * 60, some = 1 + Math.floor(r() * 3);
-      const n = wooded(at, 48) > 0.5 ? 1 : some; // before a wood one is enough, and all there is time to draw
+      const open = wooded(at, 48) <= 0.5, n = open ? some : 1; // before a wood one is enough, and all there is time to draw
       let x = at;
       for (const name of draw(r, ['near1', 'near2', 'near3', 'near4'], n)) { // no two alike
         const d = 30.8 + r() * 2.6;
         put(name, x, d, 3.5 - (d - 30) * 0.12, 14 + r() * 4, 0.94 + r() * 0.1);
         x += 1.6 + r() * 5;
       }
-      if (n < 3 && r() < 0.3) put('nearspruce', at - 7 - r() * 5, 32.5, 3.2, 8 + r() * 3, 0.96);
+      if (open && n < 3 && r() < 0.3) put('nearspruce', at - 7 - r() * 5, 32.5, 3.2, 8 + r() * 3, 0.96);
     } },
     // Bushes along the line, in drifts with grass between.
     { len: 12, reach: 60, fill(x0, r, put) {
       for (let i = 0; i < 11; i++) {
         const x = x0 + r() * 12, d = 28 + r() * 5, h = 0.75 + r() ** 1.6 * 1.25;
-        if (r() < (0.55 + 4 * sampleNoise(noise, x / 3000, 0.83)) * (1 - 0.5 * wooded(x, 48))) put(r() < 0.5 ? 'nearbush' : 'nearsprig', x, d, 3.75 - (d - 28) * 0.10, h, 0.62 + r() * 0.34);
+        if (r() < (0.40 + 4 * sampleNoise(noise, x / 3000, 0.83)) * (1 - 0.5 * wooded(x, 48))) put(r() < 0.5 ? 'nearbush' : 'nearsprig', x, d, 3.75 - (d - 28) * 0.10, h, 0.62 + r() * 0.34);
       }
     } },
   ];
