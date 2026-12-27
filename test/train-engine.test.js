@@ -243,13 +243,13 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(8);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(15);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
     const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
-    expect(plates.map((c) => c.width)).toEqual(Array(8).fill(0));
+    expect(plates.map((c) => c.width)).toEqual(Array(15).fill(0));
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
   });
@@ -270,6 +270,26 @@ describe('the cabin', () => {
       expect(unseen).toBe(0);
       v.stop();
     }
+  });
+
+  it('lies in moonlight that a passing tree crosses, and only by night', async () => {
+    const beams = (v) => [...v.el.querySelectorAll('.trainwin__cabin--moon')].map((c) => (c.style.visibility === 'visible' ? Number(c.style.opacity) : 0));
+    const v = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'night', from: 15888 }); // three birches by the line
+    const table = [];
+    for (let t = 0; t < 400; t++) { beat(t * 16); table.push(beams(v)); }
+    v.stop();
+    const all = table.flat();
+    expect(Math.min(...all)).toBeLessThan(0.1);
+    expect(Math.max(...all)).toBeGreaterThan(0.9);
+    // It crosses the table rather than blinking: the right is dark first, as the country goes by to the left.
+    const first = (k) => { const i = table.findIndex((b) => b[k] > 0.8); return table.findIndex((b, j) => j > i && b[k] < 0.4); };
+    expect(first(6)).toBeLessThan(first(0));
+    // Nor does any of it go out between one frame and the next.
+    for (let j = 60; j < table.length; j++) table[j].forEach((b, k) => expect(Math.abs(b - table[j - 1][k])).toBeLessThan(0.25));
+    const noon = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'real', loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
+    beat(1e6); beat(1e6 + 16);
+    expect(beams(noon)).toEqual(Array(7).fill(0));
+    noon.stop();
   });
 
   it('has no lamps to tap in the settings preview, where a tap closes it', async () => {

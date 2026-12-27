@@ -65,6 +65,12 @@ const BY_DAY = 0.4; // how much a lamp still adds to a room full of daylight
 const SIDE = 1200; // how wide each side's share is: they overlap, and hand over to one another across the middle
 const CAST = { day: null, gold: '#ffb468', night: '#6fe8b4' };
 
+// Moonlight comes in over the sill and lies on the table and the seat on the
+// right, until a tree stands before the moon. Its picture is held as columns,
+// each fading into the next, so that a shadow can cross it.
+const MOON_BOX = [540, 850, 1380, 231]; // left, top, width, height: build-moon.py cuts it so
+export const MOON_COLUMNS = 7;
+
 // Loads a cabin's pictures (`picture` answers a decoded image for a name) and
 // answers it ready to sit in. `on` holds which lamps are lit; it belongs to the
 // view, so a dark cabin is followed by a dark one.
@@ -73,7 +79,7 @@ export async function loadCabin(id, picture, big, on) {
   const names = ['day', 'night', 'lit-wall', 'lit-table'];
   const art = Object.fromEntries(await Promise.all([
     ...names.map(async (n) => [n, await picture(`cabin-${id}-${n}${big ? '-4k' : ''}`)]),
-    (async () => ['near', await picture(`cabin-${id}-near`)])(),
+    ...['near', 'moon'].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
   ]));
   const layer = (kind, w, h) => {
     const c = document.createElement('canvas');
@@ -97,6 +103,24 @@ export async function loadCabin(id, picture, big, on) {
       return { ...p, side, left, top };
     });
   });
+  const step = MOON_BOX[2] / (MOON_COLUMNS - 1);
+  const beams = Array.from({ length: MOON_COLUMNS }, (_, i) => {
+    const [x, y, w, h] = MOON_BOX, left = Math.max(0, Math.round((i - 1) * step)), right = Math.min(w, Math.round((i + 1) * step));
+    const p = layer('moon', right - left, h);
+    p.c.style.cssText = `left:${(x + left) / W * 100}%;top:${y / H * 100}%;width:${(right - left) / W * 100}%;height:${h / H * 100}%`;
+    return { ...p, left, mid: i * step - left };
+  });
+  // Only once there is a moon to see it by.
+  function moonrise(p) {
+    if (!p.stale) return;
+    p.stale = false;
+    const { ctx, c, left, mid } = p, ramp = ctx.createLinearGradient(mid - step, 0, mid + step, 0);
+    ctx.drawImage(art.moon, -left, 0, MOON_BOX[2], MOON_BOX[3]);
+    ramp.addColorStop(0, 'rgba(0,0,0,0)'); ramp.addColorStop(0.5, '#000'); ramp.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = ramp;
+    ctx.fillRect(0, 0, c.width, c.height);
+  }
   const level = { wall: +on.wall, table: +on.table };
 
   function paint(p) {
@@ -161,7 +185,7 @@ export async function loadCabin(id, picture, big, on) {
   }
 
   return {
-    id, glass, plates: [day.c, night.c, ...pieces.map((p) => p.c)],
+    id, glass, plates: [day.c, night.c, ...[...pieces, ...beams].map((p) => p.c)],
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
     switches: lamps.map(([x, y], i) => ({ lamp: SWITCHES[i], x: x / W, y: y / H })),
@@ -179,14 +203,17 @@ export async function loadCabin(id, picture, big, on) {
       paint(day); paint(night);
     },
     // What the window throws in, left and right: `look` is day, gold or night,
-    // the rest how strongly, 0 to 1. Nothing is drawn, only faded.
-    outside(look, sides) {
+    // the rest how strongly, 0 to 1, and `moon` the same for each column of
+    // moonlight. Nothing is drawn, only faded.
+    outside(look, sides, moon) {
       throwing(look);
-      pieces.forEach(({ c, side }) => {
-        const v = Math.round(sides[side] * 1000) / 1000;
+      const show = ({ c }, much) => {
+        const v = Math.round(much * 1000) / 1000;
         c.style.opacity = String(v);
         c.style.visibility = v === 0 ? 'hidden' : 'visible'; // main.css has them hidden
-      });
+      };
+      pieces.forEach((p) => show(p, sides[p.side]));
+      beams.forEach((p, i) => { if (moon[i] > 0) moonrise(p); show(p, moon[i]); });
     },
     // Moves the lamps toward their switches; Infinity goes all the way.
     step(dt) {

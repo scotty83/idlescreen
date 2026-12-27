@@ -10,9 +10,9 @@
 // removing it (a tap, or Escape) from places that know nothing of a GPU.
 
 import { PLATE_ASPECT } from './atlas.js';
-import { CABINS, loadCabin } from './cabins.js';
+import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift } from './scenery.js';
+import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, landHeight } from './scenery.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
@@ -28,6 +28,7 @@ const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen 
 // Snow hangs in the air and the train runs through it: distance and cell size,
 // metres. The near ones say how fast the train goes, the far ones how deep the air is.
 const FLAKES = [[9, 1.7], [14, 1.7], [21, 1.9], [31, 2.3], [46, 3.0], [70, 4.2]];
+const MOON = [-0.31, 0.232]; // where the sky hangs it (shaders.js): across and up, a metre off
 const SINK = 0.8, WIND = -0.35; // metres a second
 // How far a flake goes by in a frame: all of it, whatever the shutter does, and
 // no more, or every flake would flash long whenever a frame came late.
@@ -347,6 +348,42 @@ function createRenderer(gl, route, noise, art, winter) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
+  // The moonlight on the table, column by column. What the light has to pass on
+  // its way in is what stands before the moon in the glass, so the table goes
+  // dark as the moon does. A shadow really crosses it in a sixth of a second;
+  // the columns are spread so that it can be seen to.
+  let ridge = 0, highest = 0, looked = 0, open = 1;
+  function moonlight(x, above, bank, shift, mood, fall) {
+    const lit = Array(MOON_COLUMNS).fill(0);
+    const much = Math.max(0, mood.night * 2 - 1) * (1 - 0.8 * fall);
+    // Whether a mountain hides it: a look at one distance a frame.
+    const far = 350 * 1.12 ** (looked % 30);
+    ridge = Math.max(ridge, (landHeight(noise, x + MOON[0] * far, far) - above) / far);
+    if (++looked % 30 === 0) { highest = ridge; ridge = 0; }
+    open += ((highest > MOON[1] ? 0 : 1) - open) * 0.03;
+    if (much * open < 0.002) return lit;
+    const { stands, runs } = scenery.view;
+    lit.fill(much * open);
+    for (const { name, from, count } of runs) {
+      if (!name.startsWith('near')) continue;
+      const fir = name.includes('spruce') || name.includes('mid'), thin = !fir && !name.includes('pine');
+      for (let i = from; i < from + count; i++) {
+        const at = i * STAND_FLOATS, d = stands[at + 2], h = stands[at + 3];
+        const up = (bank + MOON[1] * d - stands[at + 1]) / h; // where on the tree the moon stands, 0 its foot, 1 its tip
+        if (h < 5 || up > 1) continue;
+        const wide = fir ? 0.05 + 0.2 * h * (1 - up) : up > 0.35 ? 0.24 * h * Math.sqrt(1 - up) : 0.2;
+        const off = stands[at] + shift - MOON[0] * d;
+        if (Math.abs(off) > wide + 4) continue;
+        const dark = thin && up > 0.35 ? (winter ? 0.6 : 0.85) : 0.94;
+        for (let k = 0; k < MOON_COLUMNS; k++) {
+          const past = Math.abs(off - (k / (MOON_COLUMNS - 1) - 0.5) * 4.5) - wide;
+          lit[k] *= 1 - dark * Math.min(1, Math.max(0, 0.5 - past / 1.2));
+        }
+      }
+    }
+    return lit;
+  }
+
   function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
@@ -539,7 +576,7 @@ function createRenderer(gl, route, noise, art, winter) {
       });
     }
     gl.bindVertexArray(null);
-    return cast(shift, clock, mood, fall);
+    return { ...cast(shift, clock, mood, fall), moon: moonlight(x, above, bank, shift, mood, fall) };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow
@@ -768,9 +805,9 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     relight(now); size(); seat.step(dt);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined);
+    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined);
     if (timed) gpu.end();
-    seat.outside(look, sides);
+    seat.outside(look, sides, moon);
   }
 
   // Every frame goes through here. A step down makes a new reflection target,
