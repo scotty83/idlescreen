@@ -480,7 +480,7 @@ function createRenderer(gl, route, noise, art, winter) {
     };
     const backdrop = (mirror) => {
       const u = use(prog.land, mirror);
-      unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1); unit(2, tex.rock); gl.uniform1i(u.uRock, 2);
+      unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1); unit(2, tex.rock); gl.uniform1i(u.uRock, 2); unit(3, tex.berry); gl.uniform1i(u.uBerry, 3);
       gl.bindSampler(0, flatNoise);
       gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
       gl.uniform1f(u.uStreaks, 2 * frac(x / 2600)); gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
@@ -511,6 +511,7 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       const u = use(prog.houses, mirror);
       unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
+      unit(3, tex.berry); gl.uniform1i(u.uBerry, 3); unit(4, tex.rock); gl.uniform1i(u.uRock, 4);
       gl.uniform1f(u.uLit, look.lit); gl.uniform3fv(u.uWall, look.wall);
       if (!mirror && smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       gl.bindVertexArray(homes.vao);

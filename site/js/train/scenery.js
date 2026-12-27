@@ -268,10 +268,10 @@ function lanes(noise, sprites, winter) {
   const SPRUCE = ['spruce1', 'spruce2', 'spruce5', 'spruce1', 'spruce4', 'spruce2', 'spruce3', 'pine1', 'pine2', 'pine3'];
   const ground = (x, d) => landHeight(noise, x, d);
   // Whether the shore is meadow here and not forest, as LAND paints it.
-  const meadow = (x, d, to) => {
-    const n = (i) => { const [c, s] = OCTAVES[i]; return sampleNoise(noise, c * x - s * d, s * x + c * d); };
-    return ground(x, d) + 26 * n(3) + 9 * n(4) < to;
-  };
+  const grain = (i, x, d) => { const [c, s] = OCTAVES[i]; return sampleNoise(noise, c * x - s * d, s * x + c * d); };
+  const meadow = (x, d, to) => ground(x, d) + 26 * grain(3, x, d) + 9 * grain(4, x, d) < to;
+  // And whether it is at least shore, if not: no tree stands with its feet in the water.
+  const bare = (x, d) => ground(x, d) < 3.6 + 3.5 * (grain(4, x, d) + grain(5, x, d));
   // Whether the land would cut across a building's front, seen from anywhere
   // along the line: a corner in the slope, or a rise between it and the water.
   const buried = (x, d, y, tall, wide) => [0, 5, 12, 22].some((b) => [-1, 0, 1].some((s) =>
@@ -377,8 +377,19 @@ function lanes(noise, sprites, winter) {
         if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.18 : 0)) continue;
         const birch = h < 14 && r() < 0.4, tall = (birch ? 9 : 12) + r() * 8;
         const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
-        if (about.some((home) => against(home, kind, x, d, tall))) continue;
+        if (about.some((home) => against(home, kind, x, d, tall)) || bare(x, d)) continue;
         put(kind, x, d, h - 0.6, tall, 0.66 + r() * 0.30, h < 30);
+      }
+      // And whole ones all along the edge of it, where the meadows end: what is painted
+      // on the slope begins behind them.
+      for (let x = x0 + r() * 6; x < x0 + 60; x += 3 + r() ** 2 * 12) {
+        let d = 200;
+        while (d < SOLID_TO && (bare(x, d) || meadow(x, d, 8.5))) d += 8;
+        for (const back of [4, 2, 1]) if (!bare(x, d - back) && !meadow(x, d - back, 8.5)) d -= back;
+        d += r() ** 2 * 12;
+        if (d >= SOLID_TO) continue;
+        const birch = r() < 0.22, tall = (birch ? 7 : 8) + r() * 8, kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
+        if (!about.some((home) => against(home, kind, x, d, tall))) put(kind, x, d, ground(x, d) - 0.4, tall, 0.62 + r() * 0.30);
       }
     } },
     // A hamlet at the waterline every so often.
@@ -600,6 +611,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
       if (HOMES[name]) { // a building: `h` is how large, `flip` how far it is turned
         const { top, wide, front } = HOMES[name], face = d - Math.min(front, 4.4) * h;
         if (own) list.push({ x: x + wide * 0.3, d: face, y: woodHeight(noise, x, face), h: wide * 1.5, u: (woodHeight(noise, x + 2, face) - woodHeight(noise, x, face)) / 2, v: (woodHeight(noise, x, face + 2) - woodHeight(noise, x, face)) / 2, w: 0, th: 0, wide: wide * 2.7, shade: 1, kind: 7, hue: 0 });
+        else if (grounded) list.push({ x: x + wide * h * 0.12, d: face - 0.5, y: y - 1.1, h: 2, u: 0, v: 0, w: 0, th: 0, wide: wide * h * 2.7, shade: 1, kind: 2, hue: 0 });
         list.push({ x, d, y, h: top * h, wide: 2 * wide * h, home: { name, x, y, d, size: h, cos: Math.cos(flip), sin: Math.sin(flip), shade, own: !!own, bank: grounded && !own } });
         return;
       }

@@ -872,6 +872,35 @@ describe('patterns on the land', () => {
       expect(Number.isInteger(wraps), name).toBe(true);
       expect(wraps / travel, name).toBeCloseTo(1 / tile, 12);
     }
+    const [, a, b] = engine.match(/u\.uGrain, frac\(x \/ (\d+)\), frac\(x \/ (\d+)\)/), grain = [...read('shaders').matchAll(/(?:(\d+)\.0 \* \()?(?:vP|p)\.x \/ (\d+)\.0 \+ uGrain\.([xy])/g)];
+    expect(grain).toHaveLength(4);
+    for (const [, , tile, which] of grain) expect(tile).toBe(which === 'x' ? a : b);
+  });
+});
+
+describe('the far shore', () => {
+  it('lies between the water and the trees all along: none stands with its feet wet', () => {
+    const noise = buildNoise(), s = createScenery('norway', noise, false, Object.keys(growTrees()));
+    let some = 0;
+    for (let x = 0; x < 40000; x += 300) {
+      s.update(x);
+      for (const { from, count } of s.view.runs) for (let i = from; i < from + count; i++) {
+        const [at, , d] = s.view.stands.subarray(i * STAND_FLOATS, (i + 1) * STAND_FLOATS);
+        if (d < 160) continue; // on our own side
+        some++;
+        expect(landHeight(noise, s.view.base + at, d), `${Math.round(s.view.base + at)} at ${Math.round(d)}`).toBeGreaterThan(1.8);
+      }
+    }
+    expect(some).toBeGreaterThan(10000);
+  });
+
+  it('is painted where the trees were told it is', () => {
+    const [shader, scenery] = ['shaders', 'scenery'].map((f) => readFileSync(`site/js/train/${f}.js`, 'utf8'));
+    const [, edge, , broad, , mid, shore, wave] = shader.match(/float wild\(.*?max\(([\d.]+) (-) ([\d.]+) \* n\.x (-) ([\d.]+) \* n\.y, ([\d.]+) \+ ([\d.]+) \* \(n\.y \+ n\.z\)\)/).map((v) => (Number.isNaN(+v) ? v : +v));
+    const [, broad2, mid2] = scenery.match(/const meadow = .*\+ (\d+) \* grain\(3, x, d\) \+ (\d+) \* grain\(4, x, d\) < to/);
+    const [, shore2, wave2] = scenery.match(/const bare = .*< ([\d.]+) \+ ([\d.]+) \* \(grain\(4, x, d\) \+ grain\(5, x, d\)\)/);
+    expect([broad, mid, shore, wave]).toEqual([broad2, mid2, shore2, wave2].map(Number));
+    expect(scenery).toContain(`meadow(x, d, ${edge})`);
   });
 });
 

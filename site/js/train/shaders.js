@@ -52,6 +52,27 @@ vec3 oct(int i, vec2 p) {
   return vec3(t.x, 64.0 * vec2(o.x * t.y + o.y * t.z, -o.y * t.y + o.x * t.z));
 }`;
 
+// The open ground along the far shore, for LAND and for the banks its houses stand
+// on: rough grass, the picture of the woods' floor three times as large, and bare
+// rock where the water keeps it clean. `n` is octaves 3, 4 and 5 there; `wild` is
+// how far up from the end of it, in metres: there the forest begins, and nowhere so
+// near the water as to leave no shore. Where it is `steep`, 0 to 1, no grass holds.
+const SHORE = `
+uniform sampler2D uBerry, uRock; uniform vec2 uGrain;
+float wild(float y, vec3 n) { return y - max(8.5 - 26.0 * n.x - 9.0 * n.y, 3.6 + 3.5 * (n.y + n.z)); }
+vec3 open(vec2 p, float y, vec3 n, float steep, vec3 px, vec3 py) { // the last two: how x, distance and height change from pixel to pixel
+  vec2 at = vec2(9.0 * (p.x / 640.0 + uGrain.x), -p.y / 115.0), k = vec2(9.0 / 640.0, -1.0 / 115.0);
+  vec4 grown = textureGrad(uBerry, at, px.xy * k, py.xy * k);
+  float up = y + 7.0 * n.y + 8.0 * n.z - 1.7 - 14.0 * steep + 2.2 * (grown.a - 0.35);
+  vec3 c = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * n.x + 0.8 * n.z + 0.9 * n.y, 0.0, 1.0)) * (0.25 + 2.6 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)));
+  if (up < 1.0) {
+    vec2 r = vec2(1.0 / 80.0, -1.0 / 48.0);
+    vec3 bare = textureGrad(uRock, vec2(8.0 * (p.x / 640.0 + uGrain.x), -(y + 0.05 * p.y) / 48.0), vec2(px.x, px.z + 0.05 * px.y) * r, vec2(py.x, py.z + 0.05 * py.y) * r).rgb; // upright, or it streaks where the shore is steep
+    c = mix(bare * vec3(0.76, 0.75, 0.70) * mix(0.45, 1.0, smoothstep(0.1, 1.0, y)), c, smoothstep(-0.35, 0.35, up + 2.0 * (0.36 - bare.g))); // dark where it is wet, and grass in its clefts
+  }
+  return c;
+}`;
+
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 const TERRAIN = `
 uniform vec4 uArm[7]; // the fjords: middle, half-width at the shore, length, turn
@@ -200,13 +221,13 @@ void main() {
   vP = vec4(p, h, length(gLow + gRise * (0.02 + gWall)));
   gl_Position = place(p.x, h, p.y);
 }`,
-  frag: `${HEAD}${NOISE}${AIR}
+  frag: `${HEAD}${NOISE}${AIR}${SHORE}
 in vec4 vP; in vec4 vA, vB, vC, vD; out vec4 o;
-uniform vec2 uGrain; uniform sampler2D uCanopy, uRock;
+uniform sampler2D uCanopy;
 uniform float uStreaks, uMist;
 void main() {
   float y = vP.z, d = vP.y;
-  if (y < 0.0) discard;
+  if (y < 0.15 * (1.0 - uMirror)) discard; // awash: at a headland's tip it would be a dark dash on the water
   vec3 n3 = oct(3, vP.xy), n4 = oct(4, vP.xy), n5 = oct(5, vP.xy);
   float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
   for (int i = 0; i < 6; i++) { // as in terrain()
@@ -229,6 +250,9 @@ void main() {
   float trees = smoothstep(0.50, 0.70, flatness + 0.10 * broad) * (1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad));
   // Each covering is worked out only where it shows. A read inside a branch
   // cannot find its own size on the screen, so the sizes are taken out here.
+  // The forest begins at the foot of its first trees, not by degrees.
+  vec3 here = vec3(broad, n4.x, fine);
+  float up = wild(y, here);
   vec2 px = dFdx(vP.xy), py = dFdy(vP.xy); float hx = dFdx(y), hy = dFdy(y), ax = dFdx(vP.x / d), ay = dFdy((y - uEye) / d);
   // Pictures on the slope are hung in thin sheets, one behind another, each at a
   // single distance: laid on the ground itself, whatever stands in them leans,
@@ -250,20 +274,19 @@ void main() {
     }
     rock = face * (0.98 + 0.30 * broad + 0.22 * fine + 0.12 * g2);
   }
-  if (trees > 0.01) {
+  if (trees > 0.01 && up > -1.5) {
     vec2 hung = textureGrad(uCanopy, vec2(u / 320.0 + 2.0 * uGrain.x + 0.37 * sheet, -v / 256.0 + 0.61 * sheet), vec2(ax * at / 320.0, 0.0), vec2(0.0, -ay * at / 256.0)).rg;
     crowns = mix(crowns, hung, smoothstep(0.10, 0.26, steep)); // on the level stand real ones
     wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
   }
-  vec3 meadow = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * broad + 0.8 * fine + 0.9 * n4.x, 0.0, 1.0));
-  vec3 c = mix(rock, wood, trees);
-  c = mix(c, meadow, (1.0 - smoothstep(5.0, 12.0, y + 26.0 * broad + 9.0 * n4.x)) * smoothstep(0.7, 0.9, flatness));
-  c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.45 * fine + 0.35 * n4.x), c, smoothstep(0.5, 2.8, y + 5.0 * n4.x + 3.0 * fine)); // wet stone at the waterline
+  vec3 c = mix(rock, wood * mix(0.45, 1.0, smoothstep(0.0, 6.0, up)), trees);
+  float forest = max(smoothstep(-0.30, 0.30, up + 2.4 * (crowns.r - 0.40)), 1.0 - trees); // or the bare cliff
+  if (forest < 1.0) c = mix(open(vP.xy, y, here, 1.0 - smoothstep(0.7, 0.9, flatness), vec3(px, hx), vec3(py, hy)) * mix(0.55, 1.0, smoothstep(0.2, -3.0, up)), c, forest);
   float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.62, 0.80, flatness + 0.30 * fine + 0.12 * broad);
   c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
   // Winter: open ground white, the forest dark under a broken cover.
   float cover = smoothstep(0.50, 0.74, flatness + 0.22 * fine);
-  cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), trees * smoothstep(12.0, 26.0, y + 14.0 * broad));
+  cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), trees * forest);
   c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine + 0.10 * g1), cover * uSnow * smoothstep(0.1, 1.5, y + 1.2 * g1 + 4.0 * fine + 2.0 * n4.x));
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
@@ -332,7 +355,7 @@ void main() {
   // Under the trees it is darker, and brown with their needles; the light comes in from the line.
   float under = vP.w * smoothstep(-0.30, 0.25, shadow + 0.5 * fine) * smoothstep(42.0, 64.0, d);
   c = mix(c, dot(c, vec3(0.35, 0.45, 0.20)) * vec3(1.18, 0.92, 0.54), 0.42 * under) * (1.0 - 0.30 * under);
-  c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.4 * fine), c, smoothstep(0.4, 1.6, y + 2.0 * fine));
+  c = mix(vec3(0.34, 0.33, 0.30) * (0.10 + 3.0 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)) + 0.4 * fine), c, smoothstep(0.3, 1.0, y + 2.0 * fine + 1.2 * (grown.a - 0.35))); // stones, and what grows among them
   if (uSnow > 0.5) { // only the tallest show through, and the rest is a swell in it
     float low = texture(uBerry, at, 3.0).a, next = texture(uBerry, at + vec2(0.0, 0.012), 3.0).a; // not from dFdy, which shows as stairs
     vec3 lies = vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.55 * (low - next));
@@ -404,7 +427,7 @@ void main() {
   // the other it goes from turn - lean to turn + lean, at the line's middling height.
   float turn = land.z - (land.x - 15.0) / p.y, lean = 0.53 * abs(land.y);
   if (turn + lean < -0.34) return; // behind the hill all the way past
-  float wood = smoothstep(0.50, 0.66, 1.0 / sqrt(1.0 + dot(land.yz, land.yz) * 0.75) + 0.10 * broad) * (1.0 - smoothstep(210.0, 330.0, land.x + 160.0 * broad)) * smoothstep(8.0, 16.0, land.x);
+  float wood = smoothstep(0.50, 0.66, 1.0 / sqrt(1.0 + dot(land.yz, land.yz) * 0.75) + 0.10 * broad) * (1.0 - smoothstep(210.0, 330.0, land.x + 160.0 * broad)) * smoothstep(1.0, 6.0, land.x - max(8.5 - 26.0 * broad - 9.0 * oct(4, p).x, 4.0)); // nor any on the meadows (SHORE)
   // They thin out, whole trees at a time, where it only ever faces the window and
   // the painted ones nearly do, and none stands out on the bare rock.
   if (0.60 * smoothstep(0.20, 0.75, turn - lean) >= r4 || wood < 0.55 + 0.4 * r4) return;
@@ -508,7 +531,7 @@ void main() {
   }
   gl_Position = place(vP.x, vP.y, vP.z);
 }`,
-  frag: `${HEAD}${NOISE}${AIR}${SNOW}
+  frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
 in vec3 vN; in vec2 vUv, vLean; in vec3 vP; in float vUp, vOver, vCloud; out vec4 o;
 uniform sampler2D uArt, uGlow; uniform float uLit; uniform vec4 uTurn; uniform vec3 uWall;
 void main() {
@@ -517,9 +540,7 @@ void main() {
   vec3 n = vec3(vN.xy, -vN.z);
   if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
     float broad = oct(3, vP.xz).x, fine = oct(5, vP.xz).x, mid = oct(4, vP.xz).x;
-    vec3 c = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * broad + 0.8 * fine + 0.9 * mid, 0.0, 1.0));
-    c = mix(c, vec3(0.12, 0.19, 0.11), smoothstep(5.0, 12.0, vP.y + 26.0 * broad + 9.0 * mid) * smoothstep(0.3, 1.0, vUv.y)); // a lawn, though it be in a forest
-    c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.45 * fine + 0.35 * mid), c, smoothstep(0.5, 2.8, vP.y + 5.0 * mid + 3.0 * fine));
+    vec3 n3 = vec3(broad, mid, fine), c = open(vP.xz, vP.y, n3, 0.0, dFdx(vP.xzy), dFdy(vP.xzy)) * mix(1.0, 0.55, smoothstep(-3.0, 0.2, wild(vP.y, n3)) * smoothstep(0.3, 1.0, vUv.y)); // a lawn, though it be in a forest
     c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine), uSnow * smoothstep(0.1, 1.5, vP.y + 4.0 * fine + 2.0 * mid));
     n = normalize(vec3(-vLean.x, 1.0, vLean.y));
     float shade = clouds(oct(9, vP.xz).x);
