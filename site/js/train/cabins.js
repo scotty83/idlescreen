@@ -8,8 +8,8 @@
 // really casts. The plates are only redrawn while a lamp is on its way on or
 // off, so a lamp costs nothing the rest of the time.
 //
-// Two more pictures, each half the screen, carry what moves outside into the
-// room (`outside`): only how strongly they show ever changes.
+// A few more pictures round the window carry what moves outside into the room
+// (`outside`): only how strongly they show ever changes.
 
 const W = 1920, H = 1081; // what the numbers below are measured in: the plate
 
@@ -57,7 +57,8 @@ const BY_DAY = 0.3; // how much a lamp still adds to a room full of daylight
 
 // What the window throws into the room, by the look outside: the shadow of a
 // passing tree, low sun between them, and the green of the northern lights.
-const CAST = { day: null, gold: '#ffb468', night: '#38f0a0' };
+const SIDE = 1200; // how wide each side's share is: they overlap, and hand over to one another across the middle
+const CAST = { day: null, gold: '#ffb468', night: '#6fe8b4' };
 
 // Loads a cabin's pictures (`picture` answers a decoded image for a name) and
 // answers it ready to sit in. `on` holds which lamps are lit; it belongs to the
@@ -77,7 +78,19 @@ export async function loadCabin(id, picture, big, on) {
   };
   const plate = (kind) => layer(kind, big ? 3840 : W, big ? 2161 : H);
   const day = plate('day'), night = plate('night');
-  const halves = [layer('left', W / 2, H), layer('right', W / 2, H)];
+  // What the window throws in lies about the glass and never on it, so it is cut
+  // into pieces that leave the middle out: a post either side, and a beam above
+  // and below that the two sides share. Seats reach in over the glass; the
+  // posts are wide enough for them, and for the glass's round corners.
+  const post = Math.round(0.18 * W), above = Math.ceil((glass[1] + 0.015) * H), below = Math.floor((glass[3] - 0.015) * H);
+  const pieces = [0, 1].flatMap((side) => {
+    const x = side ? W - SIDE : post, w = SIDE - post;
+    return [[side ? W - post : 0, 0, post, H], [x, 0, w, above], [x, below, w, H - below]].map(([left, top, wide, tall]) => {
+      const p = layer('cast', wide, tall);
+      p.c.style.cssText = `left:${left / W * 100}%;top:${top / H * 100}%;width:${wide / W * 100}%;height:${tall / H * 100}%`;
+      return { ...p, side, left, top };
+    });
+  });
   const level = { wall: +on.wall, table: +on.table };
 
   function paint(p) {
@@ -92,8 +105,12 @@ export async function loadCabin(id, picture, big, on) {
       ctx.globalAlpha = level[lamp] * (p.kind === 'day' ? BY_DAY : 1);
       if (ctx.globalAlpha > 0) ctx.drawImage(art[`lit-${lamp}`], ...all);
     }
-    // Their black covers the glass too: cut it out again.
+    // Their black covers the glass too: cut it out again, the same whether or
+    // not a lamp is on.
     ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(...all);
     ctx.globalCompositeOperation = 'destination-in';
     ctx.drawImage(art[p.kind], ...all);
   }
@@ -110,21 +127,34 @@ export async function loadCabin(id, picture, big, on) {
   function throwing(look) {
     if (look === cast) return;
     cast = look;
-    halves.forEach(({ ctx }, i) => {
-      const all = [-i * W / 2, 0, W, H];
+    pieces.forEach(({ c, ctx, side, left, top }) => {
+      const all = [-left, -top, W, H];
       ctx.globalCompositeOperation = 'copy';
-      if (!CAST[look]) { ctx.drawImage(art.near, ...all); return; } // black, as strong as the window's light is there
-      ctx.drawImage(art.day, ...all); // the room itself, seen by that light
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.fillStyle = CAST[look];
-      ctx.fillRect(0, 0, W / 2, H);
+      if (CAST[look]) {
+        // The room itself as that light shows it: brighter than it is, or a
+        // light laid over the picture would darken it.
+        ctx.drawImage(art.day, ...all);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.drawImage(art.day, ...all);
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.fillStyle = CAST[look];
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.globalCompositeOperation = 'destination-in';
+      }
+      ctx.drawImage(art.near, ...all); // black, as strong as the window's light is there
+      const across = ctx.createLinearGradient(W - SIDE - left, 0, SIDE - left, 0);
+      for (let q = 0; q <= 8; q++) {
+        const t = q / 8, k = t * t * (3 - 2 * t);
+        across.addColorStop(t, `rgba(0,0,0,${side ? k : 1 - k})`);
+      }
       ctx.globalCompositeOperation = 'destination-in';
-      ctx.drawImage(art.near, ...all);
+      ctx.fillStyle = across;
+      ctx.fillRect(0, 0, c.width, c.height);
     });
   }
 
   return {
-    id, glass, plates: [day.c, night.c, ...halves.map((h) => h.c)],
+    id, glass, plates: [day.c, night.c, ...pieces.map((p) => p.c)],
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
     switches: lamps.map(([x, y], i) => ({ lamp: SWITCHES[i], x: x / W, y: y / H })),
@@ -141,10 +171,10 @@ export async function loadCabin(id, picture, big, on) {
     // the rest how strongly, 0 to 1. Nothing is drawn, only faded.
     outside(look, sides) {
       throwing(look);
-      halves.forEach(({ c }, i) => {
-        const v = Math.round(sides[i] * 250) / 250;
+      pieces.forEach(({ c, side }) => {
+        const v = Math.round(sides[side] * 250) / 250;
         c.style.opacity = String(v);
-        c.style.visibility = v === 0 ? 'hidden' : '';
+        c.style.visibility = v === 0 ? 'hidden' : 'visible'; // main.css has them hidden
       });
     },
     // Moves the lamps toward their switches; Infinity goes all the way.

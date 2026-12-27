@@ -40,7 +40,7 @@ beforeEach(async () => {
   drawn = [];
   HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind === '2d') {
-      const c = { canvas: this, globalAlpha: 1, fillRect() {}, drawImage: (img) => drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
+      const c = { canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }), drawImage: (img) => drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
       return c;
     }
     const g = fakeGl(this); contexts.push(g); return g;
@@ -237,19 +237,19 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(4);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(8);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
     const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
-    expect(plates.map((c) => c.width)).toEqual([0, 0, 0, 0]);
+    expect(plates.map((c) => c.width)).toEqual(Array(8).fill(0));
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
   });
 
   it('is touched by what passes outside: tree shadows by day, the northern lights by night', async () => {
-    const halves = (v) => [...v.el.querySelectorAll('.trainwin__cabin--left, .trainwin__cabin--right')];
+    const halves = (v) => [...v.el.querySelectorAll('.trainwin__cabin--cast')];
     for (const light of ['real', 'night']) {
       // Noon by the board's own sun, in the middle of a wood.
       const v = await engine.createTrain(host(), { route: 'norway', winter: false, light, loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
@@ -259,6 +259,8 @@ describe('the cabin', () => {
       expect(seen.size, light).toBeGreaterThan(20);
       expect(Math.min(...all)).toBeGreaterThanOrEqual(0);
       expect(Math.max(...all)).toBeLessThan(0.7);
+      // main.css hides these two until told otherwise, so an empty value would leave them unseen.
+      for (const c of halves(v)) expect(c.style.visibility).toBe(Number(c.style.opacity) > 0 ? 'visible' : 'hidden');
       v.stop();
     }
   });

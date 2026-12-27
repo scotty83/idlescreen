@@ -545,7 +545,7 @@ function createRenderer(gl, route, noise, art, winter) {
     const much = Math.max(0, mood[look] * 2 - 1) * (1 - 0.8 * fall);
     if (look === 'night') {
       const slow = (phase) => 0.5 + 0.3 * Math.sin(clock * 0.31 + phase) + 0.2 * Math.sin(clock * 0.83 + phase * 2.3);
-      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.10 + 0.26 * v)) };
+      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.02 + 0.13 * v)) };
     }
     const shade = [0, 0], { stands, runs } = scenery.view;
     for (const { name, from, count } of runs) {
@@ -559,7 +559,7 @@ function createRenderer(gl, route, noise, art, winter) {
     }
     return { look, sides: shade.map((v) => {
       const dim = 1 - Math.exp(-1.1 * v);
-      return much * (look === 'day' ? 0.42 * dim : 0.62 * (1 - 0.8 * dim));
+      return much * (look === 'day' ? 0.32 * dim : 0.5 * (1 - 0.8 * dim));
     }) };
   }
 
