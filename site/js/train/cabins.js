@@ -38,14 +38,14 @@ export const CABINS = {
     // that carries it. It swings `hz` times a second, `give` degrees to a push,
     // and is `along` the carriage from the middle by so many metres.
     loose: {
-      row: 306,
+      row: 318,
       pieces: [
-        { at: [126, 487, 44, 151], from: 0, pin: [145.5, 492.5], hz: 1.25, drag: 0.07, give: 2.5, along: -0.9 }, // the tassels
-        { at: [1755, 487, 43, 151], from: 92, pin: [1777.5, 492.5], hz: 1.2, drag: 0.07, give: 2.5, along: 0.9 },
-        { at: [679, 768, 137, 108], from: 182, pin: [730, 874], hz: 1.7, drag: 0.14, give: 1.0, along: -0.3 }, // the stems, and a flower on each
-        { at: [725, 762, 50, 46], from: 460, pin: [745, 798.5], on: 2, hz: 2.3, drag: 0.12, give: 2.6, along: -0.3 },
-        { at: [681, 799, 47, 42], from: 564, pin: [706.5, 831.5], on: 2, hz: 2.7, drag: 0.12, give: 2.4, along: -0.33 },
-        { at: [804, 827, 43, 55], from: 662, pin: [808, 854.5], on: 2, hz: 1.9, drag: 0.1, give: 2.8, along: -0.22 },
+        { at: [123, 487, 50, 157], from: 0, pin: [145.5, 492.5], hz: 1.25, drag: 0.09, give: 1.3, along: -0.9 }, // the tassels
+        { at: [1751, 487, 50, 157], from: 104, pin: [1777.5, 492.5], hz: 1.2, drag: 0.09, give: 1.3, along: 0.9 },
+        { at: [679, 768, 137, 108], from: 208, pin: [730, 874], hz: 1.3, drag: 0.35, give: 0.4, along: -0.3 }, // the stems, and a flower on each
+        { at: [725, 762, 50, 46], from: 486, pin: [745, 798.5], on: 2, hz: 1.6, drag: 0.3, give: 0.7, along: -0.3 },
+        { at: [681, 799, 47, 42], from: 590, pin: [706.5, 831.5], on: 2, hz: 1.8, drag: 0.3, give: 0.65, along: -0.33 },
+        { at: [804, 827, 43, 55], from: 688, pin: [808, 854.5], on: 2, hz: 1.4, drag: 0.28, give: 0.8, along: -0.22 },
       ],
     },
   },
@@ -269,10 +269,11 @@ export async function loadCabin(id, picture, big, on) {
       paint(day); paint(night); dress(false);
     },
     // Moves on what hangs loose, `dt` seconds later and with the train at `x`.
-    swing(dt, x) {
+    // Without `sway` nothing pushes it.
+    swing(dt, x, sway) {
       for (const p of hung) {
         const [, , w, h] = p.at, under = hung[p.on], by = under?.turn ?? 0;
-        const own = p.swings(dt, rough(x + p.along)) * p.give * Math.PI / 180;
+        const own = p.swings(dt, sway ? rough(x + p.along) : 0) * p.give * Math.PI / 180;
         p.turn = by + own;
         const over = under ? by * (under.pin[1] - p.pin[1]) : 0, down = under ? by * (p.pin[0] - under.pin[0]) : 0;
         p.c.style.transform = `translate(${(over / w * 100).toFixed(3)}%, ${(down / h * 100).toFixed(3)}%) rotate(${p.turn.toFixed(5)}rad)`;

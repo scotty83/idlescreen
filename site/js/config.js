@@ -272,7 +272,8 @@ export function normalizeConfig(raw) {
     if (s && SCREENSAVER_SOURCES.includes(s.source) && isLaunched(s.source)) {
       const light = s.light === 'real' || s.light === 'night' ? { light: s.light } : {};
       const snow = s.snow === 'always' || s.snow === 'never' ? { snow: s.snow } : {};
-      return { source: s.source, strip: s.strip !== false, markers, backdrop, ...light, ...snow };
+      // The train's rocking is on unless turned off: it can make some people feel ill.
+      return { source: s.source, strip: s.strip !== false, markers, backdrop, ...light, ...snow, ...(s.sway === false && { sway: false }) };
     }
     if (raw.photos?.screensaver === true && photos.album) return { source: 'photos', strip: true, markers, backdrop };
     if (raw.gdrivephotos?.screensaver === true && gdrivephotos.album) return { source: 'gdrivephotos', strip: true, markers, backdrop };

@@ -408,7 +408,7 @@ function createRenderer(gl, route, noise, art, winter) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, tilt = 0) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, tilt = 0, steady = false) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const lights = mood.night * (1 - fall); // the lights overhead catch the snow a little
@@ -444,7 +444,7 @@ function createRenderer(gl, route, noise, art, winter) {
     // A carriage is never quite still: a couple of millimetres, felt up close.
     // And it rolls a little on its springs, which tips all that is outside, near and far alike.
     const aim = [proj[0], proj[1], proj[2] + tilt * proj[1]];
-    const sway = 0.022 * Math.sin(clock * 1.7) + 0.013 * Math.sin(clock * 2.9 + 1);
+    const sway = steady ? 0 : 0.022 * Math.sin(clock * 1.7) + 0.013 * Math.sin(clock * 2.9 + 1);
 
     const unit = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); };
     unit(0, tex.noise);
@@ -681,11 +681,12 @@ function createGpuClock(gl) {
 // runs through day, golden hour and night in turn, from that many seconds in
 // (the settings preview), instead of following it.
 // `light` is the board's setting for it (TRAIN_LIGHTS in config.js).
+// `sway` is whether the carriage rocks as it goes: some feel ill at the sight.
 // `from` is where along the line to start, in metres.
 // `cabin` is which one to sit in (cabins.js); `touch` lets its lamps be tapped.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'oak', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'oak', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', sway = true, winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
@@ -846,10 +847,10 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     x += dt * SPEED; clock += dt; toured += dt;
-    relight(now); size(); seat.step(dt); seat.swing(dt, x);
+    relight(now); size(); seat.step(dt); seat.swing(dt, x, sway);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, TILT * springs(dt, rough(x)));
+    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, TILT * springs(dt, sway ? rough(x) : 0), !sway);
     if (timed) gpu.end();
     seat.outside(look, sides, moon);
   }
@@ -889,6 +890,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     raf = requestAnimationFrame(tick);
   };
   view.setLight = (to = 'cycle') => { if (to !== light) { light = to; moodAsOf = -1e9; } };
+  view.setSway = (to) => { sway = to; }; // what is swinging comes to rest by itself
   // Another cabin, fetched and ready, or null if its pictures would not come;
   // and the change of seat itself. Apart, so the caller can fade in between.
   view.fetchCabin = (id) => loadCabin(id, picture, big, on).catch(() => null);

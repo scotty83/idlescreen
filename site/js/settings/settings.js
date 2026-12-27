@@ -1462,7 +1462,7 @@ async function openSsPreview(source) {
       const [{ createTrain }, { nextCabin, lastCabin, rememberCabin }] = await Promise.all([import('../train/engine.js'), import('../train/cabins.js')]);
       if (!ov.isConnected) return;
       const view = await createTrain(ov, {
-        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, light: state.cfg.screensaver.light, snow: state.cfg.screensaver.snow, tour: 0, readout: true, front: true, cabin: nextCabin(lastCabin()),
+        route: TRAIN_SOURCES[source].route, before: ov.firstChild, loc: state.cfg.loc, light: state.cfg.screensaver.light, snow: state.cfg.screensaver.snow, sway: state.cfg.screensaver.sway !== false, tour: 0, readout: true, front: true, cabin: nextCabin(lastCabin()),
         onFail: () => { ov.innerHTML = '<div class="ss-preview__hint">This board could not keep the train window running. Tap to close.</div>'; },
       });
       if (view) rememberCabin(view.cabin);
@@ -1526,7 +1526,8 @@ async function renderScreensaver() {
       ${switchRow('Backdrop image <small>· a daily photo behind the clock</small>', { on: ss.backdrop, attr: 'data-ss-backdrop', row: 'row row--control ss-suboption' })}` : ''}
       ${TRAIN_SOURCES[id] && ss.source === id ? `
       ${trainChoice('light', 'Light outside the train', TRAIN_LIGHTS)}
-      ${trainChoice('snow', 'Snow outside the train', TRAIN_SNOW)}` : ''}`).join('')}</div>
+      ${trainChoice('snow', 'Snow outside the train', TRAIN_SNOW)}
+      ${switchRow('Train sway <small>· the view rocks gently, as on a real train</small>', { on: ss.sway !== false, attr: 'data-ss-sway', row: 'row row--control ss-suboption' })}` : ''}`).join('')}</div>
     ${switchRow('Show the info strip (weather + next trains) along the bottom', { on: ss.strip, attr: 'data-ss-strip', row: 'row row--control ss-striprow' })}
     <p class="pane__hint">If a photo source loses its album, the board falls back to the Art slideshow, so the screen never goes empty. Press Save to apply.</p>`;
   pane().querySelectorAll('[data-ss-src]').forEach((row) =>
@@ -1544,6 +1545,10 @@ async function renderScreensaver() {
         renderScreensaver();
       }));
   }
+  pane().querySelector('[data-ss-sway]')?.addEventListener('click', () => {
+    if (ss.sway === false) delete ss.sway; else ss.sway = false; // on is the default, and is not saved
+    renderScreensaver();
+  });
   pane().querySelector('[data-ss-strip]').addEventListener('click', () => {
     state.cfg.screensaver.strip = !state.cfg.screensaver.strip;
     renderScreensaver();

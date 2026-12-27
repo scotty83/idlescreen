@@ -268,6 +268,14 @@ describe('the cabin', () => {
     const still = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night' });
     expect(loose(still)).toEqual(Array(6).fill('translate(0.000%, 0.000%) rotate(0.00000rad)'));
     still.stop();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const calm = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night', sway: false });
+    for (let t = 1; t < 60; t++) beat(t * 16);
+    expect(loose(calm)).toEqual(Array(6).fill('translate(0.000%, 0.000%) rotate(0.00000rad)'));
+    calm.setSway(true);
+    for (let t = 60; t < 120; t++) beat(t * 16);
+    expect(loose(calm)[0]).not.toMatch(/rotate\(-?0\.00000rad\)/);
+    calm.stop();
   });
 
   it('is touched by what passes outside: tree shadows by day, the northern lights by night', async () => {

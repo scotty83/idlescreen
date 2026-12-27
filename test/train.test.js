@@ -399,6 +399,19 @@ describe('as a screensaver', () => {
     expect(engine.views[0].opts).toMatchObject({ light: 'night', snow: 'never' });
   });
 
+  it('rocks unless told not to, and stops at once when the setting changes', async () => {
+    const still = { ...TRAIN, screensaver: { ...TRAIN.screensaver, sway: false } };
+    setMode('ambient', TRAIN);
+    await flush();
+    expect(engine.views[0].opts.sway).toBe(true);
+    const told = engine.views[0].setSway = vi.fn();
+    setMode('ambient', still);
+    expect(told).toHaveBeenLastCalledWith(false);
+    setMode('dashboard', still); setMode('ambient', still);
+    await flush();
+    expect(engine.views.at(-1).opts.sway).toBe(false);
+  });
+
   it('never leaves a view running behind the dashboard when it arrives late', async () => {
     let go; engine.hold = new Promise((r) => { go = r; });
     setMode('ambient', TRAIN);
@@ -900,6 +913,13 @@ describe('the reflection', () => {
     expect(some).toBeGreaterThan(5);
     s.update(arm(6).x);
     expect(s.view.wet).toEqual([-77, 97]);
+  });
+});
+
+describe('the sway setting', () => {
+  it('is on, and only saved when it is off', () => {
+    const sway = (v) => normalizeConfig({ screensaver: { source: 'trainnorway', sway: v } }).screensaver.sway;
+    expect([sway(false), sway(true), sway(), sway('no')]).toEqual([false, undefined, undefined, undefined]);
   });
 });
 
