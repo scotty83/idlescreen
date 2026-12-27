@@ -133,14 +133,15 @@ async function borrow() {
   ]);
   const engine = await take('engine.js', [
     ['spires: S.SPIRES', 'spires: globalThis.__hard(S.SPIRES)'],
-    // Opening the cabin's four large pictures at once closes the page on a Navigator.
-    ['const big = (innerWidth', 'const big = !(navigator.deviceMemory <= 4) && (innerWidth'],
     ['strips: S.STRIPS', 'strips: globalThis.__hard(S.STRIPS)'],
     ['const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES))', `const samples = ${has('msaa0')} ? 0 : ${has('msaa2')} ? 2 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES))`],
     ['const land = slopes(380, 150)', `const land = ${has('land2')} ? slopes(220, 100) : slopes(380, 150)`],
     ['seen.w = Math.max(2, w >> 1); seen.h = Math.max(2, h >> 1);', `{ const by = ${has('mirq')} ? 2 : 1; seen.w = Math.max(2, w >> by); seen.h = Math.max(2, h >> by); }`],
     ['wipe(); wood(true); houses(true);', `wipe(); if (!${has('nomirtrees')}) { wood(true); houses(true); }`],
-    ['pacer = createPacer(sharp);', 'pacer = globalThis.__pace(sharp);'],
+    ['pacer = createPacer(sharp, pace, (step) => rememberPace(sharp, step));', 'pacer = globalThis.__pace(sharp);'],
+    // Every board gets its try here, whatever the app has made up its mind about.
+    ["let blocked = trainBarred() ? 'model' : null;", 'let blocked = null;'],
+    ['const pace = still ? 0 : recallPace(sharp);', 'const pace = 0;'],
   ], { 'scenery.js': scenery });
   return import(engine);
 }

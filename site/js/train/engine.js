@@ -16,7 +16,8 @@ import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, landHeight } from './scenery.js';
 import { FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
-import { createPacer } from './pacer.js';
+import { createPacer, stepsFor } from './pacer.js';
+import { trainBarred, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
 import { raiseHomes, HOME_FLOATS } from './homes.js';
 import * as S from './shaders.js';
@@ -47,12 +48,13 @@ export const flakeRun = (dt) => (SPEED + WIND) * Math.min(dt, 0.04);
 const ORDINARY = 0.508; // the share of the screen an ordinary window takes
 const SKIES = { norway: 'sky-no' };
 
-// Why this board will not be asked again before the page reloads: no WebGL2, a
-// software renderer, or a run that could not keep pace at the lowest setting.
+// Why this board will not be asked again before the page reloads: a model that
+// cannot, no WebGL2, a software renderer, or a run that could not keep pace at
+// the lowest setting.
 // A lost context is weather rather than climate, so it takes three, and between
 // them the view stays off the screen for a while: a browser may refuse any new
 // context just after a GPU reset, and that refusal is no verdict on the board.
-let blocked = null;
+let blocked = trainBarred() ? 'model' : null;
 let losses = 0;
 let calmAt = 0;
 const CALM_MS = 60 * 1000;
@@ -659,8 +661,8 @@ function createRenderer(gl, route, noise, art, winter) {
   return { resize, draw, scenery };
 }
 
-// How long the GPU itself spends on a frame, where the driver will say. Frame
-// spacing alone cannot show headroom: it reads 16.7 ms at 5% load and at 95%.
+// How long the GPU itself spends on a frame, where the driver will say. For
+// people to read, and nothing goes by it: see pacer.js.
 function createGpuClock(gl) {
   const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   let waiting = null, n = 0, ms = null;
@@ -698,7 +700,11 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
-  const big = (innerWidth || 1920) * (globalThis.devicePixelRatio || 1) > 2200;
+  const big = largePictures();
+  // One frame a minute is within any board's reach.
+  const pace = still ? 0 : recallPace(sharp);
+  // Too slow last time, even at the lowest. The preview does try again, there.
+  if (!front && pace >= stepsFor(sharp).length) return null;
   const root = document.createElement('div');
   root.className = 'trainwin';
   root.innerHTML = `<canvas class="trainwin__view"></canvas><div class="trainwin__stage"></div>
@@ -816,7 +822,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     ({ gl, name } = opened);
     canvas.addEventListener('webglcontextlost', lost);
     paint = createRenderer(gl, route, buildNoise(), art, winter);
-    pacer = createPacer(sharp);
+    pacer = createPacer(sharp, pace, (step) => rememberPace(sharp, step));
     gpu = createGpuClock(gl);
   } catch (err) {
     // A picture that did not arrive is the network's fault and worth another
@@ -899,7 +905,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   function tick(now) {
     if (dead) return;
     raf = requestAnimationFrame(tick);
-    const verdict = pacer.tick(now, gpu.ms);
+    const verdict = pacer.tick(now);
     if (verdict === 'fail') { fail('too slow'); return; }
     if (verdict === 'skip') return;
     if (show(now)) tell(now);

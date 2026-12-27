@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
 import { createScenery, hamlet, wood, wooded, woodHeight, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
-import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
+import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
@@ -264,22 +264,33 @@ describe('the pace', () => {
 
   it('keeps 60, and its pixels, through the Desk Pro G2 timer crossing its panel every 8 s', () => {
     const p = createPacer(1.5);
-    for (let t = 0; t < 120000;) { p.tick(t, 11); t += t % 8000 > 7550 ? 1000 / 30 : 1000 / 60; }
+    for (let t = 0; t < 120000;) { p.tick(t); t += t % 8000 > 7550 ? 1000 / 30 : 1000 / 60; }
     expect(p.stats().step).toBe(0);
   });
 
-  it('gives up pixels when the GPU only just fits, before frames are lost', () => {
-    const p = createPacer(1.5);
-    for (let t = 0; t < 40000; t += 1000 / 60) p.tick(t, p.scale === 1.5 ? 15 : 11);
-    expect(p.scale).toBe(1.25);
+  it('starts where it is told to, and says each step down', () => {
+    const told = [], p = createPacer(1.25, 1, (step) => told.push(step));
+    expect(p.scale).toBe(1);
+    let t = 0;
+    for (let v = ''; v !== 'fail'; t += 90) v = p.tick(t);
+    expect(told).toEqual([2, 3, 4, 5]);
+    expect(stepsFor(1.25)).toHaveLength(5);
+    expect(createPacer(1.25, 5).scale).toBe(0.6); // too slow last time, tried again at the lowest
   });
 
-  it('rides out a heavy stretch that arrives on time, but not a load that stays, nor one that costs frames', () => {
-    const ride = (gpu, gap = () => 1000 / 60) => { const p = createPacer(); for (let t = 0; t < 60000; t += gap(t)) p.tick(t, gpu(t)); return p.stats().step; };
-    const wood = (t) => (t > 20000 && t < 34000 ? 13 : 9);
-    expect(ride(wood)).toBe(0);
-    expect(ride(() => 13)).toBeGreaterThan(0);
-    expect(ride(wood, (t) => (wood(t) > 10 ? 1000 / 40 : 1000 / 60))).toBeGreaterThan(0);
+  it('a page shown once a second is not told as a slow board', () => {
+    const told = [], p = createPacer(1.25, 0, (step) => told.push(step));
+    expect(run(p, 60000, 1100)).toContain('fail');
+    expect(told).toEqual([]);
+  });
+
+  // Frames as they arrived on the real boards (2026-12-27): the share of late
+  // ones in a thick wood at each sharpness.
+  it.each([['a first Board Pro', 1.25, (scale) => (scale > 1 ? 0.25 : 0.03), 1], ['a Desk Mini', 1, () => 0.003, 0], ['a Desk Pro G2', 1.25, () => 0.03, 0]])('%s ends up at the sharpness it can hold', (_, sharp, late, step) => {
+    const p = createPacer(sharp);
+    let owed = 0;
+    for (let t = 0; t < 600000;) { p.tick(t); owed += late(p.scale); const miss = owed >= 1; if (miss) owed--; t += (miss ? 2 : 1) * 1000 / 60; }
+    expect(p.stats().step).toBe(step);
   });
 
   it('gives up on a board that cannot manage even that', () => {

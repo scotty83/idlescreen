@@ -11,10 +11,10 @@
 // has to do. Nothing here can prevent that and fewer pixels do not help, so it
 // must not count against the board: it is about one frame in twenty.
 //
-// The GPU's own time is watched too, where the driver tells it. A frame that
-// only just fits its refresh is one that will soon miss. But the view gets
-// heavier and lighter as it goes, and a step down is for good: so while frames
-// still arrive on time, it takes a load that stays, not one thick wood.
+// Only frames that arrive late count, never the GPU's own time. That says little
+// about load on these chips: a Desk Mini takes as long over the plainest version
+// as over the fullest, 13 ms, most likely because it slows its clock when there
+// is little to do. Going by it, a board that never missed a frame lost half of them.
 //
 // A late frame now and then is the dashboard's own work landing, not the GPU,
 // so it takes a sixth of a window late, two windows running.
@@ -29,20 +29,21 @@ const WARMUP_MS = 3000; // shaders and textures settle in the first moments
 const WINDOW_MS = 4000;
 const LATE_SHARE = 1 / 6;
 const SLOW_SHARE = 0.82; // of the rate asked for; a 50 Hz screen's 50 and 25 pass
-const FULL = 0.68; // of a frame, the most the GPU may take: the browser needs its share of it too
-const BRIMMING = 0.85; // and past this there is no waiting to see
-const HEAVY_WINDOWS = 5; // full, but on time: as long as the longest heavy stretch takes to pass, and more
 const EARLY_MS = 4; // a refresh this close before its time is that frame's own
 const LATE_MS = 12; // past its time by this is a missed refresh, not a screen whose beat falls between
 
 // `sharp` is how many canvas pixels to start with for each CSS one, on a screen
 // that has them to show: those are the first thing given up.
-export function createPacer(sharp = 1) {
-  const STEPS = [...[sharp, 1.25].filter((s, i) => s > 1.01 && (i === 0 || s < sharp - 0.01)).map((scale) => ({ scale, rate: 60 })), ...PLAIN_STEPS];
-  let step = 0, last = null, from = 0, frames = 0, late = 0, bad = 0, heavy = 0, stalls = 0, steady = 0, fps = 0, drawnAt = 0, due = 0;
+export const stepsFor = (sharp) => [...[sharp, 1.25].filter((s, i) => s > 1.01 && (i === 0 || s < sharp - 0.01)).map((scale) => ({ scale, rate: 60 })), ...PLAIN_STEPS];
+
+// `first` is the step to start at. `onStep` is told each step down, and past the
+// last one the number of steps there are.
+export function createPacer(sharp = 1, first = 0, onStep = () => {}) {
+  const STEPS = stepsFor(sharp);
+  let step = Math.min(first, STEPS.length - 1), last = null, from = 0, frames = 0, late = 0, bad = 0, stalls = 0, steady = 0, fps = 0, drawnAt = 0, due = 0;
   const restart = (at) => { from = at; frames = 0; late = 0; };
 
-  function tick(now, gpuMs = null) {
+  function tick(now) {
     const every = 1000 / STEPS[step].rate;
     const gap = last === null ? null : now - last;
     last = now;
@@ -52,7 +53,7 @@ export function createPacer(sharp = 1) {
     if (gap === null || gap > 1000) {
       steady = 0;
       if (gap !== null && ++stalls >= 8) return 'fail';
-      restart(now + WARMUP_MS); bad = 0; heavy = 0; drawnAt = now; due = now + every;
+      restart(now + WARMUP_MS); bad = 0; drawnAt = now; due = now + every;
       return 'draw';
     }
     if (++steady >= 10) stalls = 0;
@@ -70,16 +71,13 @@ export function createPacer(sharp = 1) {
       // At 30 a second a screen's own beat can make every third frame late (25
       // and 50 ms by turns at 40 Hz), so there late counts only if slow too.
       const slow = fps < STEPS[step].rate * SLOW_SHARE, tardy = late > frames * LATE_SHARE;
-      const full = gpuMs !== null && gpuMs > FULL * every && step < STEPS.length - 1;
-      const brimming = full && gpuMs > BRIMMING * every;
-      heavy = full ? heavy + 1 : 0;
-      const behind = brimming || (STEPS[step].rate === 60 ? slow || tardy : slow && (tardy || step < STEPS.length - 1));
+      const behind = STEPS[step].rate === 60 ? slow || tardy : slow && (tardy || step < STEPS.length - 1);
       bad = behind ? bad + 1 : 0;
       restart(now);
-      if (bad >= 2 || heavy >= HEAVY_WINDOWS) {
-        bad = 0; heavy = 0;
-        if (step === STEPS.length - 1) return 'fail';
-        step++;
+      if (bad >= 2) {
+        bad = 0;
+        if (step === STEPS.length - 1) { onStep(STEPS.length); return 'fail'; }
+        onStep(++step);
         restart(now + WARMUP_MS / 3);
       }
     }

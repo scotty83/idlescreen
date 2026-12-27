@@ -184,6 +184,41 @@ describe('a train view', () => {
     }
   });
 
+  it('says no to a Room Navigator before fetching a thing', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; RoomOS; Cisco Room Navigator) Chrome/134.0.6998.208' });
+    vi.resetModules();
+    engine = await import('../site/js/train/engine.js');
+    const fetched = vi.fn(async () => {}); HTMLImageElement.prototype.decode = fetched;
+    expect(await engine.createTrain(host(), { route: 'norway', front: true })).toBeNull();
+    expect(engine.trainBlocked()).toBe('model');
+    expect(fetched).not.toHaveBeenCalled();
+    expect(contexts).toHaveLength(0);
+  });
+
+  it('starts as sharp as it ended, and a board too slow last time is asked again by the preview only', async () => {
+    const kept = new Map();
+    vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });
+    const onFail = vi.fn();
+    const first = await engine.createTrain(host(), { route: 'norway', onFail });
+    let at = 0;
+    while (first.stats().step < 1) beat(at += 25); // 40 a second
+    first.stop();
+    const second = await engine.createTrain(host(), { route: 'norway', onFail });
+    expect(second.stats().step).toBe(1);
+    while (!onFail.mock.calls.length) beat(at += 90);
+    expect(onFail).toHaveBeenCalledExactlyOnceWith('too slow');
+    vi.resetModules(); // the page opened again
+    engine = await import('../site/js/train/engine.js');
+    expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
+    const preview = await engine.createTrain(host(), { route: 'norway', front: true });
+    expect(preview.stats().step).toBe(3);
+    preview.stop();
+    vi.stubGlobal('matchMedia', () => ({ matches: true })); // a still view asks nothing of anyone
+    const still = await engine.createTrain(host(), { route: 'norway' });
+    expect(still.stats().step).toBe(0);
+    still.stop();
+  });
+
   it('a software renderer is turned away for good', async () => {
     HTMLCanvasElement.prototype.getContext = function (kind) { if (kind === '2d') return { drawImage() {} }; const g = fakeGl(this); contexts.push(g); return new Proxy(g, { get: (t, k) => (k === 'getParameter' ? () => 'llvmpipe' : t[k]) }); };
     expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
