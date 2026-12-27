@@ -1527,7 +1527,7 @@ async function renderScreensaver() {
       ${TRAIN_SOURCES[id] && ss.source === id ? `
       ${trainChoice('light', 'Light outside the train', TRAIN_LIGHTS)}
       ${trainChoice('snow', 'Snow outside the train', TRAIN_SNOW)}
-      ${switchRow('Train sway <small>· the view rocks gently, as on a real train</small>', { on: ss.sway !== false, attr: 'data-ss-sway', row: 'row row--control ss-suboption' })}` : ''}`).join('')}</div>
+      ${switchRow('Train sway <small>· the view rocks gently; turn it off if motion bothers you</small>', { on: ss.sway !== false, attr: 'data-ss-sway', row: 'row row--control ss-suboption' })}` : ''}`).join('')}</div>
     ${switchRow('Show the info strip (weather + next trains) along the bottom', { on: ss.strip, attr: 'data-ss-strip', row: 'row row--control ss-striprow' })}
     <p class="pane__hint">If a photo source loses its album, the board falls back to the Art slideshow, so the screen never goes empty. Press Save to apply.</p>`;
   pane().querySelectorAll('[data-ss-src]').forEach((row) =>

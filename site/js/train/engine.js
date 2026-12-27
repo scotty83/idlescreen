@@ -718,7 +718,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
 
   // A plate is a picture the size of the screen: its memory goes back at once,
   // not whenever the browser next tidies up.
-  const clear = (cab) => { for (const p of cab?.plates ?? []) p.width = p.height = 0; };
+  const clear = (cab) => { for (const p of [...cab?.plates ?? [], ...cab?.kept ?? []]) p.width = p.height = 0; };
 
   // Take a seat in a cabin already loaded, in place of the one there now.
   function sit(next) {
@@ -890,7 +890,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     raf = requestAnimationFrame(tick);
   };
   view.setLight = (to = 'cycle') => { if (to !== light) { light = to; moodAsOf = -1e9; } };
-  view.setSway = (to) => { sway = to; }; // what is swinging comes to rest by itself
+  view.setSway = (to = true) => { sway = to; }; // what is swinging comes to rest by itself
   // Another cabin, fetched and ready, or null if its pictures would not come;
   // and the change of seat itself. Apart, so the caller can fade in between.
   view.fetchCabin = (id) => loadCabin(id, picture, big, on).catch(() => null);

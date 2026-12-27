@@ -21,7 +21,7 @@ import { renderImageCard, openImageViewer, closeImageViewer } from '../site/js/i
 import { initKeyboard, closeTop, topLayer, SCREENS } from '../site/js/keyboard.js';
 import { registeredSurfaces, topSurface } from '../site/js/surfaces.js';
 import { openEditMode } from '../site/js/edit.js';
-import { openSettings, closeSettings } from '../site/js/settings/settings.js';
+import { openSettings, closeSettings, hasUnsavedChanges } from '../site/js/settings/settings.js';
 import { normalizeConfig } from '../site/js/config.js';
 // The register is only the whole inventory once every owner has loaded.
 import '../site/js/screensaver.js';
@@ -406,6 +406,19 @@ describe('Settings switches say what they switch', () => {
       }
     },
   );
+
+  it('turns the train\'s sway off and on again, and keeps nothing of it when on', async () => {
+    board();
+    await openSettings(normalizeConfig({ screensaver: { source: 'trainnorway' } }), { focus: 'screensaver' });
+    await settle();
+    const sway = () => document.querySelector('.settings__pane [data-ss-sway]');
+    const now = () => [sway().getAttribute('aria-checked'), hasUnsavedChanges()];
+    expect(now()).toEqual(['true', false]);
+    sway().click();
+    expect(now()).toEqual(['false', true]);
+    sway().click();
+    expect(now()).toEqual(['true', false]);
+  });
 
   it('keeps a keyboard user on the control they pressed, though the pane is rebuilt around it', async () => {
     await open('screensaver');

@@ -24,7 +24,7 @@ function fakeGl(canvas) {
   });
 }
 
-let engine, frames, drawn;
+let engine, frames, drawn, thrown;
 const live = () => contexts.filter((g) => !g.lost).length;
 const beat = (now) => { const run = [...frames.values()]; frames.clear(); run.forEach((f) => f(now)); return run.length; };
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => { queueMicrotask(r); }); await new Promise((r) => { setTimeout(r, 0); }); };
@@ -37,10 +37,10 @@ beforeEach(async () => {
   vi.stubGlobal('cancelAnimationFrame', (i) => frames.delete(i));
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   HTMLImageElement.prototype.decode = async () => {};
-  drawn = [];
+  drawn = []; thrown = [];
   HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind === '2d') {
-      const c = { canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }), drawImage: (img) => img.src && drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
+      const c = { canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }), drawImage: (img) => { if (this.className.includes('--cast')) thrown.push(/-pool/.test(img.src) ? `pool ${c.globalAlpha}` : 'all'); return img.src && drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }); } };
       return c;
     }
     const g = fakeGl(this); contexts.push(g); return g;
@@ -236,6 +236,24 @@ describe('the cabin', () => {
     v.stop();
   });
 
+  it('holds the light from outside back only round a lamp that burns', async () => {
+    const v = await engine.createTrain(host(), { route: 'norway', winter: false, cabin: 'dining', touch: true, light: 'real', loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
+    const [wall, , table] = lamps(v);
+    let t = 0;
+    const settle = () => { for (let i = 0; i < 120; i++) beat(t += 16); return thrown.slice(thrown.lastIndexOf('all')); };
+    expect(settle()).toEqual(['all', 'pool 1', 'pool 1']);
+    v.tap(wall);
+    expect(settle()).toEqual(['all', 'pool 1']);
+    v.tap(table);
+    expect(settle()).toEqual(['all']);
+    v.tap(wall); v.tap(table);
+    expect(settle()).toEqual(['all', 'pool 1', 'pool 1']);
+    const n = thrown.length;
+    settle();
+    expect(thrown.length).toBe(n); // and it is left alone in between
+    v.stop();
+  });
+
   it('keeps the lamps as they were when the cabin changes, and stays put when one will not load', async () => {
     const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night' });
     v.tap(lamps(v)[2]);
@@ -256,7 +274,7 @@ describe('the cabin', () => {
 
   it('swings what hangs loose, each flower going with its stem, and none of it where motion is unwelcome', async () => {
     const loose = (v) => [...v.el.querySelectorAll('.trainwin__cabin--loose')].map((c) => c.style.transform);
-    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night' });
+    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night', from: 51648 });
     const at = [loose(v)];
     for (let t = 1; t < 90; t++) { beat(t * 16); if (t % 30 === 0) at.push(loose(v)); }
     expect(at[0]).toHaveLength(6);
@@ -269,7 +287,7 @@ describe('the cabin', () => {
     expect(loose(still)).toEqual(Array(6).fill('translate(0.000%, 0.000%) rotate(0.00000rad)'));
     still.stop();
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    const calm = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night', sway: false });
+    const calm = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night', from: 51648, sway: false });
     for (let t = 1; t < 60; t++) beat(t * 16);
     expect(loose(calm)).toEqual(Array(6).fill('translate(0.000%, 0.000%) rotate(0.00000rad)'));
     calm.setSway(true);

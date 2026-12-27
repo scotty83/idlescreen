@@ -9,7 +9,8 @@
 // off, so a lamp costs nothing the rest of the time.
 //
 // A few more pictures round the window carry what moves outside into the room
-// (`outside`): only how strongly they show ever changes.
+// (`outside`): how strongly they show is all that changes, but for the pool
+// round each lamp, where there is less of them while it burns.
 //
 // What hangs loose in a room swings as the train rides (`swing`). It is cut out
 // of the plates, which have what is behind it painted in, and comes on a sheet of
@@ -38,14 +39,14 @@ export const CABINS = {
     // that carries it. It swings `hz` times a second, `give` degrees to a push,
     // and is `along` the carriage from the middle by so many metres.
     loose: {
-      row: 318,
+      row: 316,
       pieces: [
-        { at: [123, 487, 50, 157], from: 0, pin: [145.5, 492.5], hz: 1.25, drag: 0.09, give: 1.3, along: -0.9 }, // the tassels
-        { at: [1751, 487, 50, 157], from: 104, pin: [1777.5, 492.5], hz: 1.2, drag: 0.09, give: 1.3, along: 0.9 },
-        { at: [679, 763, 137, 113], from: 208, pin: [730, 874], hz: 1.3, drag: 0.35, give: 0.4, along: -0.3 }, // the stems, and a flower on each
-        { at: [725, 762, 50, 46], from: 486, pin: [745, 798.5], on: 2, hz: 1.6, drag: 0.3, give: 0.7, along: -0.3 },
-        { at: [681, 799, 47, 42], from: 590, pin: [706.5, 831.5], on: 2, hz: 1.8, drag: 0.3, give: 0.65, along: -0.33 },
-        { at: [804, 827, 43, 55], from: 688, pin: [808, 854.5], on: 2, hz: 1.4, drag: 0.28, give: 0.8, along: -0.22 },
+        { at: [125, 488, 47, 156], from: 0, pin: [145.5, 492.5], hz: 1.25, drag: 0.09, give: 1.3, along: -0.9 }, // the tassels
+        { at: [1751, 488, 48, 156], from: 98, pin: [1777.5, 492.5], hz: 1.2, drag: 0.09, give: 1.3, along: 0.9 },
+        { at: [679, 763, 137, 113], from: 198, pin: [730, 874], hz: 1.3, drag: 0.35, give: 0.4, along: -0.3 }, // the stems, and a flower on each
+        { at: [725, 762, 50, 46], from: 476, pin: [745, 798.5], on: 2, hz: 1.6, drag: 0.3, give: 0.7, along: -0.3 },
+        { at: [681, 799, 47, 42], from: 580, pin: [706.5, 831.5], on: 2, hz: 1.8, drag: 0.3, give: 0.65, along: -0.33 },
+        { at: [804, 827, 43, 55], from: 678, pin: [808, 854.5], on: 2, hz: 1.4, drag: 0.28, give: 0.8, along: -0.22 },
       ],
     },
   },
@@ -96,7 +97,7 @@ export async function loadCabin(id, picture, big, on) {
   const names = ['day', 'night', 'lit-wall', 'lit-table'];
   const art = Object.fromEntries(await Promise.all([
     ...names.map(async (n) => [n, await picture(`cabin-${id}-${n}${big ? '-4k' : ''}`)]),
-    ...['near', 'moon', ...(loose ? ['loose'] : [])].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
+    ...['near', 'pool', 'moon', ...(loose ? ['loose'] : [])].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
   ]));
   const layer = (kind, w, h) => {
     const c = document.createElement('canvas');
@@ -123,7 +124,7 @@ export async function loadCabin(id, picture, big, on) {
     return [[side ? W - post : 0, 0, post, H], [x, 0, w, above], [x, below, w, H - below]].map(([left, top, wide, tall]) => {
       const p = layer('cast', wide, tall);
       p.c.style.cssText = `left:${left / W * 100}%;top:${top / H * 100}%;width:${wide / W * 100}%;height:${tall / H * 100}%`;
-      return { ...p, side, left, top };
+      return { ...p, side, left, top, full: layer('cast', wide, tall) };
     });
   });
   const step = MOON_BOX[2] / (MOON_COLUMNS - 1);
@@ -218,13 +219,16 @@ export async function loadCabin(id, picture, big, on) {
     return room.c;
   }
 
+  // All that the window throws in, on every piece's `full`: drawn when its colour
+  // changes, seldom. What shows of it is less, in the pool of a lamp that burns.
   let cast;
   function throwing(look) {
     if (look === cast) return;
     cast = look;
     const room = CAST[look] ? whole() : null;
-    pieces.forEach(({ c, ctx, side, left, top }) => {
-      const all = [-left, -top, W, H];
+    pieces.forEach((p) => {
+      const { full: { c, ctx }, side, left, top } = p, all = [-left, -top, W, H];
+      p.stale = true;
       ctx.globalCompositeOperation = 'copy';
       if (CAST[look]) {
         // The room itself as that light shows it: brighter than it is, or a
@@ -249,9 +253,22 @@ export async function loadCabin(id, picture, big, on) {
     });
     if (room && room !== art.day) room.width = room.height = 0;
   }
+  function yielding(p) {
+    p.stale = false;
+    const { ctx, full, left, top } = p, { width, height } = art.pool; // the wall lights' above, the table lamp's below
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(full.c, 0, 0);
+    ctx.globalCompositeOperation = 'destination-out';
+    ['wall', 'table'].forEach((lamp, i) => {
+      ctx.globalAlpha = level[lamp];
+      if (level[lamp] > 0) ctx.drawImage(art.pool, 0, i * height / 2, width, height / 2, -left, -top, W, H);
+    });
+  }
 
   return {
     id, glass, plates: [day.c, night.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
+    kept: pieces.map((p) => p.full.c), // never on the page, but as large: to be let go with the rest
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
     switches: lamps.map(([x, y], i) => ({ lamp: SWITCHES[i], x: x / W, y: y / H })),
@@ -276,7 +293,8 @@ export async function loadCabin(id, picture, big, on) {
         const own = p.swings(dt, sway ? rough(x + p.along) : 0) * p.give * Math.PI / 180;
         p.turn = by + own;
         const over = under ? by * (under.pin[1] - p.pin[1]) : 0, down = under ? by * (p.pin[0] - under.pin[0]) : 0;
-        p.c.style.transform = `translate(${(over / w * 100).toFixed(3)}%, ${(down / h * 100).toFixed(3)}%) rotate(${p.turn.toFixed(5)}rad)`;
+        const to = `translate(${(over / w * 100).toFixed(3)}%, ${(down / h * 100).toFixed(3)}%) rotate(${p.turn.toFixed(5)}rad)`;
+        if (to !== p.lies) p.c.style.transform = p.lies = to; // at rest, nothing to do
       }
     },
     // What the window throws in, left and right: `look` is day, gold or night,
@@ -289,7 +307,10 @@ export async function loadCabin(id, picture, big, on) {
         c.style.opacity = String(v);
         c.style.visibility = v === 0 ? 'hidden' : 'visible'; // main.css has them hidden
       };
-      pieces.forEach((p) => show(p, sides[p.side]));
+      pieces.forEach((p) => {
+        if (p.stale && sides[p.side] >= 0.0005) yielding(p);
+        show(p, sides[p.side]);
+      });
       beams.forEach((p, i) => { if (moon[i] > 0) moonrise(p); show(p, moon[i]); });
     },
     // Moves the lamps toward their switches; Infinity goes all the way.
@@ -301,7 +322,7 @@ export async function loadCabin(id, picture, big, on) {
         level[lamp] = to > from ? Math.min(to, from + dt / FADE_S) : Math.max(to, from - dt / FADE_S);
         moved = true;
       }
-      if (moved) { day.stale = night.stale = true; seen(); dress(true); }
+      if (moved) { for (const p of [day, night, ...pieces]) p.stale = true; seen(); dress(true); }
       paint(day); paint(night);
     },
   };
