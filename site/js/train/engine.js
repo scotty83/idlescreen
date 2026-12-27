@@ -312,7 +312,9 @@ function createRenderer(gl, route, noise, art, winter) {
   const strips = instanced(scenery.view.strips, STRIP_FLOATS, 3, false); // its corners are counted, not listed
 
   let width = 0, height = 0, proj = [1, 1, 0];
-  const seen = { fbo: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer(), w: 0, h: 0 };
+  // The reflection is at half size, and sampled twice: a trunk is a pixel wide in it, and
+  // would blink. (Four times cost a Desk Pro 5 late frames in 8 s, for little more.)
+  const seen = { fbo: gl.createFramebuffer(), tex: gl.createTexture(), w: 0, h: 0, raw: gl.createFramebuffer(), color: gl.createRenderbuffer(), depth: gl.createRenderbuffer() };
 
   // The view is drawn many-sampled, then settled into plain pictures (colour,
   // and distance) for the shutter to read.
@@ -327,6 +329,14 @@ function createRenderer(gl, route, noise, art, winter) {
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) throw new Error(`train ${what} target refused`);
   };
 
+  const sampled = ({ color, depth }, w, h, times) => {
+    for (const [rb, format, at] of [[color, gl.RGBA8, gl.COLOR_ATTACHMENT0], [depth, gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, smoothed ? times : 0, format, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, rb);
+    }
+  };
+
   function resize(w, h) {
     if (w === width && h === height) return;
     width = w; height = h;
@@ -335,11 +345,7 @@ function createRenderer(gl, route, noise, art, winter) {
     const top = horizon * slope;
     proj = [1 / HALF_FOV, 2 / slope, (2 * top - slope) / slope];
     gl.bindFramebuffer(gl.FRAMEBUFFER, raw.fbo);
-    for (const [rb, format, at] of [[raw.color, gl.RGBA8, gl.COLOR_ATTACHMENT0], [raw.depth, gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) {
-      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, smoothed ? samples : 0, format, w, h);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, rb);
-    }
+    sampled(raw, w, h, samples);
     whole('view');
     target(flatView.color, gl.RGBA8, gl.RGBA, w, h, gl.UNSIGNED_BYTE, gl.LINEAR);
     target(flatView.depth, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, w, h, gl.UNSIGNED_INT, gl.NEAREST);
@@ -350,12 +356,12 @@ function createRenderer(gl, route, noise, art, winter) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     seen.w = Math.max(2, w >> 1); seen.h = Math.max(2, h >> 1);
     target(seen.tex, gl.RGBA8, gl.RGBA, seen.w, seen.h, gl.UNSIGNED_BYTE, gl.LINEAR);
-    gl.bindRenderbuffer(gl.RENDERBUFFER, seen.depth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, seen.w, seen.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, seen.raw);
+    sampled(seen, seen.w, seen.h, 2);
+    whole('reflection');
     gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, seen.tex, 0);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, seen.depth);
-    whole('reflection');
+    whole('water');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -470,6 +476,7 @@ function createRenderer(gl, route, noise, art, winter) {
       if (u.uArm) { gl.uniform4fv(u.uArm, arms); gl.uniform1f(u.uCell, x - Math.floor(x / ARM) * ARM); }
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
       if (u.uShift) gl.uniform1f(u.uShift, shift);
+      if (u.uMist) gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
       if (u.uMood) gl.uniform3f(u.uMood, mood.day, mood.gold, mood.night);
       return u;
     };
@@ -483,7 +490,7 @@ function createRenderer(gl, route, noise, art, winter) {
       unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1); unit(2, tex.rock); gl.uniform1i(u.uRock, 2); unit(3, tex.berry); gl.uniform1i(u.uBerry, 3);
       gl.bindSampler(0, flatNoise);
       gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
-      gl.uniform1f(u.uStreaks, 2 * frac(x / 2600)); gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
+      gl.uniform1f(u.uStreaks, 2 * frac(x / 2600));
       const { vao: grid, count } = mirror ? landSeen : land;
       gl.bindVertexArray(grid);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
@@ -491,9 +498,9 @@ function createRenderer(gl, route, noise, art, winter) {
     };
     const wood = (mirror) => {
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
-      if (!mirror) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       const u = use(prog.trees, mirror);
-      unit(1, tex.foliage); gl.uniform1i(u.uArt, 1); gl.uniform1f(u.uHard, mirror || !smoothed ? 1 : 0);
+      unit(1, tex.foliage); gl.uniform1i(u.uArt, 1); gl.uniform1f(u.uHard, smoothed ? 0 : 1);
       gl.uniform1f(u.uWind, (clock * 1.3) % (Math.PI * 20000));
       gl.uniform3fv(u.uGain, [1.0, 0.98, 1.0]);
       for (const { name, from, count } of scenery.view.runs) {
@@ -512,8 +519,8 @@ function createRenderer(gl, route, noise, art, winter) {
       const u = use(prog.houses, mirror);
       unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
       unit(3, tex.berry); gl.uniform1i(u.uBerry, 3); unit(4, tex.rock); gl.uniform1i(u.uRock, 4);
-      gl.uniform1f(u.uLit, look.lit); gl.uniform3fv(u.uWall, look.wall);
-      if (!mirror && smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uHard, smoothed ? 0 : 1); gl.uniform3fv(u.uWall, look.wall);
+      if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       gl.bindVertexArray(homes.vao);
       for (const h of scenery.view.homes) {
         if (mirror && h.own) continue;
@@ -549,14 +556,18 @@ function createRenderer(gl, route, noise, art, winter) {
     };
 
     if (!scenery.view.dry) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo); gl.viewport(0, 0, seen.w, seen.h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, seen.raw); gl.viewport(0, 0, seen.w, seen.h);
       // Only as much as the water can show: from the near bank up to the far shore.
       const row = (slope) => Math.round((slope * aim[1] - aim[2] + 1) / 2 * seen.h);
       const low = Math.max(0, row(-0.21));
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
       wipe(); wood(true); houses(true); backdrop(true); sky(true); standing(true);
-      gl.depthMask(true); gl.disable(gl.SCISSOR_TEST);
+      gl.depthMask(true);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, seen.fbo); // still no more than the scissors let through
+      gl.blitFramebuffer(0, 0, seen.w, seen.h, 0, 0, seen.w, seen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+      gl.disable(gl.SCISSOR_TEST);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, raw.fbo);
     gl.viewport(0, 0, width, height);
@@ -573,7 +584,7 @@ function createRenderer(gl, route, noise, art, winter) {
     houses(false);
     if (scenery.view.woodCorners) {
       const u = use(prog.woods, false);
-      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uFloor, frac(x / 24));
+      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uFloor, frac(x / 24)); gl.uniform1f(u.uAwash, Math.max(0, bank - above));
       unit(1, tex.berry); gl.uniform1i(u.uBerry, 1); unit(2, tex.heath); gl.uniform1i(u.uHeath, 2);
       gl.bindVertexArray(woods.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.woodCorners);
     }

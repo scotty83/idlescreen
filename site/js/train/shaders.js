@@ -52,6 +52,21 @@ vec3 oct(int i, vec2 p) {
   return vec3(t.x, 64.0 * vec2(o.x * t.y + o.y * t.z, -o.y * t.y + o.x * t.z));
 }`;
 
+// Scarves of mist lying along the walls: how thick one is at a point. The land and
+// whatever stands on it ask alike, or dark trees would stand out of a pale wood.
+const MIST = `
+uniform float uMist;
+float scarf(float x, float d, float y, float broad) {
+  float bank = (y - 0.055 * d - 25.0 * broad) / (0.030 * d);
+  if (d < 700.0 || abs(bank) > 2.2) return 0.0;
+  return 0.34 * exp(-bank * bank) * smoothstep(-0.20, 0.40, textureLod(uNoise, vec2(x / 36000.0 + uMist, d / 90000.0), 0.0).x) * smoothstep(700.0, 1700.0, d);
+}`;
+
+// Low down and near by, trees cling to steeper ground: a small bare scar at the
+// forest's foot looks like smoke, not rock. For LAND, SPIRES and what is planted there.
+const CLING = `
+float cling(float y, float d) { return 0.22 * (1.0 - smoothstep(40.0, 110.0, y)) * (1.0 - smoothstep(900.0, 2500.0, d)); }`;
+
 // The open ground along the far shore, for LAND and for the banks its houses stand
 // on: rough grass, the picture of the woods' floor three times as large, and bare
 // rock where the water keeps it clean. `n` is octaves 3, 4 and 5 there; `wild` is
@@ -60,17 +75,21 @@ vec3 oct(int i, vec2 p) {
 const SHORE = `
 uniform sampler2D uBerry, uRock; uniform vec2 uGrain;
 float wild(float y, vec3 n) { return y - max(8.5 - 26.0 * n.x - 9.0 * n.y, 3.6 + 3.5 * (n.y + n.z)); }
-vec3 open(vec2 p, float y, vec3 n, float steep, vec3 px, vec3 py) { // the last two: how x, distance and height change from pixel to pixel
+vec4 open(vec2 p, float y, vec3 n, float steep, vec3 px, vec3 py) { // the last two: how x, distance and height change from pixel to pixel. In alpha, how far it stands out of snow
   vec2 at = vec2(9.0 * (p.x / 640.0 + uGrain.x), -p.y / 115.0), k = vec2(9.0 / 640.0, -1.0 / 115.0);
   vec4 grown = textureGrad(uBerry, at, px.xy * k, py.xy * k);
-  float up = y + 7.0 * n.y + 8.0 * n.z - 1.7 - 14.0 * steep + 2.2 * (grown.a - 0.35);
+  float up = y + 7.0 * n.y + 8.0 * n.z - 1.7 - 8.0 * steep + (2.2 + 5.0 * steep) * (grown.a - 0.35);
   vec3 c = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * n.x + 0.8 * n.z + 0.9 * n.y, 0.0, 1.0)) * (0.25 + 2.6 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)));
+  c = mix(c, vec3(dot(c, vec3(0.35, 0.45, 0.20))) * vec3(1.02, 0.95, 0.88), 0.7 * uSnow); // withered in winter, as in the woods
+  float out_ = 0.45 - 0.5 * (grown.a - 0.35);
   if (up < 1.0) {
-    vec2 r = vec2(1.0 / 80.0, -1.0 / 48.0);
-    vec3 bare = textureGrad(uRock, vec2(8.0 * (p.x / 640.0 + uGrain.x), -(y + 0.05 * p.y) / 48.0), vec2(px.x, px.z + 0.05 * px.y) * r, vec2(py.x, py.z + 0.05 * py.y) * r).rgb; // upright, or it streaks where the shore is steep
-    c = mix(bare * vec3(0.76, 0.75, 0.70) * mix(0.45, 1.0, smoothstep(0.1, 1.0, y)), c, smoothstep(-0.35, 0.35, up + 2.0 * (0.36 - bare.g))); // dark where it is wet, and grass in its clefts
+    // Upright, or it streaks where the shore is steep, and its beds aslant, or they lie along the water like the grain of a plank.
+    float s = p.x / 640.0 + uGrain.x, h = y + 0.05 * p.y + 9.0 * n.y + 5.0 * n.x; vec2 hx = vec2(px.x, px.z + 0.05 * px.y), hy = vec2(py.x, py.z + 0.05 * py.y);
+    vec3 bare = textureGrad(uRock, vec2(14.0 * s + h / 60.0, 4.0 * s - h / 34.0), vec2(hx.x * 14.0 / 640.0 + hx.y / 60.0, hx.x * 4.0 / 640.0 - hx.y / 34.0), vec2(hy.x * 14.0 / 640.0 + hy.y / 60.0, hy.x * 4.0 / 640.0 - hy.y / 34.0)).rgb;
+    bare *= 0.62 + 1.9 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)); // and broken into stones
+    c = mix(bare * vec3(0.76, 0.75, 0.70) * mix(0.45, 1.0, smoothstep(0.1, 1.0, y)), c, smoothstep(-0.35, 0.35, up + 2.0 * (0.36 - bare.g))); out_ = mix(bare.g, out_, smoothstep(0.0, 1.0, up)); // dark where it is wet, and grass in its clefts
   }
-  return c;
+  return vec4(c, out_);
 }`;
 
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
@@ -79,7 +98,7 @@ uniform vec4 uArm[7]; // the fjords: middle, half-width at the shore, length, tu
 uniform float uCell; // how far into its own stretch the train is: the middle one is there
 // The slope's slow parts, for the land's fragments to finish: the first three
 // octaves as read, the slope without its ridges, and what the ridges weigh.
-vec3 gOct[3]; vec2 gLow, gRise; float gWeigh, gWall;
+vec3 gOct[3]; vec2 gLow, gRise; float gWeigh, gWall, gLie; // and how level the land lies at large, 1 to 0
 vec3 terrain(vec2 p) { // height, d/dx, d/dd
   vec3 s = oct(6, p);
   vec3 b = oct(2, p);
@@ -109,11 +128,12 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float knee = clamp(raw - 20.0, 0.0, 28.0); // eases to level: a hard stop shows as a crease
   float low = clamp(raw, -8.0, 48.0) - knee * knee / 56.0;
   vec2 dlow = raw > -8.0 ? 0.15 * da * (1.0 - knee / 28.0) : vec2(0.0);
-  float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
+  float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0), dr3 = vec2(0.0);
   for (int i = 0; i < 6; i++) {
+    if (i == 3) dr3 = dr;
     vec3 n = i == 2 ? b : oct(i, p);
     if (i < 3) gOct[i] = n;
-    float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side); // the great ridges are blunt
+    float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : i < 4 ? 0.0004 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side); // the great ridges are blunt: a sharp one turns from snow to rock in a line
     r += amp * k * k;
     dr -= amp * 2.0 * k * 1.7 * n.x / side * n.yz;
     amp *= 0.36;
@@ -132,7 +152,10 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float crest = 0.14 * (1.0 - ease); // under the ceiling the ridges still stand up
   if (over > 0.0) ease += 0.04; // and a little of every peak's own shape shows
  
-  gWall = 0.06 * by; gLow = ease * (dlow + m * w * 0.06 * dby) + vec2(0.0, sunk); gRise = ease * w * (dm * da + 0.4 * (m1 - m0) * dby); gWeigh = ease * m * w * 0.195 + crest * p.y;
+  // (Under the water the slope is painted as if it went on down: level there, a wall's
+  // foot would show scraps of forest, halfway to its next corner.)
+  gWall = 0.06 * by; gLow = ease * (0.15 * da * (1.0 - knee / 28.0) + m * w * 0.06 * dby) + vec2(0.0, sunk); gRise = ease * w * (dm * da + 0.4 * (m1 - m0) * dby); gWeigh = ease * m * w * 0.195 + crest * p.y;
+  vec2 lie = gLow + gWeigh * dr3 + gRise * q; gLie = 1.0 / sqrt(1.0 + dot(lie, lie) * 0.75);
   return vec3(over > 0.0 ? p.y * (0.175 + room * (1.04 - ease) + 0.04 * over + crest * (r - 0.72)) : h, gLow + gWeigh * dr + gRise * q);
 }`;
 
@@ -221,18 +244,19 @@ void main() {
   vP = vec4(p, h, length(gLow + gRise * (0.02 + gWall)));
   gl_Position = place(p.x, h, p.y);
 }`,
-  frag: `${HEAD}${NOISE}${AIR}${SHORE}
+  frag: `${HEAD}${NOISE}${AIR}${MIST}${CLING}${SHORE}
 in vec4 vP; in vec4 vA, vB, vC, vD; out vec4 o;
 uniform sampler2D uCanopy;
-uniform float uStreaks, uMist;
+uniform float uStreaks;
 void main() {
   float y = vP.z, d = vP.y;
-  if (y < 0.15 * (1.0 - uMirror)) discard; // awash: at a headland's tip it would be a dark dash on the water
+  if (y < 0.0 && uMirror > 0.5) discard; // seen from above, the water itself hides it, and cuts it cleaner
   vec3 n3 = oct(3, vP.xy), n4 = oct(4, vP.xy), n5 = oct(5, vP.xy);
-  float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0);
+  float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0), dr3 = vec2(0.0);
   for (int i = 0; i < 6; i++) { // as in terrain()
+    if (i == 3) dr3 = dr;
     vec3 n = i == 0 ? vA.xyz : i == 1 ? vB.xyz : i == 2 ? vC.xyz : i == 3 ? n3 : i == 4 ? n4 : n5;
-    float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side);
+    float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : i < 4 ? 0.0004 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side);
     r += amp * k * k; dr -= amp * 2.0 * k * 1.7 * n.x / side * n.yz; amp *= 0.36;
   }
   vec3 t = vec3(y, vD.xy + vA.w * dr + vD.zw * (0.02 + 0.195 * r + vC.w));
@@ -246,59 +270,73 @@ void main() {
   // Where two slopes meet at a corner of the land, averaging them reads as level
   // ground: put back what that loses.
   float steep = length(t.yz) + max(vP.w - length(vD.xy + vD.zw * (0.02 + vC.w)), 0.0) + 1e-4;
+  vec2 px = dFdx(vP.xy), py = dFdy(vP.xy); float hx = dFdx(y), hy = dFdy(y), ax = dFdx(vP.x / d), ay = dFdy((y - uEye) / d);
   float flatness = 1.0 / sqrt(1.0 + steep * steep * 0.75);
-  float trees = smoothstep(0.50, 0.70, flatness + 0.10 * broad) * (1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad));
+  // Trees keep to a slope or not by the lie of the land at large, else every bulge
+  // of it would be a round bare hole in the forest.
+  vec2 lie = vD.xy + vA.w * dr3 + vD.zw * (0.02 + 0.195 * r + vC.w);
+  float high = 1.0 - smoothstep(190.0, 330.0, y + 160.0 * broad), hold = 1.0 / sqrt(1.0 + dot(lie, lie) * 0.75) + 0.10 * broad + cling(y, d), trees = smoothstep(0.50, 0.70, hold) * high;
   // Each covering is worked out only where it shows. A read inside a branch
   // cannot find its own size on the screen, so the sizes are taken out here.
   // The forest begins at the foot of its first trees, not by degrees.
   vec3 here = vec3(broad, n4.x, fine);
   float up = wild(y, here);
-  vec2 px = dFdx(vP.xy), py = dFdy(vP.xy); float hx = dFdx(y), hy = dFdy(y), ax = dFdx(vP.x / d), ay = dFdy((y - uEye) / d);
   // Pictures on the slope are hung in thin sheets, one behind another, each at a
   // single distance: laid on the ground itself, whatever stands in them leans,
   // and smears wherever the ground is seen edge on.
   float sheet = floor(log(d) * 13.0 + 0.9 * n4.x + 0.8 * g2), at = exp((sheet + 0.5) / 13.0), u = vP.x / d * at, v = (y - uEye) / d * at + uEye;
-  vec3 rock = vec3(0.0), wood = vec3(0.0); vec2 crowns = vec2(0.36, 0.42);
-  if (trees < 0.99) {
-    // A painted rock face, hung as the treetops are, so it never leans. Nearly
-    // level ground would draw one row of it out into streaks: there it is hung in
-    // the same thin sheets as the treetops.
-    vec3 face = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks, -y / 1050.0), vec2(px.x / 1300.0, -hx / 1050.0), vec2(py.x / 1300.0, -hy / 1050.0)).rgb;
-    float level = smoothstep(0.74, 0.90, flatness);
-    if (level > 0.0) {
-      // Each sheet fades into the next: broken stone shows a hard edge, treetops hide it.
-      float deep = log(d) * 9.0 + 0.8 * n4.x, one = floor(deep), a1 = exp((one + 0.5) / 9.0), a2 = exp((one + 1.5) / 9.0), rise = (y - uEye) / d;
-      vec3 h1 = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks + 0.37 * one, -(rise * a1 + uEye) / 1050.0 + 0.61 * one), vec2(px.x / 1300.0, 0.0), vec2(0.0, -ay * a1 / 1050.0)).rgb;
-      vec3 h2 = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks + 0.37 * one + 0.37, -(rise * a2 + uEye) / 1050.0 + 0.61 * one + 0.61), vec2(px.x / 1300.0, 0.0), vec2(0.0, -ay * a2 / 1050.0)).rgb;
-      face = mix(face, mix(h1, h2, smoothstep(0.25, 0.75, deep - one)), level);
+  vec3 rock = vec3(0.0), wood = vec3(0.0); vec2 crowns = vec2(0.36, 0.42); float rough = 0.45, ledge = 0.54, among = 0.0;
+  if (hold < 0.75 || high < 0.99) {
+    // A painted rock face, hung as the treetops are, so it never leans.
+    // On a wall that runs away from the line it goes by the distance instead, or it
+    // would be drawn out into bands there.
+    float turned = abs(t.y) / (abs(t.y) + abs(t.z) + 1e-4); turned = uMirror > 0.5 ? step(0.5, turned) : smoothstep(0.35, 0.65, turned); vec3 face = vec3(0.0);
+    if (turned < 1.0) face = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks, -y / 1050.0), vec2(px.x / 1300.0, -hx / 1050.0), vec2(py.x / 1300.0, -hy / 1050.0)).rgb;
+    if (turned > 0.0) face = mix(face, textureGrad(uRock, vec2(d / 1300.0, 0.37 - y / 1050.0), vec2(px.y / 1300.0, -hx / 1050.0), vec2(py.y / 1300.0, -hy / 1050.0)).rgb, turned);
+    // Nearly level ground draws a row of it out into streaks, like the grain of a plank: there it fades to one grey.
+    float level = smoothstep(0.78, 0.92, flatness); face = mix(face, vec3(0.43, 0.41, 0.41), 0.6 * level);
+    // Trees keep their hold in its clefts and lose it on its bulges, or their edge is a smooth line and a bare patch among them a hole.
+    rough = clamp(face.g, 0.15, 0.80);
+    among = smoothstep(0.42, 0.61, hold + 0.10 * (0.45 - rough)) * high; hold += 0.24 * (0.45 - rough); trees = smoothstep(0.50, 0.70, hold) * high;
+    // The picture is for walls a kilometre off: nearer, it is there again four times as fine, and the large one shades it.
+    float close = (1.0 - smoothstep(900.0, 2500.0, d)) * (1.0 - level);
+    if (close > 0.0 && trees < 0.85 && uMirror < 0.5) { // where it will show
+      vec2 k = vec2(4.0 / 1300.0, -4.0 / 1050.0);
+      vec4 run = turned < 0.5 ? vec4(vP.x * k.x + 4.0 * uStreaks, px.x, py.x, 0.0) : vec4(d * k.x, px.y, py.y, 0.0);
+      face = mix(face, textureGrad(uRock, vec2(run.x, y * k.y), vec2(run.y, hx) * k, vec2(run.z, hy) * k).rgb * (0.62 + 0.80 * face.g), close);
     }
-    rock = face * (0.98 + 0.30 * broad + 0.22 * fine + 0.12 * g2);
+    rock = face * (0.98 + 0.30 * broad + 0.22 * fine + 0.12 * g2) * mix(vec3(1.0), vec3(0.40, 0.46, 0.38), (1.0 - 0.3 * uSnow) * among); // mossy, and in their shade, among them
   }
-  if (trees > 0.01 && up > -1.5) {
+  if (trees > 0.06 && up > -1.5) {
     vec2 hung = textureGrad(uCanopy, vec2(u / 320.0 + 2.0 * uGrain.x + 0.37 * sheet, -v / 256.0 + 0.61 * sheet), vec2(ax * at / 320.0, 0.0), vec2(0.0, -ay * at / 256.0)).rg;
     crowns = mix(crowns, hung, smoothstep(0.10, 0.26, steep)); // on the level stand real ones
     wood = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10 + 0.22 * grain + 0.40 * broad, 0.0, 1.0));
   }
-  vec3 c = mix(rock, wood * mix(0.45, 1.0, smoothstep(0.0, 6.0, up)), trees);
-  float forest = max(smoothstep(-0.30, 0.30, up + 2.4 * (crowns.r - 0.40)), 1.0 - trees); // or the bare cliff
-  if (forest < 1.0) c = mix(open(vP.xy, y, here, 1.0 - smoothstep(0.7, 0.9, flatness), vec3(px, hx), vec3(py, hy)) * mix(0.55, 1.0, smoothstep(0.2, -3.0, up)), c, forest);
+  // One covering ends where the next begins, tree by tree and ledge by ledge: where
+  // they fade into each other, one is seen through the other like fog.
+  // Far off, where the crowns are too small to part them, the ground's own unevenness does.
+  float q = trees + trees * (1.0 - trees) * (mix(1.5, 3.4, smoothstep(500.0, 1500.0, d)) * (crowns.r - 0.40) + 1.6 * smoothstep(1200.0, 2600.0, d) * (fine + 0.6 * n4.x)), edge = clamp(0.8 * fwidth(q), 0.03, 0.10);
+  float stand = smoothstep(0.5 - edge, 0.5 + edge, q);
+  float forest = smoothstep(-0.30, 0.30, up + 2.4 * (crowns.r - 0.40));
+  vec3 c = mix(rock, wood * mix(0.45, 1.0, smoothstep(0.0, 6.0, up)), stand);
+  float bank_ = max(stand, smoothstep(0.40, 0.50, hold)); // the shore runs on past a gap in the trees, but not over the bare cliff
+  if (bank_ > 0.0 && forest < 1.0) {
+    vec4 shore = open(vP.xy, y, here, 1.0 - smoothstep(0.62, 0.95, flatness), vec3(px, hx), vec3(py, hy));
+    float k = bank_ * (1.0 - forest); c = mix(c, shore.rgb * (1.0 - 0.45 * stand * smoothstep(-3.0, 0.2, up)), k); rough = mix(rough, shore.a, k); ledge -= 0.24 * k;
+  }
   float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.62, 0.80, flatness + 0.30 * fine + 0.12 * broad);
+  snow = smoothstep(0.30, 0.70, snow + 0.85 * (rough - 0.45));
   c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
   // Winter: open ground white, the forest dark under a broken cover.
-  float cover = smoothstep(0.50, 0.74, flatness + 0.22 * fine);
-  cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), trees * forest);
-  c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine + 0.10 * g1), cover * uSnow * smoothstep(0.1, 1.5, y + 1.2 * g1 + 4.0 * fine + 2.0 * n4.x));
+  float cover = smoothstep(0.56, 0.68, flatness + 0.10 * fine + ledge * (rough - 0.45));
+  cover *= 1.0 - 0.75 * among * (1.0 - stand) * smoothstep(0.0, 6.0, up); // in a gap in the forest it is in their shade, and lies in scraps
+  cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), stand * forest);
+  c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine + 0.10 * g1), cover * uSnow * smoothstep(0.55, 1.05, y + 1.2 * g1 + 4.0 * fine + 2.0 * n4.x - 2.2 * (rough - 0.45)));
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
   c = air(c, d, y);
-  // Scarves of mist lying along the walls.
-  float bank = (y - 0.055 * d - 25.0 * n3.x) / (0.030 * d);
-  if (d > 700.0 && abs(bank) < 2.2) {
-    float scarf = textureLod(uNoise, vec2(vP.x / 36000.0 + uMist, d / 90000.0), 0.0).x;
-    c = mix(c, uHaze, 0.34 * exp(-bank * bank) * smoothstep(-0.20, 0.40, scarf) * smoothstep(700.0, 1700.0, d));
-  }
-  o = vec4(c, 1.0);
+  o = vec4(mix(c, uHaze, scarf(vP.x, d, y, n3.x)), 1.0);
 }`,
 };
 
@@ -334,11 +372,10 @@ out vec4 vP; out vec3 vMore;
 void main() { float x = aAt.x + uShift; vP = vec4(x, aAt.z, aAt.y, aAt.w); vMore = aMore; gl_Position = place(x, aAt.y, aAt.z); }`,
   frag: `${HEAD}${NOISE}${AIR}
 in vec4 vP; in vec3 vMore; out vec4 o;
-uniform sampler2D uBerry, uHeath; uniform float uFloor; // how far along, in their tiles
+uniform sampler2D uBerry, uHeath; uniform float uFloor, uAwash; // how far along, in their tiles; how high the water stands against it
 void main() {
   float d = vP.y, y = vP.z;
   float fine = oct(8, vP.xy).x;
-  if (y < 0.1 + 1.4 * fine) discard; // the water's edge, never quite straight
   float broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x, patch_ = vMore.z + 0.30 * fine;
   // Bilberry and moss, or heather and stones: two patches of it, each a picture
   // taken from as low down as it is seen from here, so that what grows in it
@@ -348,6 +385,10 @@ void main() {
   vec4 berry = texture(uBerry, at), heath = texture(uHeath, at + vec2(0.37, 0.21));
   float k = smoothstep(-0.10, 0.10, 0.8 * broad + 1.1 * patch_ + 0.6 * (heath.a - berry.a) - 0.04);
   vec4 grown = mix(berry, heath, k);
+  // How far it is up from the water, as if every shore were as steep as one in four:
+  // by height alone, nearly level ground would be bare stone for twenty metres.
+  float dry = (y - uAwash - 0.1) / clamp(4.0 * length(vMore.xy), 0.25, 1.0) - 1.4 * fine + 1.3 * (grown.a - 0.40);
+  if (dry < 0.0) discard; // the water's edge, never quite straight
   vec3 c = grown.rgb * ${FLOOR} * (1.0 + 0.30 * fine + 0.25 * broad);
   // Drier here, damper there, and pale with reindeer moss on the poorest ground.
   c *= mix(vec3(0.84, 0.95, 0.92), vec3(1.06, 1.00, 0.88), smoothstep(-0.25, 0.25, patch_ + 0.4 * broad));
@@ -355,12 +396,12 @@ void main() {
   // Under the trees it is darker, and brown with their needles; the light comes in from the line.
   float under = vP.w * smoothstep(-0.30, 0.25, shadow + 0.5 * fine) * smoothstep(42.0, 64.0, d);
   c = mix(c, dot(c, vec3(0.35, 0.45, 0.20)) * vec3(1.18, 0.92, 0.54), 0.42 * under) * (1.0 - 0.30 * under);
-  c = mix(vec3(0.34, 0.33, 0.30) * (0.10 + 3.0 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)) + 0.4 * fine), c, smoothstep(0.3, 1.0, y + 2.0 * fine + 1.2 * (grown.a - 0.35))); // stones, and what grows among them
+  c = mix(vec3(0.34, 0.33, 0.30) * (0.10 + 3.0 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)) + 0.4 * fine), c, smoothstep(0.1, 0.6, dry + 0.7 * fine)); // stones, and what grows among them
   if (uSnow > 0.5) { // only the tallest show through, and the rest is a swell in it
     float low = texture(uBerry, at, 3.0).a, next = texture(uBerry, at + vec2(0.0, 0.012), 3.0).a; // not from dFdy, which shows as stairs
     vec3 lies = vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.55 * (low - next));
     c = mix(vec3(dot(c, vec3(0.35, 0.45, 0.20))) * vec3(1.02, 0.95, 0.88), c, 0.35); // and withered
-    c = mix(c, lies, (1.0 - 0.62 * smoothstep(0.46, 0.76, grown.a + 0.20 * fine + 0.35 * patch_)) * smoothstep(0.2, 0.9, y + fine));
+    c = mix(c, lies, (1.0 - 0.62 * smoothstep(0.46, 0.76, grown.a + 0.20 * fine + 0.35 * patch_)) * smoothstep(0.1, 0.5, dry + 0.7 * fine - 1.0 * (grown.a - 0.35)));
   }
   vec3 n = normalize(vec3(-vMore.x, 1.0, vMore.y));
   float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
@@ -407,10 +448,10 @@ void main() {
 // itself. Each keeps its place and its height throughout: that a hill has
 // turned is no reason for a tree to grow.
 export const SPIRES = {
-  vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
+  vert: `${HEAD}${NOISE}${MIST}${CLING}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
 uniform float uAlong;
-out vec4 vS; out vec4 vP; flat out vec4 vTree;
+out vec4 vS; out vec4 vP; flat out vec4 vTree; flat out float vMist;
 // Where a whole treetop stands clear in the painted canopy: the tip of each, in its pixels.
 const vec2 TIPS[8] = vec2[8](vec2(884, 136), vec2(974, 342), vec2(464, 297), vec2(817, 583), vec2(876, 489), vec2(406, 249), vec2(525, 154), vec2(108, 787));
 void main() {
@@ -418,7 +459,7 @@ void main() {
   vec2 key = vec2(col, floor(aGrid.y));
   float r1 = fract(sin(dot(key, vec2(12.9898, 78.233))) * 4375.85), r2 = fract(r1 * 91.7), r3 = fract(r1 * 737.3), r4 = fract(r1 * 3191.9);
   vec2 p = vec2((aGrid.x + r2 - 0.5) * aGrid.z - mod(uAlong, aGrid.z), aGrid.y * (1.0 + 0.044 * (r3 - 0.5)));
-  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0); vTree = vec4(0.0);
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0); vTree = vec4(0.0); vMist = 0.0;
   if (abs(p.x) > p.y / uProj.x * 1.02 + 8.0) return;
   vec3 land = terrain(p);
   float broad = oct(3, p).x;
@@ -427,10 +468,10 @@ void main() {
   // the other it goes from turn - lean to turn + lean, at the line's middling height.
   float turn = land.z - (land.x - 15.0) / p.y, lean = 0.53 * abs(land.y);
   if (turn + lean < -0.34) return; // behind the hill all the way past
-  float wood = smoothstep(0.50, 0.66, 1.0 / sqrt(1.0 + dot(land.yz, land.yz) * 0.75) + 0.10 * broad) * (1.0 - smoothstep(210.0, 330.0, land.x + 160.0 * broad)) * smoothstep(1.0, 6.0, land.x - max(8.5 - 26.0 * broad - 9.0 * oct(4, p).x, 4.0)); // nor any on the meadows (SHORE)
+  float wood = smoothstep(0.50, 0.66, gLie + 0.10 * broad + cling(land.x, p.y)) * (1.0 - smoothstep(190.0, 330.0, land.x + 160.0 * broad)) * smoothstep(1.0, 6.0, land.x - max(8.5 - 26.0 * broad - 9.0 * oct(4, p).x, 4.0)); // nor any on the meadows (SHORE)
   // They thin out, whole trees at a time, where it only ever faces the window and
   // the painted ones nearly do, and none stands out on the bare rock.
-  if (0.60 * smoothstep(0.20, 0.75, turn - lean) >= r4 || wood < 0.55 + 0.4 * r4) return;
+  if (0.60 * smoothstep(0.20, 0.75, turn - lean) >= r4 || wood < 0.62 + 0.33 * r4) return;
   float tall = (9.0 + 8.0 * r1) * (0.6 + 0.4 * wood);
   vec2 q = gl_VertexID == 0 ? vec2(-1.0, 0.0) : gl_VertexID == 1 ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
   // In the light that lies on the forest there (LAND).
@@ -440,10 +481,11 @@ void main() {
   vS = vec4(q, 0.72 + 0.28 * n.y, sun);
   vP = vec4(p.y, land.x + q.y * tall, (r3 < 0.5 ? q.x : -q.x) * tall * 0.25, (1.0 - q.y) * tall);
   vTree = vec4(TIPS[int(r2 * 7.99)] / 1024.0, r4 * 9.0, (0.78 + 0.34 * r3) * (1.0 + 0.6 * broad));
+  vMist = scarf(p.x, p.y, land.x, broad);
   gl_Position = place(p.x + q.x * tall * 0.25, land.x - 0.8 + q.y * tall, p.y);
 }`,
   frag: `${HEAD}${AIR}
-in vec4 vS; in vec4 vP; flat in vec4 vTree; out vec4 o;
+in vec4 vS; in vec4 vP; flat in vec4 vTree; flat in float vMist; out vec4 o;
 uniform sampler2D uCanopy;
 void main() {
   float up = vS.y, tier = fract(up * 5.0 + vTree.z + 0.7 * abs(vS.x)), px = fwidth(vS.x);
@@ -455,7 +497,7 @@ void main() {
   vec3 c = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10, 0.0, 1.0));
   c = mix(c, vec3(0.68, 0.74, 0.84), uSnow * clamp(crowns.g * 1.05 - 0.05, 0.04, 0.92));
   c *= uAmb * vS.z + uSun * vS.w;
-  o = vec4(air(c, vP.x, vP.y), a);
+  o = vec4(mix(air(c, vP.x, vP.y), uHaze, vMist), a);
 }`,
 };
 
@@ -507,7 +549,7 @@ void main() {
   vec3 lamp = uAmb * (0.70 + 0.34 * n.y) + sun * lit * 0.94;
   // Thin leaves glow a little with the sun behind them.
   lamp += uSun * vec3(0.20, 0.24, 0.06) * vM.z * (1.0 - uSnow) * (1.0 - smoothstep(-0.9, 0.1, dot(n, uDir))) * vM.x;
-  c *= lamp * vM.x * vTone.x * uGain;
+  c *= lamp * (vM.w < 0.0 ? mix(vM.x, 1.0, 0.7 * uSnow) : vM.x) * vTone.x * uGain; // a stone is dark at its foot, but not in snow: that throws the light back, and a dark foot looks as if it hovered
   o = vec4(air(c, vP.z, vP.y), a);
 }`,
 };
@@ -533,22 +575,22 @@ void main() {
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
 in vec3 vN; in vec2 vUv, vLean; in vec3 vP; in float vUp, vOver, vCloud; out vec4 o;
-uniform sampler2D uArt, uGlow; uniform float uLit; uniform vec4 uTurn; uniform vec3 uWall;
+uniform sampler2D uArt, uGlow; uniform float uLit, uHard; uniform vec4 uTurn; uniform vec3 uWall;
 void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
   vec3 t = texture(uArt, vUv).rgb; vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
   vec3 n = vec3(vN.xy, -vN.z);
   if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
     float broad = oct(3, vP.xz).x, fine = oct(5, vP.xz).x, mid = oct(4, vP.xz).x;
-    vec3 n3 = vec3(broad, mid, fine), c = open(vP.xz, vP.y, n3, 0.0, dFdx(vP.xzy), dFdy(vP.xzy)) * mix(1.0, 0.55, smoothstep(-3.0, 0.2, wild(vP.y, n3)) * smoothstep(0.3, 1.0, vUv.y)); // a lawn, though it be in a forest
-    c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine), uSnow * smoothstep(0.1, 1.5, vP.y + 4.0 * fine + 2.0 * mid));
+    vec3 n3 = vec3(broad, mid, fine); vec4 shore = open(vP.xz, vP.y, n3, 0.0, dFdx(vP.xzy), dFdy(vP.xzy)); vec3 c = shore.rgb * mix(1.0, 0.55, smoothstep(-3.0, 0.2, wild(vP.y, n3)) * smoothstep(0.3, 1.0, vUv.y)); // a lawn, though it be in a forest
+    c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine), uSnow * smoothstep(0.55, 1.05, vP.y + 4.0 * fine + 2.0 * mid - 2.2 * (shore.a - 0.45)));
     n = normalize(vec3(-vLean.x, 1.0, vLean.y));
     float shade = clouds(oct(9, vP.xz).x);
     c *= uAmb * (0.72 + 0.28 * n.y) + uSun * (0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir))) * shade * 0.80;
     c *= mix(mix(0.62, 0.80, uSnow), 1.0, smoothstep(-0.10, -0.01, vUv.y)); // dim against the walls
     o = vec4(air(c, vP.z, vP.y), smoothstep(0.05, 0.6 + 1.2 * clamp(vUv.y, 0.0, 1.0), vOver)); // and it is lost in the slope
     // On the water nothing blends it: there it thins out in grains, which the ripples hide.
-    if (o.a < (uMirror > 0.5 ? fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058)))) : 0.02)) discard;
+    if (o.a < (uHard > 0.5 ? fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058)))) : 0.02)) discard;
     return;
   }
   vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vUp));
@@ -562,11 +604,11 @@ void main() {
 
 // Trees and boats: painted cards standing square to the window.
 export const CARDS = {
-  vert: `${HEAD}${NOISE}${PLACE}
+  vert: `${HEAD}${NOISE}${MIST}${PLACE}
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aMore;
 uniform float uShift, uRaise; // uRaise: our own side, against the far one
-out vec2 vUv; out vec4 vM; out vec3 vW; flat out float vHue; out float vCloud;
+out vec2 vUv; out vec4 vM; out vec3 vW; flat out float vHue; out float vCloud, vMist;
 void main() {
   float own = step(4.5, aMore.z);
   vW = vec3(aCorner, aMore.z - 5.0 * own);
@@ -575,7 +617,7 @@ void main() {
   vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
-  vCloud = oct(9, vec2(x, aAt.z)).x;
+  vCloud = oct(9, vec2(x, aAt.z)).x; vMist = scarf(x, aAt.z, y, oct(3, vec2(x, aAt.z)).x);
   if (aMore.z > 6.5) { // a shadow lying on the slope, counted a little nearer than the ground it is on
     vec2 off = (aCorner - 0.5) * vec2(aMore.x, aAt.w);
     gl_Position = place(x, aAt.y + dot(off, aCut.xy) + uRaise, aAt.z + off.y);
@@ -585,7 +627,7 @@ void main() {
 }`,
   frag: `${HEAD}${AIR}${SNOW}
 in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;
-flat in float vHue; in float vCloud;
+flat in float vHue; in float vCloud, vMist;
 uniform sampler2D uArt, uGlow; uniform float uLit;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
@@ -601,7 +643,7 @@ void main() {
     float wing = vHue * 0.75 * r * (1.25 - 0.45 * r) + 0.16 * sin(r * 3.1), px = fwidth(q.y);
     float a = 1.0 - smoothstep(0.0, px * 1.4, abs(q.y - wing) - 0.13 * (1.0 - r) - 0.035);
     a = max(a, 1.0 - smoothstep(0.0, px * 1.4, length(q * vec2(2.6, 1.0)) - 0.24)) * step(r, 0.97);
-    o = vec4(air(min(uAmb + uSun * 0.36, 1.0), vM.x, vM.y) * mix(0.95, 0.42, smoothstep(0.62, 0.95, r)) * a, a) * vM.z;
+    o = vec4(air(min(uAmb + uSun * 0.36, 1.0), vM.x, vM.y) * mix(0.95 - 0.33 * uSnow, 0.42 - 0.12 * uSnow, smoothstep(0.62, 0.95, r)) * a, a) * vM.z;
     return;
   }
   if (vW.z > 1.5) { // a shadow lying on the ground
@@ -620,7 +662,7 @@ void main() {
   c *= 1.0 + vec3(0.11, 0.05, -0.05) * hue * (1.0 - uSnow);
   vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
   c = mix(c, snowy(t.rgb / t.a, vec3(0.0, 1.0, 0.05), clouds(vCloud)), g.y * uSnow);
-  c = air(c, vM.x, vM.y);
+  c = mix(air(c, vM.x, vM.y), uHaze, vMist);
   c = mix(c, vec3(1.0, 0.78, 0.42), g.x * uLit);
   o = vec4(c * t.a, t.a) * foot;
 }`,

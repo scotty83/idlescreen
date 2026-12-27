@@ -72,7 +72,7 @@ const country = (t, salt) => {
 export const ARM = 2000;
 // The great ridges are blunt: one that runs straight at the window would
 // otherwise part snow from bare rock along a ruled line.
-const BLUNT = 0.008, ROUND = 260, ARM_STEEP = 4.4, ARM_TALL = 0.06; // mirrored in shaders.js, terrain()
+const BLUNT = [0.008, 0.008, 0.02, 0.02, 0, 0], ROUND = 260, ARM_STEEP = 4.4, ARM_TALL = 0.06; // mirrored in shaders.js, terrain()
 const size = (i) => turns(['narrow', 'usual', 'middling', 'grand'], i, 0x4e1); // one of each in every four
 const missing = (i) => { const [a, b, c] = [i - 1, i, i + 1].map((k) => chance(k, 0x1f35)()); return b < 0.5 && b < a && b < c && size(i) !== 'grand'; };
 const arms = new Map(); // asked for all the time, and always the same few
@@ -189,8 +189,9 @@ function armsAt(k) {
   return trio;
 }
 
-// Height of the far shore at a point, the same answer the vertex shader gives.
-export function landHeight(noise, x, d) {
+// Height of the far shore at a point, the same answer the vertex shader gives. With
+// fewer `ridges`, its large shape alone.
+export function landHeight(noise, x, d, ridges = 6) {
   const n = (i) => {
     const [c, s] = OCTAVES[i];
     return sampleNoise(noise, c * x - s * d, s * x + c * d);
@@ -209,7 +210,7 @@ export function landHeight(noise, x, d) {
   const low = clamp(a * 0.15, -8, 48) - clamp(a * 0.15 - 20, 0, 28) ** 2 / 56;
   if (a < 40) return low;
   let ridge = 0;
-  for (let i = 0, amp = 0.5; i < 6; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.hypot(n(i), i < 2 ? BLUNT : 0)) ** 2;
+  for (let i = 0, amp = 0.5; i < ridges; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.hypot(n(i), BLUNT[i])) ** 2;
   const open = clamp(0.78 + 1.75 * n(7), 0.10, 1.5), valley = open + (Math.max(open, 1) - open) * by;
   const t = clamp((a - 40) / 1660, 0, 1), even = t * t * (3 - 2 * t), rise = even + 0.4 * by * (1 - (1 - t) ** 3 - even);
   const h = low + rise * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley, over = h / d - 0.175;
@@ -272,6 +273,14 @@ function lanes(noise, sprites, winter) {
   const meadow = (x, d, to) => ground(x, d) + 26 * grain(3, x, d) + 9 * grain(4, x, d) < to;
   // And whether it is at least shore, if not: no tree stands with its feet in the water.
   const bare = (x, d) => ground(x, d) < 3.6 + 3.5 * (grain(4, x, d) + grain(5, x, d));
+  // Nor on the bare walls: where the land at large is as steep as this, LAND paints rock. (Low down and near by it takes more: `cling` there.)
+  const cliff = (x, d) => { const lie = (x, d) => landHeight(noise, x, d, 3), y = lie(x, d); return Math.hypot(lie(x + 4, d) - y, lie(x, d + 4) - y) / 4 > 1.45 + 0.4 * grain(3, x, d) + (1 - smooth(40, 110, y)) * (1 - smooth(900, 2500, d)); };
+  // Nor on the rock along the water, which reaches higher where the shore is steep.
+  const rocky = (x, d, y) => {
+    if (y > 10) return false;
+    const flat = 1 / Math.sqrt(1 + 0.75 * ((ground(x + 2, d) - y) ** 2 + (ground(x, d + 2) - y) ** 2) / 4);
+    return y < 2 - 7 * grain(4, x, d) - 8 * grain(5, x, d) + 8 * (1 - smooth(0.62, 0.95, flat));
+  };
   // Whether the land would cut across a building's front, seen from anywhere
   // along the line: a corner in the slope, or a rise between it and the water.
   const buried = (x, d, y, tall, wide) => [0, 5, 12, 22].some((b) => [-1, 0, 1].some((s) =>
@@ -377,7 +386,7 @@ function lanes(noise, sprites, winter) {
         if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.18 : 0)) continue;
         const birch = h < 14 && r() < 0.4, tall = (birch ? 9 : 12) + r() * 8;
         const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
-        if (about.some((home) => against(home, kind, x, d, tall)) || bare(x, d)) continue;
+        if (about.some((home) => against(home, kind, x, d, tall)) || bare(x, d) || rocky(x, d, h) || cliff(x, d)) continue;
         put(kind, x, d, h - 0.6, tall, 0.66 + r() * 0.30, h < 30);
       }
       // And whole ones all along the edge of it, where the meadows end: what is painted
@@ -387,9 +396,9 @@ function lanes(noise, sprites, winter) {
         while (d < SOLID_TO && (bare(x, d) || meadow(x, d, 8.5))) d += 8;
         for (const back of [4, 2, 1]) if (!bare(x, d - back) && !meadow(x, d - back, 8.5)) d -= back;
         d += r() ** 2 * 12;
-        if (d >= SOLID_TO) continue;
+        if (d >= SOLID_TO || bare(x, d) || rocky(x, d, ground(x, d)) || cliff(x, d)) continue;
         const birch = r() < 0.22, tall = (birch ? 7 : 8) + r() * 8, kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
-        if (!about.some((home) => against(home, kind, x, d, tall))) put(kind, x, d, ground(x, d) - 0.4, tall, 0.62 + r() * 0.30);
+        if (!about.some((home) => against(home, kind, x, d, tall))) put(kind, x, d, ground(x, d) - 0.4, tall, 0.62 + r() * 0.30, d < 420);
       }
     } },
     // A hamlet at the waterline every so often.
@@ -444,9 +453,9 @@ function lanes(noise, sprites, winter) {
         if (y <= 1.2 || (cabin && Math.abs(x - cabin.x) < 10 && d > 60 && d < 82) || (h > 1.2 && yard(x, d))) return;
         if (LIES.test(name)) {
           if (h < d / 260) return; // a pebble from here
-          const far = name === 'nearlog' ? 0.5 * h : 0.6 * h, [a, b] = [-1, 1].map((s) => floorHeight(noise, x + s * far * Math.cos(turn), d - s * far * Math.sin(turn)));
+          const far = 0.6 * h, [a, b] = [-1, 1].map((s) => floorHeight(noise, x + s * far * Math.cos(turn), d - s * far * Math.sin(turn)));
           lean = clamp((b - a) / (2 * far), -0.5, 0.5);
-          y = Math.min(y, (a + b) / 2) - (name === 'nearlog' ? 0.10 : 0);
+          y = Math.min(y, (a + b) / 2);
         }
         put(name, x, d, y - deep * h, h, shade, shadow, turn, lean);
       };
@@ -459,16 +468,15 @@ function lanes(noise, sprites, winter) {
       }
       // Boulders the ice left, in fields of them: one that is large, and what broke off it.
       for (let n = 0; n < 5; n++) {
-        const x = x0 + r() * 30, d = 42 + r() * 54, h = 0.45 + r() ** 2.6 * 2.3;
+        const x = x0 + r() * 30, d = 42 + r() * 54, h = 0.45 + r() ** 2.6 * 1.35;
         if (r() > 0.25 + 3.2 * sampleNoise(noise, x / 7000, d / 4000 + 0.71)) continue;
-        strew(pick(r, h > 0.6 ? ['nearrock1', 'nearrock2', 'nearrock3'] : ['nearstone1', 'nearstone2']), x, d, h, 0.10, 0.80 + r() * 0.30, r() * 6.28, h > 0.9);
-        for (let m = Math.floor(r() * 3 * h); m > 0; m--) strew(pick(r, ['nearstone1', 'nearstone2']), x + (r() - 0.5) * 5 * h, Math.max(41, d - r() * 2.5 * h), h * (0.18 + r() * 0.25), 0.10, 0.80 + r() * 0.30, r() * 6.28);
+        strew(pick(r, h > 1.6 ? ['nearrock1', 'nearrock3'] : h > 0.6 ? ['nearrock1', 'nearrock2', 'nearrock3'] : ['nearstone1', 'nearstone2']), x, d, h, 0.20, 0.80 + r() * 0.30, r() * 6.28, h > 0.9);
+        for (let m = Math.floor(r() * 3 * h); m > 0; m--) strew(pick(r, ['nearstone1', 'nearstone2']), x + (r() - 0.5) * 5 * h, Math.max(41, d - r() * 2.5 * h), h * (0.18 + r() * 0.25), 0.20, 0.80 + r() * 0.30, r() * 6.28);
       }
       // Low bushes along the brow, or it would be a lawn's edge against what lies beyond.
       for (let n = 0; n < 9; n++) if (r() < 0.75) strew('nearbrush', x0 + r() * 30, 86 + r() * 13, 0.45 + r() ** 2 * 1.4, 0.40, 0.62 + r() * 0.26);
-      // Dead wood: a stump, now and then a trunk lying where it fell or still upright.
+      // Dead wood: a stump, now and then a trunk still upright.
       if (r() < 0.42) strew('nearstump', x0 + r() * 30, 42 + r() * 34, 0.35 + r() * 0.35, winter ? 0.28 : 0.05, 0.85 + r() * 0.2, r() * 6.28);
-      if (r() < 0.34) strew('nearlog', x0 + r() * 30, 43 + r() * 30, 5 + r() * 3, 0.010, 0.85 + r() * 0.2, (r() < 0.5 ? 0 : Math.PI) + (r() - 0.5) * 2.4);
       if (r() < 0.16) strew('nearsnag', x0 + r() * 30, 48 + r() * 46, 3 + r() * 1.9, 0.03, 0.95, r() * 6.28);
       for (let n = 0; n < 7; n++) { // bushes and fern, mostly about the feet of the trees
         const foot = r() < 0.7 && feet.length ? pick(r, feet) : [x0 + r() * 30, 41 + r() * 40], bush = r() < 0.4;
@@ -528,14 +536,14 @@ const MAX_MOVERS = 64;
 const CRAFT = { ship: 15, ferry: 12, trawler: 10, sjark: 6.2, yacht: 13.5, rowboat: 1.9 };
 const FLEET = {
   summer: [
-    { len: 1100, speed: 1.3, d: 195, crafts: ['ship', 'ferry'], seed: 11 },
-    { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'yacht'], seed: 23 },
-    { len: 430, speed: 0.7, d: 166, crafts: ['rowboat', 'sjark'], seed: 37 },
+    { len: 1100, speed: 1.3, d: 199, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 900, speed: -2.6, d: 177, crafts: ['trawler', 'yacht'], seed: 23 },
+    { len: 430, speed: 0.7, d: 155, crafts: ['rowboat', 'sjark'], seed: 37 },
   ],
   winter: [
-    { len: 1100, speed: 1.3, d: 195, crafts: ['ship', 'ferry'], seed: 11 },
-    { len: 900, speed: -2.6, d: 186, crafts: ['trawler'], seed: 23 },
-    { len: 640, speed: 0.7, d: 166, crafts: ['sjark'], seed: 37 },
+    { len: 1100, speed: 1.3, d: 199, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 900, speed: -2.6, d: 177, crafts: ['trawler'], seed: 23 },
+    { len: 640, speed: 0.7, d: 155, crafts: ['sjark'], seed: 37 },
   ],
 };
 const APART = 300; // metres between two of a line that has only one boat: wider than the view
@@ -572,8 +580,8 @@ const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOO
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
-const GIRTH = { nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearlog: 1, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
-const LIES = /^near(rock|stone|stump|log)/;
+const GIRTH = { nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
+const LIES = /^near(rock|stone|stump)/;
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
 const MAX_STANDS = 1500;
 const BANDS = [48, 55, 63, 72, 84, 100, 160, Infinity];
@@ -621,7 +629,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
       // Something standing in the open throws a soft shadow away from the sun.
       if (own && grounded) { // laid on the ground as it slopes: `u` and `v` are how it rises, along and out
         const y0 = woodHeight(noise, x, d);
-        list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? 0.8 : 1.35), shade: 1, kind: 7, hue: 0 });
+        list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? (winter ? 0.45 : 0.8) : 1.35), shade: 1, kind: 7, hue: 0 });
       } else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });

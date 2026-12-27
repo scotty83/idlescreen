@@ -190,7 +190,9 @@ function boulder(seed, bare, [wide, deep], UP = 9, ROUND = 14) {
       const out = sum ** (-1 / SHARP), at = [dir[0] * out * wide, 0.32 + dir[1] * out * 0.68, dir[2] * out * deep], under = dir[1] < -0.05;
       if (under) { const foot = below[j].foot, down = -dir[1]; at[0] = foot[0] * (1 + 0.12 * down); at[2] = foot[2] * (1 + 0.12 * down); at[1] = foot[1] - 0.9 * down; n[1] = 0; }
       n = unit([n[0] / wide, n[1] / 0.68, n[2] / deep]);
-      const p = m.point(at, n, CELL.stone, 1 - Math.abs(1 - 2 * j / ROUND), Math.min(1, Math.max(0, 0.66 + bare - 0.40 * n[1] - 0.26 * at[1])), 0.42 + 0.50 * Math.min(1, Math.max(0, (at[1] + 0.1) / 0.6)), Math.max(0, n[1]), 0);
+      // Round its sides the picture goes with them, and lies flat over the top: drawn together to a point there, it would be a fan.
+      const top = Math.min(1, Math.max(0, 2.5 * dir[1] - 1)), u = (1 - top) * (1 - Math.abs(1 - 2 * j / ROUND)) + top * (0.5 - 0.5 * dir[0]);
+      const p = m.point(at, n, CELL.stone, u, Math.min(1, Math.max(0, 0.66 + bare - 0.40 * n[1] - 0.26 * at[1] + 0.20 * top * dir[2])), 0.42 + 0.50 * Math.min(1, Math.max(0, (at[1] + 0.1) / 0.6)), Math.max(0, n[1]), 0);
       row.push(Object.assign([p], { foot: under ? below[j].foot : at }));
     }
     if (below) for (let j = 0; j < ROUND; j++) m.quad(row[j][0], below[j][0], row[j + 1][0], below[j + 1][0]);
@@ -219,21 +221,6 @@ function stump(seed, winter) {
   for (let k = 0; k < 4; k++) { // the roots run out
     const a = k * TAU / 4 + r(), out = heading(a);
     m.limb([[add([0, 0.24, 0], out, 0.35), 0.20], [add([0, 0.02, 0], out, 0.70), 0.12], [add([0, -0.14, 0], out, 0.95), 0.05]], CELL.bark, 4);
-  }
-  return m.done(true);
-}
-// A tree that came down long ago, one unit from end to end, with moss along its back.
-function log(seed) {
-  const r = rng(seed), m = mesh(), at = (t) => [t - 0.5, 0.032 + 0.006 * Math.sin(t * 5 + seed), 0.02 * Math.sin(t * 3)];
-  m.limb([0, 0.25, 0.5, 0.75, 1].map((t) => [at(t), 0.036 * (1 - 0.45 * t)]), CELL.bark, 7);
-  const end = Array.from({ length: 8 }, (_, k) => {
-    const a = k / 7 * TAU, y = Math.cos(a) * 0.036, z = Math.sin(a) * 0.036, p = at(0);
-    return m.point([p[0], p[1] + y, p[2] + z], [-1, 0, 0], CELL.cut, 0.5 + y * 12, 0.5 + z * 12, 0.85, 0, 0);
-  });
-  for (let k = 1; k < 6; k++) m.quad(end[0], end[k], end[0], end[k + 1]);
-  for (let k = 0; k < 7; k++) { // the stubs of its branches
-    const t = 0.3 + 0.65 * r(), a = r() * Math.PI, p = at(t), long = 0.05 + 0.07 * r();
-    m.limb([[p, 0.007], [add(p, [0.35, Math.sin(a), Math.cos(a)], long), 0.003]], CELL.dead, 3);
   }
   return m.done(true);
 }
@@ -296,7 +283,7 @@ export function growTrees(winter = false) {
     // The undergrowth of the woods, too small for more to show.
     nearrock1: boulder(61, 0, [0.90, 0.80]), nearrock2: boulder(62, 0.16, [1.10, 0.90]), nearrock3: boulder(69, 0.06, [0.75, 0.80]),
     nearstone1: rooted(boulder(73, 0.02, [0.95, 0.75], 6, 9)), nearstone2: rooted(boulder(78, 0.12, [0.75, 0.85], 6, 9)), // what broke off them
-    nearstump: rooted(stump(64, winter)), nearlog: log(65), nearsnag: snag(66), nearfern: fern(67),
+    nearstump: rooted(stump(64, winter)), nearsnag: snag(66), nearfern: fern(67),
     nearshrub: rooted(leafy(46, winter ? { ...BUSH, bare: true, sheets: 1, size: 0.2, trim: 0.02 } : { ...BUSH, limbs: 4, sheets: 2, size: 0.19, trim: 0.02 })),
     nearbrush: rooted(leafy(48, winter ? { ...BUSH, bare: true, sheets: 1, stems: 3, limbs: 3, size: 0.24, trim: 0.02 } : { ...BUSH, stems: 3, limbs: 3, sheets: 2, size: 0.24, trim: 0.02 })), // the same with less to it, for the brow
   };

@@ -599,7 +599,7 @@ describe('the 3D trees', () => {
       expect(index.reduce((a, b) => Math.max(a, b), 0), name).toBeLessThan(n);
       let top = 0;
       for (let i = 1; i < at.length; i += TREE_FLOATS) top = Math.max(top, at[i]);
-      expect(top, name).toBeGreaterThan(name === 'nearlog' ? 0.1 : 0.7); // which lies on its side
+      expect(top, name).toBeGreaterThan(0.7);
       expect(top, name).toBeLessThan(1.5); // a stump has its cap of snow
     }
   });
@@ -864,7 +864,7 @@ describe('patterns on the land', () => {
   it('stay where they are as the train goes by', async () => {
     const { readFileSync } = await import('node:fs');
     const read = (f) => readFileSync(`site/js/train/${f}.js`, 'utf8');
-    const engine = read('engine'), uses = [...read('shaders').matchAll(/vP\.x \/ ([\d.]+) \+ (?:([\d.]+) \* )?(uStreaks|uMist|uDrift)/g)];
+    const engine = read('engine'), uses = [...read('shaders').matchAll(/\b(?:vP\.)?x \/ ([\d.]+) \+ (?:([\d.]+) \* )?(uStreaks|uMist|uDrift)/g)];
     expect(new Set(uses.map((u) => u[3])).size).toBe(3);
     for (const [, tile, times = 1, name] of uses) {
       const [, scale = 1, travel] = engine.match(new RegExp(`u\\.${name}, (?:(\\d+) \\* )?frac\\(x / (\\d+)`));
@@ -901,6 +901,46 @@ describe('the far shore', () => {
     const [, shore2, wave2] = scenery.match(/const bare = .*< ([\d.]+) \+ ([\d.]+) \* \(grain\(4, x, d\) \+ grain\(5, x, d\)\)/);
     expect([broad, mid, shore, wave]).toEqual([broad2, mid2, shore2, wave2].map(Number));
     expect(scenery).toContain(`meadow(x, d, ${edge})`);
+  });
+
+  it('has no tree on a slope it paints as bare rock', () => {
+    const [shader, scenery] = ['shaders', 'scenery'].map((f) => readFileSync(`site/js/train/${f}.js`, 'utf8'));
+    expect(shader).toMatch(/if \(i == 3\) dr3 = dr;/); // its slope but for the ridges past the third
+    expect(scenery).toMatch(/const cliff = .*landHeight\(noise, x, d, 3\)/);
+    const [, steep, broad, none, all] = shader.match(/hold = 1\.0 \/ sqrt\(1\.0 \+ dot\(lie, lie\) \* ([\d.]+)\) \+ ([\d.]+) \* broad \+ cling\(y, d\), trees = smoothstep\(([\d.]+), ([\d.]+), hold\)/).map(Number);
+    const [, slope, more, ...low] = scenery.match(/const cliff = .* > ([\d.]+) \+ ([\d.]+) \* grain\(3, x, d\) \+ \(1 - smooth\((\d+), (\d+), y\)\) \* \(1 - smooth\((\d+), (\d+), d\)\);/).map(Number);
+    const [, cling, ...near] = shader.match(/float cling\(.*?return ([\d.]+) \* \(1\.0 - smoothstep\(([\d.]+), ([\d.]+), y\)\) \* \(1\.0 - smoothstep\(([\d.]+), ([\d.]+), d\)\);/).map(Number);
+    expect(low).toEqual(near); // they cling to steeper ground low down and near by, in both
+    for (const n of [-0.4, 0, 0.4]) for (const by of [0, 0.5, 1]) {
+      const hold = 1 / Math.sqrt(1 + (slope + more * n + by) ** 2 * steep) + broad * n + cling * by; // where the last tree stands
+      expect(hold, `broad ${n}, low ${by}`).toBeGreaterThanOrEqual((none + all) / 2);
+      expect(hold, `broad ${n}, low ${by}`).toBeLessThan(all); // and they do stand right up to it
+    }
+  });
+
+  it('has no tree on the bare rock along its water', () => {
+    const [shader, scenery] = ['shaders', 'scenery'].map((f) => readFileSync(`site/js/train/${f}.js`, 'utf8'));
+    const [, mid, fine, , lean] = shader.match(/float up = y \+ ([\d.]+) \* n\.y \+ ([\d.]+) \* n\.z - ([\d.]+) - ([\d.]+) \* steep/).map(Number);
+    const level = shader.match(/open\(vP\.xy, y, here, 1\.0 - smoothstep\(([\d.]+), ([\d.]+), flatness\)/).slice(1).map(Number);
+    const [, mid2, fine2, lean2, ...level2] = scenery.match(/return y < 2 - (\d+) \* grain\(4, x, d\) - (\d+) \* grain\(5, x, d\) \+ (\d+) \* \(1 - smooth\(([\d.]+), ([\d.]+), flat\)\);/).map(Number);
+    expect([mid2, fine2, lean2, ...level2]).toEqual([mid, fine, lean, ...level]);
+  });
+
+  it('has its trees in the mist that lies on the land under them', async () => {
+    const { LAND, SPIRES, CARDS } = await import('../site/js/train/shaders.js');
+    expect(LAND.frag).toMatch(/mix\(c, uHaze, scarf\(vP\.x, d, y, n3\.x\)\)/);
+    for (const { vert, frag } of [SPIRES, CARDS]) {
+      expect(vert).toMatch(/vMist = scarf\(/);
+      expect(frag).toMatch(/mix\(air\([^;]*\), uHaze, vMist\)/);
+    }
+  });
+
+  it('blunts its ridges alike wherever they are worked out', () => {
+    const [shader, scenery] = ['shaders', 'scenery'].map((f) => readFileSync(`site/js/train/${f}.js`, 'utf8'));
+    const blunt = JSON.parse(scenery.match(/const BLUNT = (\[[^\]]*\])/)[1]);
+    const drawn = [...shader.matchAll(/\(i < 2 \? ([\d.]+) : i < 4 \? ([\d.]+) : 1e-9\)/g)];
+    expect(drawn).toHaveLength(2); // at the corners, and again for each pixel
+    for (const [, great, lesser] of drawn) expect([great, great, lesser, lesser].map((v) => Math.sqrt(v))).toEqual(blunt.slice(0, 4).map((v) => expect.closeTo(v, 9)));
   });
 });
 
@@ -960,17 +1000,17 @@ describe('what lies in the woods', () => {
     return null;
   };
 
-  it('touches the ground from end to end, and is a whole number throughout', () => {
+  it('has its boulders lying in the ground, not on it, and whole numbers throughout', () => {
     const models = growTrees(false), s = createScenery('norway', buildNoise(), false, Object.keys(models)), seen = new Set();
-    expect(models.nearlog.at[11]).toBe(-1); // it leans with the ground, as the shader has it
+    expect(models.nearrock1.at[11]).toBe(-1); // it leans with the ground, as the shader has it
     for (const x of [...Array(850).keys()].map((k) => 20000 + k * 60).concat([...Array(25).keys()].map((k) => 121000 + k * 60))) { // where one once hung clear, too
       s.update(x);
       for (const { name, from, count } of s.view.runs) for (let i = from; i < from + count; i++) {
         const [dx, y, d, h, c, t, shade, lean] = s.view.stands.subarray(i * STAND_FLOATS, (i + 1) * STAND_FLOATS);
         expect([dx, y, d, h, c, t, shade, lean].every(Number.isFinite), name).toBe(true);
-        if (name !== 'nearlog' || Math.abs(dx) > 60 || seen.has((dx + s.view.base).toFixed(1))) continue;
+        if (!name.startsWith('nearrock') || Math.abs(dx) > 60 || seen.has((dx + s.view.base).toFixed(1))) continue;
         seen.add((dx + s.view.base).toFixed(1));
-        for (const k of [-0.5, 0, 0.5]) expect(y + k * h * lean - (floor(s.view, dx + k * h * c, d - k * h * t) ?? 0), `log at ${dx + s.view.base}`).toBeLessThan(0);
+        for (const k of [-0.6, 0, 0.6]) expect(y + k * h * lean - (floor(s.view, dx + k * h * c, d - k * h * t) ?? 0), `${name} at ${dx + s.view.base}`).toBeLessThan(-0.05);
       }
     }
     expect(seen.size).toBeGreaterThan(80);
