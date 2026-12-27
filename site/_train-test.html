@@ -42,7 +42,19 @@
 <div id="ride"></div>
 <main id="panel"><h1 id="head">Starting</h1><p id="now"></p><table hidden><thead><tr><th>Version</th><th>Thick wood, snow</th><th>Shore, summer</th></tr></thead><tbody></tbody></table><dl></dl></main>
 <script type="module">
+import { fitViewport } from './js/util.js';
+
 const $ = (q) => document.querySelector(q);
+// A Room Navigator lays a page out 1920 wide on glass that shows 1280 of it. The
+// app shrinks its page to fit, and so does this one.
+const glass = () => ({ w: Math.round(visualViewport?.width ?? innerWidth), h: Math.round(visualViewport?.height ?? innerHeight) });
+function fit() {
+  const by = fitViewport(), { w, h } = glass();
+  $('#ride').style.cssText = by ? `right: auto; bottom: auto; width: ${w / by}px; height: ${h / by}px` : '';
+}
+fit();
+addEventListener('resize', fit);
+visualViewport?.addEventListener('resize', fit);
 const query = new URLSearchParams(location.search);
 const KEY = 'sgn.traintest', RUN = query.get('run') ?? '1';
 const SETTLE_MS = 3000, MEASURE_MS = 8000, HOPELESS = 12;
@@ -121,6 +133,8 @@ async function borrow() {
   ]);
   const engine = await take('engine.js', [
     ['spires: S.SPIRES', 'spires: globalThis.__hard(S.SPIRES)'],
+    // Opening the cabin's four large pictures at once closes the page on a Navigator.
+    ['const big = (innerWidth', 'const big = !(navigator.deviceMemory <= 4) && (innerWidth'],
     ['strips: S.STRIPS', 'strips: globalThis.__hard(S.STRIPS)'],
     ['const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES))', `const samples = ${has('msaa0')} ? 0 : ${has('msaa2')} ? 2 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES))`],
     ['const land = slopes(380, 150)', `const land = ${has('land2')} ? slopes(220, 100) : slopes(380, 150)`],
@@ -263,7 +277,7 @@ async function ride(pick, label) {
 const ua = navigator.userAgent, model = /RoomOS;\s*([^)]+)/i.exec(ua)?.[1] ?? 'not a Cisco board';
 tell({
   Board: `${model}, ${/Chrom\w*\/\d+/.exec(ua)?.[0].replace('/', ' ') ?? 'unknown browser'}`,
-  Hardware: `${navigator.hardwareConcurrency ?? '?'} cores, ${navigator.deviceMemory ?? '?'} GB, screen ${innerWidth} × ${innerHeight} at ${devicePixelRatio}x`,
+  Hardware: `${navigator.hardwareConcurrency ?? '?'} cores, ${navigator.deviceMemory ?? '?'} GB, screen ${glass().w} × ${glass().h} at ${devicePixelRatio}x`,
   Graphics: log.chip,
   Run: `${RUN}, begun ${time(log.began)}, page opened ${log.opened === 1 ? 'once' : `${log.opened} times`}`,
   Closed: (log.closed ?? []).slice(-2).map((c) => `${time(c.at)} in ${c.in}, back after ${ago(c.away)}`).join('; '),
@@ -286,9 +300,9 @@ if (!probe) {
     } else {
       await test();
       const pick = pickOne(), head = pick ? `Finished: runs well in ${pick.v.name === 'Full' ? 'full' : pick.v.name}${pick.rate === 30 ? ', at 30 fps' : ''}` : 'Finished: none of them ran well';
-      say(head, 'Ready for a screenshot. It keeps running, so one tomorrow shows how it held up.');
+      say(head, pick ? 'Ready for a screenshot. It keeps running, so one tomorrow shows how it held up.' : 'Ready for a screenshot. Not one of them reached 30 fps, so nothing is left running.');
       table(pick);
-      if (kept) await ride(pick ?? { v: VERSIONS[0], rate: 30 }, head);
+      if (kept && pick) await ride(pick, head);
     }
   } catch (err) {
     say('The test could not run', String(err?.message ?? err));
