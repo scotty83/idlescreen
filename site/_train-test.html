@@ -176,12 +176,14 @@ async function measure({ v, p }) {
 }
 
 // The fullest version that keeps up in both places, at 60 if any does, else at 30.
+// By the frames that arrive, never by GPU time: a Desk Mini slows its chip down when
+// there is little to do, and takes 13 ms over the lightest version and the fullest.
 function pickOne() {
   const both = (v) => PLACES.map((p) => log.done[`${v.id}-${p.id}`]).filter((r) => r && !r.no);
   const best = (ok) => [...VERSIONS].reverse().find((v) => both(v).length === PLACES.length && both(v).every(ok));
-  const at60 = best((r) => r.fps >= 55 && (r.gpu ?? 0) <= 13.5);
+  const at60 = best((r) => r.fps >= 55 && r.late <= 10);
   if (at60) return { v: at60, rate: 60 };
-  const at30 = best((r) => r.fps >= 28 && (r.gpu ?? 0) <= 25);
+  const at30 = best((r) => r.fps >= 28);
   return at30 ? { v: at30, rate: 30 } : null;
 }
 
