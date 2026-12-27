@@ -554,6 +554,7 @@ describe('the hamlets', () => {
         const name = homes.find((k) => Math.abs(art[k][1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - art[k][0]) < 1e-5);
         if (!name) continue;
         const at = Math.round(c[0] + s.view.base), cell = Math.floor((at - 40) / 430);
+        if (cell < 0) continue; // only partly met, the ride having begun beside it
         if (!cells.has(cell)) cells.set(cell, new Map());
         cells.get(cell).set(name, at);
       }
@@ -564,6 +565,30 @@ describe('the hamlets', () => {
       const along = [...stood.values()].sort((a, b) => a - b);
       for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1]).toBeGreaterThan(18);
     }
+  }, 30000);
+});
+
+describe('the islands', () => {
+  for (const winter of [false, true]) it(`take turns, and stand in the water (${winter ? 'winter' : 'summer'})`, () => {
+    const noise = buildNoise(), s = createScenery('norway', noise, winter), art = ATLAS[winter ? 'norway-winter' : 'norway'];
+    const kinds = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef', 'holm'], near = new Map(), far = new Map();
+    for (let x = 0; x < 120000; x += 300) {
+      s.update(x);
+      for (let i = 0; i < s.view.cardCount; i++) {
+        const c = s.view.cards.subarray(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
+        if (c[10] !== 0) continue;
+        const name = kinds.find((k) => Math.abs(art[k][1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - art[k][0]) < 1e-5);
+        if (!name) continue;
+        const at = c[0] + s.view.base;
+        (c[2] < 300 ? near : far).set(Math.round(at), name);
+        for (const side of [-0.5, 0, 0.5]) expect(landHeight(noise, at + side * c[8], c[2]), `${name} at ${at}`).toBeLessThan(-0.4);
+      }
+    }
+    const met = [...near].sort((a, b) => a[0] - b[0]).map(([, name]) => name);
+    expect(new Set(met).size).toBe(6);
+    expect(met.length).toBeGreaterThan(40);
+    expect(met.filter((name, i) => name === met[i - 1])).toEqual([]);
+    expect(new Set(far.values()).size).toBe(3);
   }, 30000);
 });
 
@@ -662,7 +687,7 @@ describe('the ships', () => {
         for (let i = 0; i < s.view.moverCount; i++) {
           const [at, y, d, h] = s.view.movers.slice(i * CARD_FLOATS, i * CARD_FLOATS + 4), [wide, , kind, hue] = s.view.movers.slice(i * CARD_FLOATS + 8);
           if (kind !== 0) continue;
-          expect(h).toBeGreaterThan(2);
+          expect(h).toBeGreaterThan(1.5);
           expect(Math.abs(y + 0.18)).toBeLessThan(0.06); // she fades where she floats, never sinks
           const brow = Math.min(...[-0.5, 0, 0.5].map((o) => woodHeight(noise, x + (at + o * wide) * 98 / d, 98)));
           expect(brow).toBeLessThan(9.6);

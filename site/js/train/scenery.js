@@ -126,9 +126,9 @@ const pick = (r, list) => list[Math.floor(r() * list.length)];
 // The buildings of a Norwegian hamlet: how tall each stands, and whether it
 // belongs on the water.
 const HOMES = {
-  whitehouse: [10], redhouse: [8.4], ochrehouse: [8], turfcabin: [6.6], boathouse: [7, true], church: [17],
-  stavechurch: [16], rorbuer: [7.6, true], sauna: [6.6, true], redbarn: [10.5],
-  yellowhouse: [10.4], bluecabin: [7.4], storehouse: [7.8], greybarn: [6.8], greenhouse: [8.4], darkcabin: [7.4],
+  whitehouse: [7.7], redhouse: [7.2], ochrehouse: [6.8], turfcabin: [5.5], boathouse: [6.4, true], church: [16.6],
+  stavechurch: [16.4], rorbuer: [6.7, true], sauna: [5.2, true], redbarn: [8.6],
+  yellowhouse: [9.6], bluecabin: [7.1], storehouse: [7.7], greybarn: [6], greenhouse: [6.9], darkcabin: [6.1],
 };
 const draw = (r, from, n) => {
   const left = [...from], out = [];
@@ -148,6 +148,17 @@ export function hamlet(i) {
   return rest;
 }
 
+// Whether stretch `i` has its hamlet at all. A question of its own, for the islands
+// ask it too: they lie where they hide nobody's front door.
+const HAMLET = 430;
+const settled = (i) => rng((Math.imul(i, 0x27d4eb2f) ^ 0x6e5) >>> 0)() >= 0.25;
+
+// The islands by height, metres, to the top of whatever stands on them.
+const ISLES = { pines: 13.4, beacon: 15.9, cabin: 10.3, skerry: 6.7, spruces: 14.3, reef: 2.2, holm: 24.6 };
+const NEAR_ISLES = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef'];
+const FAR_ISLES = ['holm', 'beacon', 'spruces'];
+const mod = (i, n) => ((i % n) + n) % n;
+
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
 // what keep the pace calm: nothing regular stands nearer than about 30 m, where
 // it would flash past, but for the last lane's few bushes.
@@ -158,6 +169,8 @@ function lanes(noise, sprites) {
   // along the line: a corner in the slope, or a rise between it and the water.
   const buried = (x, d, y, tall, wide) => [0, 5, 12, 22].some((b) => [-1, 0, 1].some((s) =>
     ground(x + s * (wide / 2 + b * HALF_FOV), d - b) > y + (9 - y) * b / d + 0.16 * tall));
+  // Whether an island has water all round it.
+  const afloat = (name, x, d, h) => [-0.6, -0.3, 0, 0.3, 0.6].every((k) => ground(x + k * h * sprites[name][2] / sprites[name][3], d) < -1.2);
   return [
     // Forest along the far shore and up the first slopes.
     { len: 60, reach: 1300, fill(x0, r, put) {
@@ -173,8 +186,8 @@ function lanes(noise, sprites) {
       }
     } },
     // A hamlet at the waterline every so often.
-    { len: 430, reach: 900, fill(x0, r, put, i) {
-      if (r() < 0.25) return;
+    { len: HAMLET, reach: 900, fill(x0, r, put, i) {
+      if (!settled(i)) return;
       const names = hamlet(i), from = x0 + 60 + r() * 150;
       // Where one of them fits, at `x` or a little farther on, or null.
       const site = (name, x, tries, free = () => true) => {
@@ -202,19 +215,22 @@ function lanes(noise, sprites) {
         if (at) { put(...at.args); x = at.x; }
       }
     } },
-    // Rocks standing out of the water, with a light or a pair of pines on them.
-    { len: 760, reach: 230, fill(x0, r, put) {
-      const x = x0 + r() * 460, d = 208 + r() * 8;
-      if (r() < 0.45 || ground(x, d) > -1.5) return;
-      const light = r() < 0.45 && armsAt(Math.floor(x / ARM)).every((a) => Math.abs(a.x - x) > 600); // a fjord may have its own
-      put(light ? 'lighthouse' : 'pineislet', x, d, -0.4, light ? 17 : 8 + r() * 3, 1, false, r() < 0.5);
+    // Islands, each kind in its turn, so that none is met twice running.
+    { len: 760, reach: 270, fill(x0, r, put, i) {
+      let x = x0 + r() * 460;
+      const d = 208 + r() * 8, home = Math.floor(x / HAMLET);
+      if (settled(home)) x = (home + 1) * HAMLET + (r() - 0.5) * 30;
+      const name = NEAR_ISLES[mod(i, NEAR_ISLES.length)];
+      if (r() < 0.25) return;
+      if (name === 'beacon' && armsAt(Math.floor(x / ARM)).some((a) => Math.abs(a.x - x) <= 600)) return; // a fjord may have its own
+      const h = ISLES[name] * (0.85 + r() * 0.3);
+      if (afloat(name, x, d, h)) put(name, x, d, -0.4, h, 1, false, r() < 0.5);
     } },
     // And something out in the fjord to give it its size.
     { len: ARM, reach: 1500, fill(x0, r, put, i) {
       const a = arm(i), d = 620 + r() * 420, x = armMiddle(a, d) + (r() - 0.5) * a.wide * 0.9;
-      if (ground(x, d) > -3) return;
-      const light = r() < 0.55;
-      put(light ? 'lighthouse' : 'pineislet', x, d, -0.4, light ? 17 : 11, 1, false, r() < 0.5);
+      const flip = r() < 0.5, first = mod(i, FAR_ISLES.length), name = [first, first + 1].map((k) => FAR_ISLES[k % FAR_ISLES.length]).find((n) => afloat(n, x, d, ISLES[n]));
+      if (name) put(name, x, d, -0.4, ISLES[name], 1, false, flip);
     } },
     // The woods on our own side: thick in stands, with clearings, and now and
     // then a cabin in one.
@@ -283,7 +299,7 @@ const MAX_MOVERS = 64;
 // Boats by height, metres, and how they keep company: ships going our
 // way, slowly enough to be passed, ones that meet us, and small craft going about their day. No boat
 // is in two of these lines, and each line takes turns, so none meets its double.
-const CRAFT = { ship: 17, ferry: 13, trawler: 11, sjark: 7, yacht: 13, rowboat: 2.7 };
+const CRAFT = { ship: 15, ferry: 12, trawler: 10, sjark: 6.2, yacht: 13.5, rowboat: 1.9 };
 const FLEET = {
   summer: [
     { len: 1100, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
@@ -516,7 +532,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
       for (let i = Math.floor((from - half) / len); i <= Math.floor((from + half) / len); i++) {
         const r = rng((Math.imul(i, 0x9e3779b1) ^ s) >>> 0);
         if (r() < 0.2) continue;
-        const name = crafts[((i % crafts.length) + crafts.length) % crafts.length], [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
+        const name = crafts[mod(i, crafts.length)], [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
         const at = i * len + r() * (len - (crafts.length > 1 ? 60 : APART)) + speed * clock - x, bob = 0.05 * Math.sin(clock * 1.1 + i * 2);
         // Where the brow of a wood hides the water no funnel shows above it: she
         // fades as the ground comes up, and her wake with her.
