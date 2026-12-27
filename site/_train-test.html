@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Train window test</title>
+<meta name="robots" content="noindex"><!-- a tool for us, not a page of the site -->
+<meta name="viewport" content="width=1920, initial-scale=1, maximum-scale=1"><!-- as the app has it -->
+<link rel="stylesheet" href="css/main.css">
+<!-- How fast a board draws the train window, in four versions from light to full,
+     for boards nobody can debug: open it as the signage URL, wait three minutes,
+     take one screenshot. Nothing here changes the board or its dashboard, and
+     nothing is sent anywhere.
+
+     ?run=2        start over (results are kept per run, so a board that closes the
+                   page picks up where it was)
+     ?ride=3       skip the test and just ride in that version (1 is full)
+
+     The lighter versions are not in the app yet. This page takes the app's own
+     train code and changes the few lines that make them, so it stops working, and
+     says so, once those lines change. -->
+<style>
+  html, body { margin: 0; background: #000; }
+  #ride { position: fixed; inset: 0; background: #000; }
+  #panel { position: fixed; left: 32px; top: 32px; width: 720px; box-sizing: border-box; padding: 28px 32px 30px; border-radius: var(--radius); background: var(--bg-card); color: var(--ink); font: 400 22px/1.4 var(--font-board); font-variant-numeric: tabular-nums; }
+  h1 { margin: 0; font-size: 34px; font-weight: 600; line-height: 1.2; text-wrap: balance; }
+  #now { margin: 8px 0 0; color: var(--ink-dim); }
+  table { width: 100%; table-layout: fixed; margin: 20px 0 0; border-collapse: collapse; }
+  thead th:first-child { width: 130px; }
+  th { padding: 0 0 8px; text-align: left; font-weight: 400; color: var(--ink-dim); }
+  tbody th, td { padding: 7px 0; border-top: 1px solid var(--bg-card-2); vertical-align: top; }
+  tbody th { color: var(--ink); font-weight: 600; }
+  td b { font-weight: 600; font-size: 26px; }
+  small { display: block; font-size: 19px; color: var(--ink-dim); }
+  tr.is-pick th, tr.is-pick b { color: var(--good); }
+  dl { display: grid; grid-template-columns: 130px 1fr; margin: 18px 0 0; row-gap: 2px; }
+  dt { color: var(--ink-dim); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 1400px) { #panel { left: 16px; top: 16px; width: 600px; padding: 18px 22px; font-size: 18px; } h1 { font-size: 27px; } td b { font-size: 21px; } small { font-size: 16px; } table, dl { margin-top: 14px; } tbody th, td { padding: 6px 0; } dl { grid-template-columns: 110px 1fr; } thead th:first-child { width: 110px; } }
+</style>
+</head>
+<body>
+<div id="ride"></div>
+<main id="panel"><h1 id="head">Starting</h1><p id="now"></p><table hidden><thead><tr><th>Version</th><th>Thick wood, snow</th><th>Shore, summer</th></tr></thead><tbody></tbody></table><dl></dl></main>
+<script type="module">
+const $ = (q) => document.querySelector(q);
+const query = new URLSearchParams(location.search);
+const KEY = 'sgn.traintest', RUN = query.get('run') ?? '1';
+const SETTLE_MS = 3000, MEASURE_MS = 8000, HOPELESS = 12;
+
+// From light to full, so that a board short of memory has reported the light
+// ones by the time a heavy one ends the page.
+const VERSIONS = [
+  { id: 4, name: 'Level 4', how: 'msaa0+land2+solid250+mirq+nomirtrees+s60' },
+  { id: 3, name: 'Level 3', how: 'msaa0+land2+solid350+mirq+nomirtrees+s80' },
+  { id: 2, name: 'Level 2', how: 'msaa2+land2+solid350+s100' },
+  { id: 1, name: 'Full', how: 'pin' },
+];
+// The two places every other board was timed at.
+const PLACES = [{ id: 'wood', from: 51648, winter: true }, { id: 'shore', from: 137000, winter: false }];
+const TESTS = VERSIONS.flatMap((v) => PLACES.map((p) => ({ key: `${v.id}-${p.id}`, v, p })));
+
+/* ---------- what is kept, so that a page the board closes picks up again ---------- */
+let kept = true;
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+let log = load();
+if (log?.run !== RUN) log = { run: RUN, began: Date.now(), done: {}, tries: {}, opened: 0, ride: null };
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(log)); kept = load()?.run === RUN; } catch { kept = false; }
+}
+log.opened++;
+save();
+
+/* ---------- the panel ---------- */
+const time = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const span = (ms) => { const m = Math.floor(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const say = (head, now = '') => { $('#head').textContent = head; $('#now').textContent = now; };
+const facts = {};
+function tell(more = {}) {
+  Object.assign(facts, more);
+  $('dl').replaceChildren(...Object.entries(facts).filter(([, v]) => v).flatMap(([k, v]) => {
+    const a = document.createElement('dt'), b = document.createElement('dd');
+    a.textContent = k; b.textContent = v;
+    return [a, b];
+  }));
+}
+function table(pick) {
+  $('table').hidden = false;
+  $('tbody').innerHTML = [...VERSIONS].reverse().map((v) => `<tr class="${pick?.v === v ? 'is-pick' : ''}"><th>${v.name}</th>${PLACES.map((p) => {
+    const r = log.done[`${v.id}-${p.id}`];
+    if (!r) return '<td><small>not yet</small></td>';
+    if (r.no) return `<td><small>${r.no}</small></td>`;
+    return `<td><b>${r.fps} fps${r.gpu === null ? '' : `, ${r.gpu} ms`}</b><small>${r.late}% late, longest ${r.worst} ms</small></td>`;
+  }).join('')}</tr>`).join('');
+}
+
+/* ---------- the app's train, with the lighter versions let into it ---------- */
+async function borrow() {
+  const at = new URL('js/train/', document.baseURI).href;
+  const take = async (name, changes, swaps = {}) => {
+    const r = await fetch(at + name);
+    if (!r.ok) throw new Error(`${name} answered ${r.status}`);
+    let src = await r.text();
+    for (const [from, to] of changes) {
+      if (src.split(from).length !== 2) throw new Error(`the train code has changed: ${from.slice(0, 40)}`);
+      src = src.replace(from, () => to);
+    }
+    src = src.replace(/from '\.\/([\w-]+\.js)'/g, (_, file) => `from '${swaps[file] ?? at + file}'`);
+    return URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+  };
+  const has = (t) => `globalThis.__v.has('${t}')`;
+  const scenery = await take('scenery.js', [
+    ['const tree = d < SOLID_TO &&', 'const tree = d < (globalThis.__v.solid ?? SOLID_TO) &&'],
+  ]);
+  const engine = await take('engine.js', [
+    ['spires: S.SPIRES', 'spires: globalThis.__hard(S.SPIRES)'],
+    ['strips: S.STRIPS', 'strips: globalThis.__hard(S.STRIPS)'],
+    ['const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES))', `const samples = ${has('msaa0')} ? 0 : ${has('msaa2')} ? 2 : Math.min(4, gl.getParameter(gl.MAX_SAMPLES))`],
+    ['const land = slopes(380, 150)', `const land = ${has('land2')} ? slopes(220, 100) : slopes(380, 150)`],
+    ['seen.w = Math.max(2, w >> 1); seen.h = Math.max(2, h >> 1);', `{ const by = ${has('mirq')} ? 2 : 1; seen.w = Math.max(2, w >> by); seen.h = Math.max(2, h >> by); }`],
+    ['wipe(); wood(true); houses(true);', `wipe(); if (!${has('nomirtrees')}) { wood(true); houses(true); }`],
+    ['pacer = createPacer(sharp);', 'pacer = globalThis.__pace(sharp);'],
+  ], { 'scenery.js': scenery });
+  return import(engine);
+}
+// Without smoothing an edge is either there or not.
+globalThis.__hard = (o) => (globalThis.__v.has('msaa0') ? { vert: o.vert, frag: o.frag.replace('if (a < 0.06) discard;', 'if (a < 0.5) discard;').replace('if (a < 0.1) discard;', 'if (a < 0.5) discard;') } : o);
+// A pace that never gives way: the version is what is being timed.
+let onDraw = () => {};
+globalThis.__pace = (sharp) => {
+  const every = globalThis.__v.has('r30') ? 1000 / 30 : 0;
+  let drawn = 0;
+  return {
+    tick(now) { if (every && now - drawn < every - 6) return 'skip'; drawn = now; onDraw(now); return 'draw'; },
+    rest() {}, scale: globalThis.__v.scale ?? sharp, stats: () => ({ fps: 0, step: -1 }),
+  };
+};
+function choose(how) {
+  const v = new Set(how.split('+'));
+  v.scale = Number(/\bs(\d+)\b/.exec(how)?.[1]) / 100 || undefined;
+  v.solid = Number(/\bsolid(\d+)\b/.exec(how)?.[1]) || undefined;
+  globalThis.__v = v;
+}
+
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+let train;
+async function open(how, options) {
+  choose(how);
+  let why = null;
+  const from = performance.now();
+  const view = await train.createTrain($('#ride'), { route: 'norway', cabin: 'oak', ...options, onFail: (w) => { why = w; } });
+  return { view, took: performance.now() - from, failed: () => why ?? (view ? null : train.trainBlocked() ?? 'would not start') };
+}
+
+async function measure({ v, p }) {
+  const { view, took, failed } = await open(v.how, { tour: 0, from: p.from, winter: p.winter });
+  if (!view) return { no: `did not start: ${failed()}` };
+  await wait(SETTLE_MS);
+  const gaps = [], gpu = [];
+  let last = null;
+  onDraw = (now) => { if (last !== null) gaps.push(now - last); last = now; const ms = view.stats()?.gpuMs; if (ms) gpu.push(ms); };
+  await wait(MEASURE_MS);
+  onDraw = () => {};
+  const s = view.stats(), why = failed();
+  view.stop();
+  if (why) return { no: `stopped: ${why}` };
+  if (gaps.length < 5) return { no: 'hardly drew at all' };
+  if (s?.renderer) log.chip = s.renderer.replace(/^ANGLE \((.*)\)$/, '$1');
+  const whole = gaps.reduce((a, b) => a + b, 0);
+  return {
+    fps: Math.round(10000 * gaps.length / whole) / 10,
+    gpu: gpu.length ? Math.round(10 * gpu.reduce((a, b) => a + b, 0) / gpu.length) / 10 : null,
+    late: Math.round(100 * gaps.filter((g) => g > 25).length / gaps.length),
+    worst: Math.round(Math.max(...gaps)),
+    size: `${s.width} × ${s.height}`, open: Math.round(took),
+  };
+}
+
+// The fullest version that keeps up in both places, at 60 if any does, else at 30.
+function pickOne() {
+  const both = (v) => PLACES.map((p) => log.done[`${v.id}-${p.id}`]).filter((r) => r && !r.no);
+  const best = (ok) => [...VERSIONS].reverse().find((v) => both(v).length === PLACES.length && both(v).every(ok));
+  const at60 = best((r) => r.fps >= 55 && (r.gpu ?? 0) <= 13.5);
+  if (at60) return { v: at60, rate: 60 };
+  const at30 = best((r) => r.fps >= 28 && (r.gpu ?? 0) <= 25);
+  return at30 ? { v: at30, rate: 30 } : null;
+}
+
+async function test() {
+  for (const [i, t] of TESTS.entries()) {
+    if (log.done[t.key]) continue;
+    const before = TESTS.slice(0, i).map((o) => log.done[o.key]);
+    if (before.some((r) => r?.no || r?.fps < HOPELESS)) { log.done[t.key] = { no: 'not tried, after the trouble with a lighter one' }; save(); continue; }
+    if (!kept && t.v.id < 3) { log.done[t.key] = { no: 'not tried: this board cannot store results' }; continue; }
+    // The board may close the page for its own reasons, so once is no verdict.
+    if ((log.tries[t.key] ?? 0) >= 2) { log.done[t.key] = { no: 'the board closed the page here, twice' }; save(); continue; }
+    log.tries[t.key] = (log.tries[t.key] ?? 0) + 1;
+    save();
+    say(`Testing ${i + 1} of ${TESTS.length}`, `About ${Math.max(1, Math.ceil((TESTS.length - i) * 15 / 60))} min left. A screenshot now shows only part of it.`);
+    table();
+    log.done[t.key] = await measure(t);
+    save();
+    table();
+    tell({ Graphics: log.chip });
+    await wait(400);
+  }
+}
+
+// And then it simply runs, for hours if it is left to: that is the memory test.
+// Another cabin every quarter of an hour, because that is when it needs the most.
+async function ride(pick, label) {
+  const past = log.ride;
+  if (past) {
+    const away = Date.now() - past.beat;
+    past.reopened++;
+    past.short = past.beat - past.from < 120000 && away < 60000 ? (past.short ?? 0) + 1 : 0;
+    past.lastGap = `${time(past.beat)}, back after ${away < 120000 ? `${Math.round(away / 1000)} s` : span(away)}`;
+  }
+  log.ride = { began: Date.now(), reopened: 0, low: null, ...past, from: Date.now(), beat: Date.now() };
+  save();
+  const r = log.ride;
+  if (r.short >= 3) { say('Stopped', 'The board closed this page three times within two minutes, so the train is held still. Open the page with a new run number to try again.'); return; }
+  const { view, failed } = await open(pick.v.how + (pick.rate === 30 ? '+r30' : ''), {});
+  if (!view) { say(label, `The train would not start again: ${failed()}`); return; }
+  let n = 0, since = performance.now(), cabins = 0;
+  onDraw = () => { n++; };
+  const CABINS = ['dining', 'heritage', 'oak'];
+  let minute = 0;
+  setInterval(async () => {
+    const now = performance.now(), fps = Math.round(10000 * n / (now - since)) / 10;
+    n = 0; since = now; r.beat = Date.now(); minute++;
+    if (minute > 1 && !document.hidden) r.low = Math.min(r.low ?? 999, fps);
+    if (r.low === fps && minute > 1) r.lowAt = Date.now();
+    save();
+    const why = failed();
+    if (why) { say(label, `The train stopped by itself: ${why}`); return; }
+    const heap = performance.memory ? `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB of page memory` : '';
+    tell({
+      Now: [`${fps} fps`, view.stats()?.gpuMs ? `${view.stats().gpuMs.toFixed(1)} ms` : '', heap].filter(Boolean).join(', '),
+      Running: `${span(Date.now() - r.began)}, until ${time(Date.now())}, ${cabins} cabin changes`,
+      Slowest: r.low === null ? '' : `${r.low} fps over 10 s, at ${time(r.lowAt)}`,
+      Reopened: r.reopened ? `${r.reopened} times, last at ${r.lastGap}` : 'never',
+    });
+    if (minute % 90 === 0) {
+      const seat = await view.fetchCabin(CABINS[cabins++ % 3]);
+      if (seat) view.sit(seat);
+    }
+  }, 10000);
+}
+
+/* ---------- go ---------- */
+const ua = navigator.userAgent, model = /RoomOS;\s*([^)]+)/i.exec(ua)?.[1] ?? 'not a Cisco board';
+tell({
+  Board: model,
+  Browser: /Chrom\w*\/[\d.]+/.exec(ua)?.[0].replace('/', ' ') ?? 'unknown',
+  Hardware: `${navigator.hardwareConcurrency ?? '?'} cores, ${navigator.deviceMemory ?? '?'} GB, screen ${innerWidth} × ${innerHeight} at ${devicePixelRatio}x`,
+  Graphics: log.chip,
+  Run: `${RUN}, begun ${time(log.began)}, page opened ${log.opened === 1 ? 'once' : `${log.opened} times`}`,
+});
+const probe = document.createElement('canvas').getContext('webgl2');
+const timer = Boolean(probe?.getExtension('EXT_disjoint_timer_query_webgl2'));
+probe?.getExtension('WEBGL_lose_context')?.loseContext();
+if (!probe) {
+  say('WebGL is off on this board', 'Turn it on in the device settings, under WebEngine, Features, WebGL. This page tries again every minute.');
+  setTimeout(() => location.reload(), 60000);
+} else {
+  tell({ 'GPU time': timer ? '' : 'this browser does not tell it' });
+  try {
+    train = await borrow();
+    const wanted = VERSIONS.find((v) => String(v.id) === query.get('ride'));
+    if (wanted) {
+      say(`Riding in ${wanted.name}`, 'No test: this version only.');
+      await ride({ v: wanted, rate: 60 }, `Riding in ${wanted.name}`);
+    } else {
+      await test();
+      const pick = pickOne(), head = pick ? `Finished: runs well in ${pick.v.name === 'Full' ? 'full' : pick.v.name}${pick.rate === 30 ? ', at 30 fps' : ''}` : 'Finished: none of them ran well';
+      say(head, 'Ready for a screenshot. It keeps running, so one tomorrow shows how it held up.');
+      table(pick);
+      if (kept) await ride(pick ?? { v: VERSIONS[0], rate: 30 }, head);
+    }
+  } catch (err) {
+    say('The test could not run', String(err?.message ?? err));
+  }
+}
+</script>
+</body>
+</html>
