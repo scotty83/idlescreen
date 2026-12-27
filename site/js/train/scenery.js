@@ -149,7 +149,7 @@ export function hamlet(i) {
 }
 
 // Whether stretch `i` has its hamlet at all. A question of its own, for the islands
-// ask it too: they lie where they hide nobody's front door.
+// ask it too: they lie where they hide next to nobody's front door.
 const HAMLET = 430;
 const settled = (i) => rng((Math.imul(i, 0x27d4eb2f) ^ 0x6e5) >>> 0)() >= 0.25;
 
@@ -215,11 +215,13 @@ function lanes(noise, sprites) {
         if (at) { put(...at.args); x = at.x; }
       }
     } },
-    // Islands, each kind in its turn, so that none is met twice running.
+    // Islands, each kind in its turn, so that one is next to never met twice
+    // running, and none past the end of its own stretch, where it could meet the next.
     { len: 760, reach: 270, fill(x0, r, put, i) {
       let x = x0 + r() * 460;
       const d = 208 + r() * 8, home = Math.floor(x / HAMLET);
-      if (settled(home)) x = (home + 1) * HAMLET + (r() - 0.5) * 30;
+      if (settled(home)) x = (home + 1) * HAMLET + r() * 30;
+      if (x > x0 + 695) return;
       const name = NEAR_ISLES[mod(i, NEAR_ISLES.length)];
       if (r() < 0.25) return;
       if (name === 'beacon' && armsAt(Math.floor(x / ARM)).some((a) => Math.abs(a.x - x) <= 600)) return; // a fjord may have its own
@@ -302,12 +304,12 @@ const MAX_MOVERS = 64;
 const CRAFT = { ship: 15, ferry: 12, trawler: 10, sjark: 6.2, yacht: 13.5, rowboat: 1.9 };
 const FLEET = {
   summer: [
-    { len: 1100, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 1100, speed: 1.3, d: 195, crafts: ['ship', 'ferry'], seed: 11 },
     { len: 900, speed: -2.6, d: 186, crafts: ['trawler', 'yacht'], seed: 23 },
     { len: 430, speed: 0.7, d: 166, crafts: ['rowboat', 'sjark'], seed: 37 },
   ],
   winter: [
-    { len: 1100, speed: 1.3, d: 204, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 1100, speed: 1.3, d: 195, crafts: ['ship', 'ferry'], seed: 11 },
     { len: 900, speed: -2.6, d: 186, crafts: ['trawler'], seed: 23 },
     { len: 640, speed: 0.7, d: 166, crafts: ['sjark'], seed: 37 },
   ],

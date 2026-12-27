@@ -68,7 +68,7 @@ describe('the scenery', () => {
       for (let x = 0; x < 3000; x += 20) s.update(x);
       const early = s.cellsHeld();
       for (const far of [1e6, 4e6, 7e6]) for (let x = far; x < far + 3000; x += 20) s.update(x);
-      expect(s.cellsHeld()).toBeLessThanOrEqual(early + 4);
+      expect(s.cellsHeld()).toBeLessThanOrEqual(early + 8); // a lane may hold one more or less, by where the train stands
       // And the numbers handed to the GPU stay small enough to stay sharp.
       for (let i = 0; i < s.view.cardCount; i++) expect(Math.abs(s.view.cards[i * CARD_FLOATS])).toBeLessThan(6000);
     }, 20000); // GitHub's machine is several times slower than a desk's
@@ -586,9 +586,31 @@ describe('the islands', () => {
     }
     const met = [...near].sort((a, b) => a[0] - b[0]).map(([, name]) => name);
     expect(new Set(met).size).toBe(6);
+    const along = [...near.keys()].sort((a, b) => a - b);
+    for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1]).toBeGreaterThan(60);
     expect(met.length).toBeGreaterThan(40);
     expect(met.filter((name, i) => name === met[i - 1])).toEqual([]);
     expect(new Set(far.values()).size).toBe(3);
+  }, 30000);
+});
+
+describe('an island', () => {
+  it('stays until the whole of it is out of the window', () => {
+    const s = createScenery('norway', buildNoise(), false), islands = new Map(), kinds = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef'].map((k) => ATLAS.norway[k]);
+    const here = (x) => {
+      s.update(x);
+      return Array.from({ length: s.view.cardCount }, (_, i) => s.view.cards.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS))
+        .filter((c) => c[10] === 0 && c[2] < 300 && kinds.some((k) => Math.abs(k[1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - k[0]) < 1e-5))
+        .map((c) => ({ at: Math.round(c[0] + s.view.base), d: c[2], wide: c[8] }));
+    };
+    let last = [];
+    for (let x = 700000; x < 1000000; x += 40) {
+      const now = here(x), kept = new Set(now.map((c) => c.at));
+      for (const c of last) if (!kept.has(c.at)) islands.set(c.at, x - c.at - c.d * 0.53 - c.wide / 2);
+      last = now;
+    }
+    expect(islands.size).toBeGreaterThan(100);
+    for (const [at, clear] of islands) expect(clear, `the island at ${at}`).toBeGreaterThan(-1);
   }, 30000);
 });
 
