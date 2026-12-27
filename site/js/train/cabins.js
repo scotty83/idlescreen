@@ -120,7 +120,8 @@ export async function loadCabin(id, picture, big, on) {
   steam.className = 'trainwin__steam';
   steam.append(...[0, 1, 2].map(() => Object.assign(new Image(), { src: 'assets/train/steam.webp', alt: '' })));
   steam.style.left = `${cup[0] / W * 100}%`; steam.style.top = `${cup[1] / H * 100}%`;
-  const seen = () => { steam.style.opacity = String(0.2 + 0.5 * level.table); }; // by the lamp beside it
+  let dusk = 0; // seen by daylight, or by the lamp beside it
+  const seen = () => { steam.style.opacity = String(0.05 + 0.5 * (1 - dusk) + 0.65 * level.table * dusk); };
   seen();
 
   let cast;
@@ -162,6 +163,7 @@ export async function loadCabin(id, picture, big, on) {
     // for the browser to lay over every frame, on the same GPU as the view:
     // never one that cannot be seen.
     dim(dark) {
+      dusk = dark; seen();
       night.c.style.opacity = String(dark);
       night.c.style.visibility = dark === 0 ? 'hidden' : '';
       day.c.style.visibility = dark === 1 ? 'hidden' : '';
