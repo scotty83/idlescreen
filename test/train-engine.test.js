@@ -413,7 +413,7 @@ describe('the cabin', () => {
     for (let j = 60; j < table.length; j++) table[j].forEach((b, k) => expect(Math.abs(b - table[j - 1][k])).toBeLessThan(0.25));
     // Behind a mountain there is none, and a view that stands still knows it at once.
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    for (const [from, lit] of [[76787, false], [76910, false], [15888, true]]) {
+    for (const [from, lit] of [[45600, false], [45700, false], [15888, true]]) {
       const held = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'night', from });
       expect(beams(held).some((b) => b > 0.5), `at ${from}`).toBe(lit);
       held.stop();
@@ -421,7 +421,7 @@ describe('the cabin', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const midday = { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 };
     // So does one on the move that night comes to there.
-    const late = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'real', loc: midday, from: 76787 });
+    const late = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'real', loc: midday, from: 45600 });
     beat(2e6); beat(2e6 + 16); late.setLight('night'); beat(2e6 + 32); beat(2e6 + 48);
     expect(Math.max(...beams(late))).toBeLessThan(0.1);
     late.stop();

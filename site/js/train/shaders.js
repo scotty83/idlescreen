@@ -55,6 +55,7 @@ vec3 oct(int i, vec2 p) {
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 const TERRAIN = `
 uniform vec4 uArm[7]; // the fjords: middle, half-width at the shore, length, turn
+uniform float uCell; // how far into its own stretch the train is: the middle one is there
 // The slope's slow parts, for the land's fragments to finish: the first three
 // octaves as read, the slope without its ridges, and what the ridges weigh.
 vec3 gOct[3]; vec2 gLow, gRise; float gWeigh, gWall;
@@ -64,7 +65,7 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float a = p.y - 320.0 - 150.0 * s.x - 60.0 * b.x;
   vec2 da = vec2(0.0, 1.0) - 150.0 * s.yz - 60.0 * b.yz;
   float e = 1e9, clear = 1.0; vec2 de = vec2(0.0), dclear = vec2(0.0); // how far outside the nearest fjord, and how clear of them all
-  int mid = clamp(int(floor((p.x - uArm[3].x) / 2000.0 + 0.5)) + 3, 1, 5);
+  int mid = clamp(int(floor((p.x + uCell) / 2000.0)) + 3, 1, 5);
   for (int i = mid - 1; i <= mid + 1; i++) {
     vec4 m = uArm[i];
     float at = p.y / 1100.0 + m.w, off = p.x - m.x - 0.10 * p.y * sin(at), bank = off < 0.0 ? -1.0 : 1.0;
@@ -295,38 +296,53 @@ void main() {
   c = mix(c, vec3(0.80, 0.86, 0.96) * (0.95 + 0.10 * fine + 0.06 * broad) * mix(vec3(0.70, 0.80, 0.97), vec3(1.04, 1.03, 1.0), smoothstep(-0.22, 0.20, texture(uNoise, vec2(vP.x / 420.0 + uDrift, vP.y / 90.0)).x + 0.35 * fine)), uSnow);
   float shade = 0.80 + 0.40 * smoothstep(-0.20, 0.20, shadow);
   c *= uAmb + uSun * (0.24 + 0.36 * uDir.y) * shade;
+  c = mix(c, vec3(0.79, 0.85, 0.95) * (uAmb + uSun * 0.46), uSnow * (1.0 - smoothstep(34.0, 41.0, d))); // the bank's own snow, or it shows as pale lines between its rows
   o = vec4(air(c, d, 60.0), 1.0);
 }`,
 };
 
 // The floor of the woods, where the line runs through them.
+const FLOOR = 'vec3(1.25, 1.20, 1.10)'; // its pictures were taken in a dimmer light
 export const WOODS = {
   vert: `${HEAD}${PLACE}
-layout(location=0) in vec4 aAt; layout(location=1) in vec2 aSlope; // x, height, distance, how wooded
+layout(location=0) in vec4 aAt; layout(location=1) in vec3 aMore; // x, height, distance, how shaded by the trees; its slope, and what grows there
 uniform float uShift;
-out vec4 vP; out vec2 vSlope;
-void main() { float x = aAt.x + uShift; vP = vec4(x, aAt.z, aAt.y, aAt.w); vSlope = aSlope; gl_Position = place(x, aAt.y, aAt.z); }`,
+out vec4 vP; out vec3 vMore;
+void main() { float x = aAt.x + uShift; vP = vec4(x, aAt.z, aAt.y, aAt.w); vMore = aMore; gl_Position = place(x, aAt.y, aAt.z); }`,
   frag: `${HEAD}${NOISE}${AIR}
-in vec4 vP; in vec2 vSlope; out vec4 o;
-uniform vec2 uGrain;
+in vec4 vP; in vec3 vMore; out vec4 o;
+uniform sampler2D uBerry, uHeath; uniform float uFloor; // how far along, in their tiles
 void main() {
   float d = vP.y, y = vP.z;
   float fine = oct(8, vP.xy).x;
   if (y < 0.1 + 1.4 * fine) discard; // the water's edge, never quite straight
-  float broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
-  // Scrub and litter underfoot, drawn out in depth or the low angle would average it away.
-  // Read across the pattern's own grain, which would otherwise show as rows.
-  vec2 at = vec2(vP.x / 290.0 + uGrain.y, d / 240.0);
-  float tuft = texture(uNoise, vec2(at.x + 0.5 * at.y + 0.3, 0.5 * at.y - at.x)).x;
-  float blade = texture(uNoise, vec2(13.0 * at.x + 4.0 * at.y, 5.0 * at.y - 9.0 * at.x) + 0.05 * vec2(tuft, fine)).x * (1.0 - smoothstep(45.0, 85.0, d));
-  vec3 moss = mix(vec3(0.17, 0.225, 0.09), vec3(0.32, 0.385, 0.155), clamp(0.5 + 0.6 * fine + 0.5 * broad + 0.55 * tuft + 0.42 * blade, 0.0, 1.0));
-  vec3 c = mix(moss, vec3(0.31, 0.225, 0.135), 0.55 * smoothstep(0.02, 0.30, broad - 0.4 * fine + 0.35 * tuft)); // needles on the ground
-  c = mix(c, vec3(0.30, 0.38, 0.14), 1.0 - smoothstep(40.0, 52.0, d + 14.0 * fine)); // grass where the light gets in
+  float broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x, patch_ = vMore.z + 0.30 * fine;
+  // Bilberry and moss, or heather and stones: two patches of it, each a picture
+  // taken from as low down as it is seen from here, so that what grows in it
+  // stands up. Which of them it is goes by the lie of the land, and the taller
+  // plant wins where they meet. In alpha is how high it reaches, 1 at 0.8 m.
+  vec2 at = vec2(vP.x / 24.0 + uFloor, -d / 38.83);
+  vec4 berry = texture(uBerry, at), heath = texture(uHeath, at + vec2(0.37, 0.21));
+  float k = smoothstep(-0.10, 0.10, 0.8 * broad + 1.1 * patch_ + 0.6 * (heath.a - berry.a) - 0.04);
+  vec4 grown = mix(berry, heath, k);
+  vec3 c = grown.rgb * ${FLOOR} * (1.0 + 0.30 * fine + 0.25 * broad);
+  // Drier here, damper there, and pale with reindeer moss on the poorest ground.
+  c *= mix(vec3(0.84, 0.95, 0.92), vec3(1.06, 1.00, 0.88), smoothstep(-0.25, 0.25, patch_ + 0.4 * broad));
+  c = mix(c, vec3(0.62, 0.62, 0.46) * (0.35 + 1.9 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)) + 0.4 * fine), 0.40 * smoothstep(0.12, 0.42, patch_ - 0.35 * broad) * (1.0 - smoothstep(0.10, 0.55, grown.a)));
+  // Under the trees it is darker, and brown with their needles; the light comes in from the line.
+  float under = vP.w * smoothstep(-0.30, 0.25, shadow + 0.5 * fine) * smoothstep(42.0, 64.0, d);
+  c = mix(c, dot(c, vec3(0.35, 0.45, 0.20)) * vec3(1.18, 0.92, 0.54), 0.42 * under) * (1.0 - 0.30 * under);
   c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.4 * fine), c, smoothstep(0.4, 1.6, y + 2.0 * fine));
-  c = mix(c, vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.10 * tuft), uSnow * smoothstep(0.2, 0.9, y + fine));
-  vec3 n = normalize(vec3(-vSlope.x, 1.0, vSlope.y));
+  if (uSnow > 0.5) { // only the tallest show through, and the rest is a swell in it
+    float low = texture(uBerry, at, 3.0).a, next = texture(uBerry, at + vec2(0.0, 0.012), 3.0).a; // not from dFdy, which shows as stairs
+    vec3 lies = vec3(0.78, 0.84, 0.95) * (0.93 + 0.14 * fine + 0.08 * broad + 0.55 * (low - next));
+    c = mix(vec3(dot(c, vec3(0.35, 0.45, 0.20))) * vec3(1.02, 0.95, 0.88), c, 0.35); // and withered
+    c = mix(c, lies, (1.0 - 0.62 * smoothstep(0.46, 0.76, grown.a + 0.20 * fine + 0.35 * patch_)) * smoothstep(0.2, 0.9, y + fine));
+  }
+  vec3 n = normalize(vec3(-vMore.x, 1.0, vMore.y));
   float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
-  c *= (uAmb * 0.92 + uSun * 0.52 * lit * shade) * (1.0 + (0.20 - 0.10 * uSnow) * blade);
+  vec3 lamp = uAmb * 0.92 + uSun * 0.52 * lit * shade;
+  c *= mix(uAmb + uSun * 0.46, lamp, max(1.0 - uSnow, smoothstep(38.0, 58.0, d + 14.0 * fine))); // snow by the line is as light as the bank it runs on from
   o = vec4(air(c, d, 60.0), 1.0);
 }`,
 };
@@ -433,7 +449,8 @@ void main() {
   vec3 p = vec3(t.x * aAt.x - t.y * aAt.z, aAt.y, t.y * aAt.x + t.x * aAt.z) * tall;
   vN = vec3(t.x * aNormal.x - t.y * aNormal.z, aNormal.y, t.y * aNormal.x + t.x * aNormal.z);
   float beat = uWind * floor(1000.0 + 200.0 * aTurn.w) * 0.001 + aTurn.w * 9.0;
-  p.x += aMore.w * tall * 0.006 * (sin(beat) + 0.5 * sin(beat * 2.7 + aAt.z * 14.0)) ;
+  if (aMore.w < 0.0) p.y += aAt.x * tall * aTurn.w; // stones and dead wood lie as the ground slopes, and no wind moves them
+  else p.x += aMore.w * tall * 0.006 * (sin(beat) + 0.5 * sin(beat * 2.7 + aAt.z * 14.0)) ;
   p.xy += aMore.z * tall * 0.0014 * vec2(sin(beat * 4.1 + aAt.x * 60.0), sin(beat * 3.7 + aAt.y * 70.0));
   vUv = aUv; vM = aMore; vTone = aTurn.zw;
   vP = vec3(aStand.x + uShift + p.x, aStand.y + p.y, aStand.z - p.z);
@@ -448,7 +465,7 @@ void main() {
   float a = 1.0;
   if (vM.z > 0.5) {
     // Small sizes average a leaf with the gap beside it: give the leaf back.
-    vec2 fine = vUv * vec2(1024.0, 512.0);
+    vec2 fine = vUv * vec2(1024.0, 768.0);
     float level = 0.5 * log2(max(max(dot(dFdx(fine), dFdx(fine)), dot(dFdy(fine), dFdy(fine))), 1.0));
     a = t.a * (1.0 + 0.24 * level);
     a = clamp((a - 0.45) / max(fwidth(a), 0.12) + 0.5, 0.0, 1.0);
@@ -619,17 +636,20 @@ void main() {
 };
 
 // Trackside grass: one picture repeated along the line.
+const COLUMNS = 56;
+export const STRIP_CORNERS = 2 * COLUMNS + 2;
 export const STRIPS = {
   vert: `${HEAD}${PLACE}
-layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aMore; layout(location=3) in vec4 aTint;
-uniform float uShift;
+uniform float uShift; uniform sampler2D uNoise;
 out vec2 vUv; out vec3 vM; flat out vec4 vT;
-void main() {
-  float x = mix(aAt.x, aAt.y, aCorner.x), y = aAt.w + aCorner.y * aMore.x;
-  vUv = vec2(aMore.y + (x - aAt.x) * aMore.z, 1.0 - aCorner.y);
-  vM = vec3(aAt.z, mix(0.62, 1.0, aCorner.y), y);
-  vT = vec4(aTint.rgb, aMore.w);
+void main() { // a ribbon of columns, taller here and shorter there: level, its top would be a ruled line
+  vec2 corner = vec2(float(gl_VertexID >> 1) / ${COLUMNS}.0, gl_VertexID & 1);
+  float x = mix(aAt.x, aAt.y, corner.x), tall = textureLod(uNoise, vec2(4.0 * aMore.w + (x - aAt.x) / 400.0, 0.21), 0.0).x + 0.8 * textureLod(uNoise, vec2(aMore.w + (x - aAt.x) / 1600.0, 0.67), 0.0).x;
+  float y = aAt.w - 0.3 + corner.y * (0.3 + aMore.x * clamp(0.92 + 0.95 * tall, 0.64, 1.38)); // its foot below the ground, or it would show over a low row before it
+  vUv = vec2(aMore.y + (x - aAt.x) * aMore.z, 0.985 - 0.98 * corner.y); // short of its edges, where it would wrap round
+  vM = vec3(aAt.z, mix(0.62, 1.0, corner.y), y);
+  vT = aTint;
   gl_Position = place(x + uShift, y, aAt.z);
 }`,
   frag: `${HEAD}${AIR}

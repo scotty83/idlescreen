@@ -8,10 +8,10 @@
 
 import { rng } from './noise.js';
 
-export const TREE_FLOATS = 12; // position 3 | normal 3 | u, v | shade, snow, foliage?, sway
+export const TREE_FLOATS = 12; // position 3 | normal 3 | u, v | shade, snow, foliage?, sway (-1 for what lies on the ground: it leans with it instead)
 const TAU = Math.PI * 2;
-// Cells of foliage.webp, four across and two down.
-const CELL = { bough: 0, needles: 1, birch: 2, broad: 3, twigs: 4, birchBark: 5, bark: 6, pineBark: 7 };
+// Cells of foliage.webp, four across and three down.
+const CELL = { bough: 0, needles: 1, birch: 2, broad: 3, twigs: 4, birchBark: 5, bark: 6, pineBark: 7, stone: 8, fern: 9, cut: 10, dead: 11 };
 
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -19,7 +19,7 @@ const unit = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / 
 
 function mesh() {
   const at = [], index = [];
-  const uv = (cell, u, v) => [(cell % 4 + 0.02 + 0.96 * u) / 4, (Math.floor(cell / 4) + 0.02 + 0.96 * v) / 2];
+  const uv = (cell, u, v) => [(cell % 4 + 0.02 + 0.96 * u) / 4, (Math.floor(cell / 4) + 0.02 + 0.96 * v) / 3];
   function point(p, n, cell, u, v, shade, snow, leaf) {
     at.push(...p, ...n, ...uv(cell, u, v), shade, snow, leaf, Math.max(0, p[1]) ** 2);
     return at.length / TREE_FLOATS - 1;
@@ -49,7 +49,7 @@ function mesh() {
     });
     quad(a, b, d, e);
   }
-  return { point, quad, limb, sheet, done: () => ({ at: new Float32Array(at), index: new Uint32Array(index) }) };
+  return { point, quad, limb, sheet, done: (lies) => { if (lies) for (let i = 11; i < at.length; i += TREE_FLOATS) at[i] = -1; return { at: new Float32Array(at), index: new Uint32Array(index) }; } };
 }
 
 const heading = (a, y = 0) => [Math.cos(a), y, Math.sin(a)];
@@ -166,6 +166,103 @@ function leafy(seed, { bark, leaf, bare = false, forks, limbs, clear, spread, si
   return m.done();
 }
 
+// ---- what lies about on the floor of the woods ----
+
+// A boulder the ice left: a rounded block, cut by a few planes, sunk in the ground
+// and no narrower down there, since the ground falls away before it. Its picture is
+// moss at the top and damp stone at the foot: `bare` is how little moss it has.
+function boulder(seed, bare, [wide, deep], UP = 9, ROUND = 14) {
+  const r = rng(seed), m = mesh(), SHARP = 9;
+  const planes = Array.from({ length: 15 }, () => {
+    const y = r() * 2 - 1, a = r() * TAU, k = Math.sqrt(1 - y * y);
+    return { n: [k * Math.cos(a), y, k * Math.sin(a)], far: 0.80 + 0.32 * r() };
+  });
+  let below = null;
+  for (let i = UP; i >= 0; i--) { // from the top down
+    const row = [], tip = Math.PI * i / UP;
+    for (let j = 0; j <= ROUND; j++) {
+      const a = TAU * (j % ROUND) / ROUND, dir = [Math.sin(tip) * Math.cos(a), -Math.cos(tip), Math.sin(tip) * Math.sin(a)];
+      let sum = 0, n = [0, 0, 0];
+      for (const p of planes) {
+        const q = (dir[0] * p.n[0] + dir[1] * p.n[1] + dir[2] * p.n[2]) / p.far;
+        if (q > 0) { sum += q ** SHARP; n = add(n, p.n, q ** (SHARP - 1) / p.far); }
+      }
+      const out = sum ** (-1 / SHARP), at = [dir[0] * out * wide, 0.32 + dir[1] * out * 0.68, dir[2] * out * deep], under = dir[1] < -0.05;
+      if (under) { const foot = below[j].foot, down = -dir[1]; at[0] = foot[0] * (1 + 0.12 * down); at[2] = foot[2] * (1 + 0.12 * down); at[1] = foot[1] - 0.9 * down; n[1] = 0; }
+      n = unit([n[0] / wide, n[1] / 0.68, n[2] / deep]);
+      const p = m.point(at, n, CELL.stone, 1 - Math.abs(1 - 2 * j / ROUND), Math.min(1, Math.max(0, 0.66 + bare - 0.40 * n[1] - 0.26 * at[1])), 0.42 + 0.50 * Math.min(1, Math.max(0, (at[1] + 0.1) / 0.6)), Math.max(0, n[1]), 0);
+      row.push(Object.assign([p], { foot: under ? below[j].foot : at }));
+    }
+    if (below) for (let j = 0; j < ROUND; j++) m.quad(row[j][0], below[j][0], row[j + 1][0], below[j + 1][0]);
+    below = row;
+  }
+  return m.done(true);
+}
+// What is left of a felled tree, as high as it is wide.
+function stump(seed, winter) {
+  const r = rng(seed), m = mesh();
+  m.limb([[[0, -0.15, 0], 0.78], [[0, 0.12, 0], 0.56], [[0, 0.5, 0], 0.48], [[0.02, 1, 0], 0.46]], CELL.bark, 9);
+  const top = Array.from({ length: 10 }, (_, k) => {
+    const a = k / 9 * TAU, x = Math.cos(a) * 0.46, z = Math.sin(a) * 0.46;
+    return m.point([0.02 + x, 1 + 0.06 * Math.sin(a + 1), z], [0, 1, 0], CELL.cut, 0.5 + x, 0.5 + z, 0.95, 1, 0);
+  });
+  const mid = m.point([0.02, 1.01, 0], [0, 1, 0], CELL.cut, 0.5, 0.5, 0.95, 1, 0);
+  for (let k = 0; k < 9; k++) m.quad(mid, top[k], mid, top[k + 1]);
+  if (winter) { // a cap of snow
+    let before = null;
+    for (const [y, wide] of [[0.80, 0.50], [0.98, 0.55], [1.12, 0.48], [1.20, 0.30], [1.23, 0.01]]) {
+      const row = Array.from({ length: 10 }, (_, k) => { const a = k / 9 * TAU, out = heading(a); return m.point([out[0] * wide, y, out[2] * wide], unit([out[0], 0.3 + (y - 0.9) * 2, out[2]]), CELL.cut, 0.5, 0.5, 1, 1, 0); });
+      if (before) for (let k = 0; k < 9; k++) m.quad(before[k], before[k + 1], row[k], row[k + 1]);
+      before = row;
+    }
+  }
+  for (let k = 0; k < 4; k++) { // the roots run out
+    const a = k * TAU / 4 + r(), out = heading(a);
+    m.limb([[add([0, 0.24, 0], out, 0.35), 0.20], [add([0, 0.02, 0], out, 0.70), 0.12], [add([0, -0.14, 0], out, 0.95), 0.05]], CELL.bark, 4);
+  }
+  return m.done(true);
+}
+// A tree that came down long ago, one unit from end to end, with moss along its back.
+function log(seed) {
+  const r = rng(seed), m = mesh(), at = (t) => [t - 0.5, 0.032 + 0.006 * Math.sin(t * 5 + seed), 0.02 * Math.sin(t * 3)];
+  m.limb([0, 0.25, 0.5, 0.75, 1].map((t) => [at(t), 0.036 * (1 - 0.45 * t)]), CELL.bark, 7);
+  const end = Array.from({ length: 8 }, (_, k) => {
+    const a = k / 7 * TAU, y = Math.cos(a) * 0.036, z = Math.sin(a) * 0.036, p = at(0);
+    return m.point([p[0], p[1] + y, p[2] + z], [-1, 0, 0], CELL.cut, 0.5 + y * 12, 0.5 + z * 12, 0.85, 0, 0);
+  });
+  for (let k = 1; k < 6; k++) m.quad(end[0], end[k], end[0], end[k + 1]);
+  for (let k = 0; k < 7; k++) { // the stubs of its branches
+    const t = 0.3 + 0.65 * r(), a = r() * Math.PI, p = at(t), long = 0.05 + 0.07 * r();
+    m.limb([[p, 0.007], [add(p, [0.35, Math.sin(a), Math.cos(a)], long), 0.003]], CELL.dead, 3);
+  }
+  return m.done(true);
+}
+// A dead tree still standing: silver, its top gone.
+function snag(seed) {
+  const r = rng(seed), m = mesh(), trunk = (h) => [0.03 * h + 0.012 * Math.sin(h * 6), h, 0.012 * Math.cos(h * 5)];
+  m.limb([[trunk(-0.04), 0.045], [trunk(0.3), 0.034], [trunk(0.7), 0.026], [trunk(1), 0.012]], CELL.dead, 6);
+  for (let k = 0; k < 11; k++) {
+    const h = 0.28 + 0.66 * r(), a = k * 2.4 + r(), p = trunk(h), long = 0.07 + 0.17 * r() * (1.2 - h);
+    m.limb([[p, 0.009], [add(add(p, heading(a), long), [0, 0.3, 0], long * (r() - 0.6)), 0.003]], CELL.dead, 3);
+  }
+  return m.done();
+}
+// Fern: fronds rising from one root and arching over.
+function fern(seed) {
+  const r = rng(seed), m = mesh();
+  for (let k = 0; k < 9; k++) {
+    const a = k * 2.4 + r() * 0.5, out = heading(a), side = heading(a + Math.PI / 2), long = 1.0 + 0.45 * r(), half = 0.26 * long;
+    let before = null;
+    for (const t of [0, 0.4, 0.75, 1]) {
+      const p = add([0, long * (1.25 * t - 0.72 * t * t), 0], out, long * 0.95 * t);
+      const row = [-1, 0, 1].map((s) => m.point(add(add(p, side, s * half), [0, -1, 0], Math.abs(s) * half * 0.35), unit([out[0] * 0.4 + side[0] * s * 0.3, 0.8, out[2] * 0.4 + side[2] * s * 0.3]), CELL.fern, t, 0.5 + s * 0.49, 0.62 + 0.36 * t, 0.5, 1));
+      if (before) for (let s = 0; s < 2; s++) m.quad(before[s], row[s], before[s + 1], row[s + 1]);
+      before = row;
+    }
+  }
+  return m.done();
+}
+
 // Every tree the scenery can ask for. The near bank's are grown in full; those
 // across the water are the same trees with fewer, larger parts.
 const BIRCH = { bark: CELL.birchBark, leaf: CELL.birch, spread: 0.62, clear: 0.26, droop: 0.10 };
@@ -175,6 +272,12 @@ const FAR = { ...BIRCH, forks: 2, limbs: 9, size: 0.056, sheets: 2, thick: 0.013
 const BUSH = { bark: CELL.bark, leaf: CELL.broad, spread: 1.5, clear: 0.03, forks: 1, limbs: 6, size: 0.17, sheets: 3, stems: 4, thick: 0.014, dim: 0.72 };
 const SCRUB = { ...BUSH, leaf: CELL.birch, forks: 1, limbs: 4, stems: 6, spread: 1.5, size: 0.115, sheets: 3, trim: 0.004, dim: 0.86, uneven: 0.6 };
 const CONIFER = { whorls: 15, boughs: 7 };
+
+// Darker toward the foot, where it stands in its own shade: a shadow that costs nothing.
+const rooted = (model) => {
+  for (let i = 0; i < model.at.length; i += TREE_FLOATS) model.at[i + 8] *= 0.45 + 0.55 * Math.min(1, Math.max(0, model.at[i + 1] / 0.55));
+  return model;
+};
 
 export function growTrees(winter = false) {
   const near = winter ? NEAR_BARE : NEAR, far = winter ? { ...FAR, bare: true, forks: 2, size: 0.10, sheets: 1, trim: 0 } : FAR;
@@ -191,6 +294,10 @@ export function growTrees(winter = false) {
     // Between the two: spruce in the woods on our own side, forty to eighty metres off.
     ...Object.fromEntries([0.21, 0.27, 0.24].map((wide, i) => [`near-mid${i + 1}`, spruce(31 + i, { whorls: 25, boughs: 9, wide, broad: 0.36 })])),
     // The undergrowth of the woods, too small for more to show.
-    nearshrub: leafy(46, winter ? { ...BUSH, bare: true, sheets: 1, size: 0.2, trim: 0.02 } : { ...BUSH, limbs: 4, sheets: 2, size: 0.19, trim: 0.02 }),
+    nearrock1: boulder(61, 0, [0.90, 0.80]), nearrock2: boulder(62, 0.16, [1.10, 0.90]), nearrock3: boulder(69, 0.06, [0.75, 0.80]),
+    nearstone1: rooted(boulder(73, 0.02, [0.95, 0.75], 6, 9)), nearstone2: rooted(boulder(78, 0.12, [0.75, 0.85], 6, 9)), // what broke off them
+    nearstump: rooted(stump(64, winter)), nearlog: log(65), nearsnag: snag(66), nearfern: fern(67),
+    nearshrub: rooted(leafy(46, winter ? { ...BUSH, bare: true, sheets: 1, size: 0.2, trim: 0.02 } : { ...BUSH, limbs: 4, sheets: 2, size: 0.19, trim: 0.02 })),
+    nearbrush: rooted(leafy(48, winter ? { ...BUSH, bare: true, sheets: 1, stems: 3, limbs: 3, size: 0.24, trim: 0.02 } : { ...BUSH, stems: 3, limbs: 3, sheets: 2, size: 0.24, trim: 0.02 })), // the same with less to it, for the brow
   };
 }

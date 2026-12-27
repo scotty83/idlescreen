@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
-import { createScenery, hamlet, wood, wooded, woodHeight, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
+import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
@@ -101,16 +101,17 @@ describe('the scenery', () => {
     });
   }
 
-  it('opens a fjord every couple of kilometres, deep water with high walls, and climbs to look down on it', () => {
+  it('opens a fjord every few kilometres, deep water with high walls, and climbs to look down on it', () => {
     const noise = buildNoise();
     for (let i = -20; i < 20; i++) {
       const a = arm(i);
+      expect(arm(i + 1).x - a.x).toBeGreaterThan(1100);
+      if (a.none) continue;
       for (const d of [900, 1500]) {
         expect(landHeight(noise, armMiddle(a, d), d)).toBeLessThan(0);
         expect(Math.max(...[-1, 1].map((s) => landHeight(noise, armMiddle(a, d) + s * (a.wide + 450), d)))).toBeGreaterThan(60);
       }
-      expect(arm(i + 1).x - a.x).toBeGreaterThan(1100);
-      expect(lift(a.x)).toBeGreaterThan(17);
+      expect(lift(a.x)).toBeGreaterThanOrEqual(a.rise - 1e-9);
     }
     // The climb itself is too gradual to feel.
     for (let x = 0; x < 20 * ARM; x += 50) expect(Math.abs(lift(x + 50) - lift(x))).toBeLessThan(3);
@@ -318,8 +319,65 @@ describe('winter in Norway', () => {
   it('draws every tree and house of the summer in its winter form, in the same place', () => {
     const noise = buildNoise(), [a, b] = [false, true].map((w) => createScenery('norway', noise, w));
     a.update(50000); b.update(50000);
-    expect(b.view.cardCount).toBe(a.view.cardCount);
-    for (let i = 0; i < a.view.cardCount; i++) expect(b.view.cards[i * CARD_FLOATS + 2]).toBe(a.view.cards[i * CARD_FLOATS + 2]);
+    // Well inside the glass: at its edges a bare birch, being narrower, comes in a little later.
+    const [summer, white] = [a, b].map(({ view }) => Array.from({ length: view.cardCount }, (_, i) => view.cards.subarray(i * CARD_FLOATS, (i + 1) * CARD_FLOATS)).filter((c) => c[10] === 0 && Math.abs(c[0]) < c[2] * 0.4).map((c) => c[2]));
+    expect(summer.length).toBeGreaterThan(80);
+    expect(white).toEqual(summer);
+  });
+});
+
+describe('what comes by', () => {
+  // Every so many minutes the same again is what this is here to keep away.
+  it('keeps no beat: fjords of three sizes, one in five missing but never two together, and a grand one often enough', () => {
+    const all = Array.from({ length: 1200 }, (_, i) => arm(i - 600)), there = all.filter((a) => !a.none);
+    expect(there.length / all.length).toBeGreaterThan(0.72); expect(there.length / all.length).toBeLessThan(0.84);
+    all.forEach((a, i) => { if (a.none) expect(all[i + 1]?.none).toBeFalsy(); });
+    for (const [least, most] of [[0, 180], [180, 330], [330, 999]]) {
+      const share = there.filter((a) => a.wide >= least && a.wide < most).length / there.length;
+      expect(share).toBeGreaterThan(0.18); expect(share).toBeLessThan(0.55);
+    }
+    const grand = there.filter((a) => a.wide > 330);
+    for (let i = 1; i < grand.length; i++) expect((grand[i].x - grand[i - 1].x) / 6.5 / 60).toBeLessThan(45);
+    const apart = there.slice(1).map((a, i) => (a.x - there[i].x) / 6.5 / 60).sort((a, b) => a - b); // minutes
+    expect(apart[Math.floor(apart.length * 0.9)] - apart[Math.floor(apart.length * 0.1)]).toBeGreaterThan(4);
+    expect(apart.at(-1)).toBeLessThan(14);
+  });
+
+  // The shader finds the three that matter by counting from the middle one.
+  it('leaves no mark on the land where a fjord is missing', () => {
+    const noise = buildNoise(), gone = Array.from({ length: 200 }, (_, i) => arm(i)).filter((a) => a.none);
+    expect(gone.length).toBeGreaterThan(30);
+    for (const { x } of gone) {
+      expect(lift(x)).toBeLessThan(2);
+      // Shore all the way past, and no crease in it.
+      for (const d of [700, 1500, 3000]) for (let o = -300; o <= 300; o += 60) {
+        const h = (e) => landHeight(noise, x + o + e, d);
+        expect(h(0), `${x + o}, ${d} m out`).toBeGreaterThan(0);
+        expect(Math.abs((h(4) - h(1)) - (h(-1) - h(-4))) / 3).toBeLessThan(1.5);
+      }
+    }
+  });
+
+  it('draws islands and cabins in an order of chance, none twice running', () => {
+    for (const list of [['a', 'b', 'c', 'd', 'e', 'f', null, null, null], ['a', 'b', 'c', 'd'], ['a', 'b', 'c', null]]) {
+      const kinds = list.filter(Boolean), met = Array.from({ length: 900 }, (_, i) => turns(list, i - 450, 77)).filter(Boolean);
+      expect(met.length / 900).toBeCloseTo(kinds.length / list.length, 1);
+      for (const k of kinds) expect(met.filter((m) => m === k).length / met.length).toBeCloseTo(1 / kinds.length, 1);
+      met.forEach((k, i) => { expect(met[i + 1]).not.toBe(k); if (kinds.length > 5) expect(met[i + 2]).not.toBe(k); });
+      expect(new Set(kinds.map((_, i) => met.slice(i * kinds.length, (i + 1) * kinds.length).join())).size).toBeGreaterThan(1);
+    }
+  });
+
+  it('is settled country in places and wild in others, and churches are rare', () => {
+    const there = Array.from({ length: 3000 }, (_, i) => settled(i)), share = there.filter(Boolean).length / 3000;
+    expect(share).toBeGreaterThan(0.25); expect(share).toBeLessThan(0.45);
+    const blocks = Array.from({ length: 300 }, (_, k) => there.slice(k * 10, k * 10 + 10).filter(Boolean).length);
+    expect(blocks.filter((n) => n <= 1).length).toBeGreaterThan(20); // four kilometres with a house or two at most
+    expect(blocks.filter((n) => n >= 5).length).toBeGreaterThan(40);
+    let alone = 0, row = 0; // never a quarter of an hour without a house, nor a third hamlet right after two
+    for (const home of there) { alone = home ? 0 : alone + 1; row = home ? row + 1 : 0; expect(alone).toBeLessThan(14); expect(row).toBeLessThan(3); }
+    const holy = there.filter((home, i) => home && hamlet(i).some((n) => /church/.test(n))).length;
+    expect(holy).toBeGreaterThan(40); expect(holy / (share * 3000)).toBeLessThan(0.3);
   });
 });
 
@@ -327,7 +385,8 @@ describe('the land behind a fjord', () => {
   it('closes without a fold where its two sides meet', () => {
     const noise = buildNoise();
     let seen = 0;
-    for (let i = 0; i < 40; i++) for (const past of [1.05, 1.2, 1.4]) {
+    for (let i = 0; i < 60; i++) for (const past of [1.05, 1.2, 1.4]) {
+      if (arm(i).none) continue;
       const a = arm(i), d = a.long * past, x = armMiddle(a, d), h = (o) => landHeight(noise, x + o, d);
       if (d > 9000) continue;
       seen++;
@@ -343,7 +402,7 @@ describe('buildings', () => {
     const met = new Set();
     for (let i = -300; i < 300; i++) {
       const pair = [...hamlet(i), ...hamlet(i + 1)];
-      expect(hamlet(i).length).toBeGreaterThanOrEqual(2);
+      expect(hamlet(i).length).toBeGreaterThanOrEqual(1);
       expect(hamlet(i).some((n) => ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'].includes(n))).toBe(true);
       expect(new Set(pair).size).toBe(pair.length);
       pair.forEach((name) => met.add(name));
@@ -540,8 +599,8 @@ describe('the 3D trees', () => {
       expect(index.reduce((a, b) => Math.max(a, b), 0), name).toBeLessThan(n);
       let top = 0;
       for (let i = 1; i < at.length; i += TREE_FLOATS) top = Math.max(top, at[i]);
-      expect(top, name).toBeGreaterThan(0.8);
-      expect(top, name).toBeLessThan(1.35);
+      expect(top, name).toBeGreaterThan(name === 'nearlog' ? 0.1 : 0.7); // which lies on its side
+      expect(top, name).toBeLessThan(1.5); // a stump has its cap of snow
     }
   });
 
@@ -601,7 +660,7 @@ describe('the hamlets', () => {
   });
 
   it('stand clear of the hill behind them, and on no cliff', () => {
-    const noise = buildNoise(), s = createScenery('norway', noise), seen = [...ride(s, 120000), ...ride(s, 472000, 150, undefined, 470500), ...ride(s, 156000, 150, undefined, 120000), ...ride(s, 364500, 150, undefined, 362000)].filter((h) => !h.own);
+    const noise = buildNoise(), s = createScenery('norway', noise), seen = [...ride(s, 225000), ...ride(s, 472000, 150, undefined, 470500)].filter((h) => !h.own);
     for (const { name, x, y, d, size, cos, sin, bank } of seen) {
       const { wide, back, front } = MODELS[name], at = (u, v) => landHeight(noise, x + (cos * u - sin * v) * size, d + (sin * u + cos * v) * size);
       if (!bank) expect(Math.max(...[-1, -0.5, 0, 0.5, 1].flatMap((u) => [0, 0.5, 1].map((v) => at(u * wide, v * back)))), `${name} at ${x}, on the water`).toBeLessThan(2); // under its eaves
@@ -614,10 +673,13 @@ describe('the hamlets', () => {
       }
     }
     expect(seen.filter((h) => !h.bank).length).toBeGreaterThan(80);
+    // The ground turns some hamlets away, and still there is a house by the shore every twenty minutes.
+    const along = seen.map((h) => h.x).filter((x) => x < 225000).sort((a, b) => a - b);
+    for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1], `after ${along[i - 1]}`).toBeLessThan(20 * 60 * 6.5);
   }, 30000);
 
   it('stand with the shore behind them and to either side, those on the water', () => {
-    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 150000).filter((h) => !h.own && !h.bank);
+    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 225000).filter((h) => !h.own && !h.bank);
     expect(seen.length).toBeGreaterThan(80);
     for (const { name, x, d, size, cos, sin } of seen) for (const u of [-1, 0, 1]) {
       const { wide, back } = MODELS[name], at = [x + (cos * u * wide - sin * back) * size + u * 12, d + (sin * u * wide + cos * back) * size];
@@ -644,13 +706,13 @@ describe('the hamlets', () => {
   // What stands, not only what was chosen: the ground turns some away.
   it('each keep a red house, with room between them all', () => {
     const cells = new Map();
-    for (const h of ride(createScenery('norway', buildNoise()), 90000, 200)) {
+    for (const h of ride(createScenery('norway', buildNoise()), 190000, 200)) {
       const cell = Math.floor((h.x - 40) / 430);
       if (h.own || cell < 0) continue; // only partly met, the ride having begun beside it
       if (!cells.has(cell)) cells.set(cell, []);
       cells.get(cell).push(h);
     }
-    expect(cells.size).toBeGreaterThan(90);
+    expect(cells.size).toBeGreaterThan(90); // about one stretch in three
     for (const [cell, stood] of cells) {
       expect(stood.some((h) => REDS.includes(h.name)), `hamlet ${cell}: ${stood.map((h) => h.name)}`).toBe(true);
       for (let i = 1; i < stood.length; i++) {
@@ -670,7 +732,7 @@ describe('the hamlets', () => {
   it('are there until the whole of a building is out of the window', () => {
     const s = createScenery('norway', buildNoise());
     let last = new Map(), gone = 0;
-    for (let x = 300000; x < 380000; x += 20) {
+    for (let x = 300000; x < 400000; x += 20) {
       s.update(x);
       const now = new Map(s.view.homes.map((h) => [h.x, h]));
       const beyond = (h) => Math.abs(x - h.x) - h.d * 0.53 - MODELS[h.name].wide * h.size;
@@ -678,7 +740,7 @@ describe('the hamlets', () => {
       if (last.size) for (const [k, h] of now) if (!last.has(k)) expect(beyond(h), `${h.name} at ${k}, come`).toBeGreaterThan(-1);
       last = now;
     }
-    expect(gone).toBeGreaterThan(200);
+    expect(gone).toBeGreaterThan(150);
   }, 30000);
 
   for (const [set, winter] of [['norway', false], ['norway-winter', true]]) it(`have no tree growing into them (${set})`, () => {
@@ -752,7 +814,7 @@ describe('the islands', () => {
     for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1]).toBeGreaterThan(60);
     expect(met.length).toBeGreaterThan(40);
     expect(met.filter((name, i) => name === met[i - 1])).toEqual([]);
-    expect(new Set(far.values()).size).toBe(3);
+    expect(new Set(far.values()).size).toBe(4);
   }, 30000);
 });
 
@@ -817,8 +879,7 @@ describe('the woods', () => {
   it('come and go between the fjords, never across the mouth of one', () => {
     let some = 0;
     for (let i = 0; i < 200; i++) {
-      expect(wooded(arm(i).x, 36)).toBe(0);
-      for (const off of [-330, 330]) expect(wooded(arm(i).x + off, 36)).toBe(0);
+      for (const off of [-arm(i).wide - 60, 0, arm(i).wide + 60]) if (!arm(i).none) expect(wooded(arm(i).x + off, 36)).toBe(0);
       const w = wood(i);
       if (!w) continue;
       some++;
@@ -842,7 +903,7 @@ describe('the woods', () => {
     }
     expect(trees).toBeGreaterThan(40);
     expect(s.view.woodCorners).toBeGreaterThan(0);
-    s.update(arm(i).x);
+    s.update(arm([...Array(50).keys()].find((k) => !arm(k).none)).x);
     expect(s.view.woodCorners).toBe(0);
   });
 
@@ -855,6 +916,48 @@ describe('the woods', () => {
     let next = 0; // and none is lost or listed twice
     for (const r of [...s.view.runs].sort((a, b) => a.from - b.from)) { expect(r.from).toBe(next); next += r.count; }
     for (let i = 1; i < ends.length; i++) expect(ends[i][0]).toBeGreaterThanOrEqual(ends[i - 1][0]);
+  });
+});
+
+describe('what lies in the woods', () => {
+  // The floor as it is drawn, which is not quite the ground it is drawn from: its triangles.
+  const floor = (v, x, d) => {
+    for (let i = 0; i < v.woodCorners; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => v.woods.subarray((i + k) * WOOD_FLOATS, (i + k) * WOOD_FLOATS + 3));
+      const all = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+      const p = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (d - c[2])) / all, q = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (d - c[2])) / all;
+      if (p >= 0 && q >= 0 && p + q <= 1) return p * a[1] + q * b[1] + (1 - p - q) * c[1];
+    }
+    return null;
+  };
+
+  it('touches the ground from end to end, and is a whole number throughout', () => {
+    const models = growTrees(false), s = createScenery('norway', buildNoise(), false, Object.keys(models)), seen = new Set();
+    expect(models.nearlog.at[11]).toBe(-1); // it leans with the ground, as the shader has it
+    for (const x of [...Array(850).keys()].map((k) => 20000 + k * 60).concat([...Array(25).keys()].map((k) => 121000 + k * 60))) { // where one once hung clear, too
+      s.update(x);
+      for (const { name, from, count } of s.view.runs) for (let i = from; i < from + count; i++) {
+        const [dx, y, d, h, c, t, shade, lean] = s.view.stands.subarray(i * STAND_FLOATS, (i + 1) * STAND_FLOATS);
+        expect([dx, y, d, h, c, t, shade, lean].every(Number.isFinite), name).toBe(true);
+        if (name !== 'nearlog' || Math.abs(dx) > 60 || seen.has((dx + s.view.base).toFixed(1))) continue;
+        seen.add((dx + s.view.base).toFixed(1));
+        for (const k of [-0.5, 0, 0.5]) expect(y + k * h * lean - (floor(s.view, dx + k * h * c, d - k * h * t) ?? 0), `log at ${dx + s.view.base}`).toBeLessThan(0);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(80);
+  });
+
+  it('has no two cabins alike in one wood, nor two woods running that begin alike', () => {
+    let some = 0, before = null;
+    for (let k = 0; k < 400; k++) {
+      const w = wood(k), names = [];
+      if (!w) continue;
+      for (let i = Math.floor((w.x - w.half) / 270); i <= (w.x + w.half) / 270 + 1; i++) { const c = cabinAt(i); if (c && Math.abs(c.x - w.x) < w.half + 60) names.push(c.name); }
+      if (names.length && before) expect(names[0], `wood ${k}`).not.toBe(before);
+      before = names[0];
+      if (names.length > 1 && names.length < 5) { some++; expect(new Set(names).size, `wood ${k}`).toBe(names.length); }
+    }
+    expect(some).toBeGreaterThan(50);
   });
 });
 

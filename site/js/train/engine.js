@@ -13,7 +13,7 @@
 import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, landHeight } from './scenery.js';
+import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, landHeight } from './scenery.js';
 import { FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
@@ -211,13 +211,14 @@ function createRenderer(gl, route, noise, art, winter) {
     atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
     foliage: imageTexture(gl, art.foliage), canopy: imageTexture(gl, art.canopy, { repeat: true, both: true }),
     rock: imageTexture(gl, art.rock, { repeat: true, both: true }),
+    berry: imageTexture(gl, art.berry, { repeat: true, both: true }), heath: imageTexture(gl, art.heath, { repeat: true, both: true }),
     walls: imageTexture(gl, art.walls), panes: imageTexture(gl, art.panes),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const t of [tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes]) {
+  if (aniso) for (const [t, most] of [...[tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes].map((t) => [t, 4]), ...(winter ? [] : [[tex.berry, 2], [tex.heath, 2]])]) {
     gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, most);
   }
 
   const buffer = (data, kind = gl.ARRAY_BUFFER, use = gl.STATIC_DRAW) => {
@@ -251,7 +252,7 @@ function createRenderer(gl, route, noise, art, winter) {
     }
     return { count: at.length / 3, vao: vao(() => { buffer(new Float32Array(at)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1); }) };
   })();
-  const land = slopes(380, 150), landSeen = slopes(220, 80); // ripples hide the difference
+  const land = slopes(300, 125), landSeen = slopes(220, 80); // ripples hide the difference
   const ground = flat([[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
 
@@ -273,10 +274,10 @@ function createRenderer(gl, route, noise, art, winter) {
     [[3, 0], [3, 3], [2, 6]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, HOME_FLOATS * 4, from * 4); });
   });
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
-  const instanced = (data, floats, attrs) => {
+  const instanced = (data, floats, attrs, square = true) => {
     const live = { };
     live.vao = vao(() => {
-      buffer(quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      if (square) { buffer(quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); }
       live.buf = buffer(data, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
       for (let i = 0; i < attrs; i++) {
         gl.enableVertexAttribArray(i + 1);
@@ -288,12 +289,12 @@ function createRenderer(gl, route, noise, art, winter) {
   };
   // Draw a run of instances from partway into a buffer, which WebGL2 can only
   // do by pointing the attributes there first.
-  const drawRun = (live, floats, attrs, from, count) => {
+  const drawRun = (live, floats, attrs, from, count, corners = 4) => {
     if (count <= 0) return;
     gl.bindVertexArray(live.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, live.buf);
     for (let i = 0; i < attrs; i++) gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, floats * 4, (from * floats + i * 4) * 4);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, corners, count);
   };
   const cards = instanced(scenery.view.cards, CARD_FLOATS, 3);
   const falls = { };
@@ -305,10 +306,10 @@ function createRenderer(gl, route, noise, art, winter) {
   woods.vao = vao(() => {
     woods.buf = buffer(scenery.view.woods, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, WOOD_FLOATS * 4, 0);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, WOOD_FLOATS * 4, 16);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, WOOD_FLOATS * 4, 16);
   });
   const movers = instanced(scenery.view.movers, CARD_FLOATS, 3);
-  const strips = instanced(scenery.view.strips, STRIP_FLOATS, 3);
+  const strips = instanced(scenery.view.strips, STRIP_FLOATS, 3, false); // its corners are counted, not listed
 
   let width = 0, height = 0, proj = [1, 1, 0];
   const seen = { fbo: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer(), w: 0, h: 0 };
@@ -466,7 +467,7 @@ function createRenderer(gl, route, noise, art, winter) {
       if (u.uFalling) gl.uniform1f(u.uFalling, fall);
       if (u.uNoise) gl.uniform1i(u.uNoise, 0);
       if (u.uOct) gl.uniform4fv(u.uOct, octaves);
-      if (u.uArm) gl.uniform4fv(u.uArm, arms);
+      if (u.uArm) { gl.uniform4fv(u.uArm, arms); gl.uniform1f(u.uCell, x - Math.floor(x / ARM) * ARM); }
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
       if (u.uShift) gl.uniform1f(u.uShift, shift);
       if (u.uMood) gl.uniform3f(u.uMood, mood.day, mood.gold, mood.night);
@@ -565,13 +566,14 @@ function createRenderer(gl, route, noise, art, winter) {
       const u = use(prog.strips, false);
       gl.uniform1f(u.uEye, bank + sway);
       unit(1, tex.grass); gl.uniform1i(u.uArt, 1);
-      drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount);
+      drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount, S.STRIP_CORNERS);
     }
     wood(false);
     houses(false);
     if (scenery.view.woodCorners) {
       const u = use(prog.woods, false);
-      gl.uniform1f(u.uEye, bank + sway);
+      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uFloor, frac(x / 24));
+      unit(1, tex.berry); gl.uniform1i(u.uBerry, 1); unit(2, tex.heath); gl.uniform1i(u.uHeath, 2);
       gl.bindVertexArray(woods.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.woodCorners);
     }
     {
@@ -802,7 +804,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock' };
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
     const [first, ...pictures] = await Promise.all([
       loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on),
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
@@ -841,8 +843,10 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   // Somewhere different each time, far enough along to be out of the way of
   // cell zero.
   // The preview is short, so it starts where a fjord, or a wood, is about to open.
-  const spot = 10 + Math.floor(Math.random() * 200), woodland = Math.random() < 0.4 ? wood(spot) : null;
-  let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : woodland ? woodland.x - woodland.half - 60 : arm(spot).x - 330);
+  let spot = 10 + Math.floor(Math.random() * 200);
+  const woodland = Math.random() < 0.4 ? wood(spot) : null;
+  while (arm(spot).none) spot++;
+  let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : woodland ? woodland.x - woodland.half - 60 : arm(spot).x - arm(spot).wide - 80);
   let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
   const rides = ride();
   sit(seat);
