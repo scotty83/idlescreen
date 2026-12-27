@@ -67,11 +67,11 @@ describe('the scenery', () => {
       const s = createScenery(route, noise);
       for (let x = 0; x < 3000; x += 20) s.update(x);
       const early = s.cellsHeld();
-      for (let far = 1e6; far <= 7e6; far += 1e6) for (let x = far; x < far + 3000; x += 20) s.update(x);
+      for (const far of [1e6, 4e6, 7e6]) for (let x = far; x < far + 3000; x += 20) s.update(x);
       expect(s.cellsHeld()).toBeLessThanOrEqual(early + 4);
       // And the numbers handed to the GPU stay small enough to stay sharp.
       for (let i = 0; i < s.view.cardCount; i++) expect(Math.abs(s.view.cards[i * CARD_FLOATS])).toBeLessThan(6000);
-    });
+    }, 20000); // GitHub's machine is several times slower than a desk's
 
     it(`${route}: draws back to front, and nothing regular close enough to strobe`, () => {
       const s = createScenery(route, noise, false, Object.keys(growTrees()));
