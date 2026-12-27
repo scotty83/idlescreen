@@ -42,7 +42,7 @@ export const CABINS = {
       pieces: [
         { at: [123, 487, 50, 157], from: 0, pin: [145.5, 492.5], hz: 1.25, drag: 0.09, give: 1.3, along: -0.9 }, // the tassels
         { at: [1751, 487, 50, 157], from: 104, pin: [1777.5, 492.5], hz: 1.2, drag: 0.09, give: 1.3, along: 0.9 },
-        { at: [679, 768, 137, 108], from: 208, pin: [730, 874], hz: 1.3, drag: 0.35, give: 0.4, along: -0.3 }, // the stems, and a flower on each
+        { at: [679, 763, 137, 113], from: 208, pin: [730, 874], hz: 1.3, drag: 0.35, give: 0.4, along: -0.3 }, // the stems, and a flower on each
         { at: [725, 762, 50, 46], from: 486, pin: [745, 798.5], on: 2, hz: 1.6, drag: 0.3, give: 0.7, along: -0.3 },
         { at: [681, 799, 47, 42], from: 590, pin: [706.5, 831.5], on: 2, hz: 1.8, drag: 0.3, give: 0.65, along: -0.33 },
         { at: [804, 827, 43, 55], from: 688, pin: [808, 854.5], on: 2, hz: 1.4, drag: 0.28, give: 0.8, along: -0.22 },
