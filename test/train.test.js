@@ -527,9 +527,9 @@ describe('the 3D trees', () => {
 describe('the hamlets', () => {
   const MODELS = HOUSES.norway.models, REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'];
   // Every building met along the line, by where it stands.
-  const ride = (s, to, step = 150, each = () => {}) => {
+  const ride = (s, to, step = 150, each = () => {}, from = 0) => {
     const seen = new Map();
-    for (let x = 0; x < to; x += step) {
+    for (let x = from; x < to; x += step) {
       s.update(x);
       for (const h of s.view.homes) { seen.set(`${h.x}`, h); each(h, s, x); }
     }
@@ -547,14 +547,35 @@ describe('the hamlets', () => {
   });
 
   it('stand clear of the hill behind them, and on no cliff', () => {
-    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 120000).filter((h) => !h.own);
+    const noise = buildNoise(), s = createScenery('norway', noise), seen = [...ride(s, 120000), ...ride(s, 472000, 150, undefined, 470500)].filter((h) => !h.own);
     for (const { name, x, y, d, size, cos, sin, bank } of seen) {
       const { wide, back, front } = MODELS[name], at = (u, v) => landHeight(noise, x + (cos * u - sin * v) * size, d + (sin * u + cos * v) * size);
-      const behind = Math.max(at(-wide, back), at(wide, back)) - y;
-      if (!bank) expect(behind, `${name} at ${x}, on the water`).toBeLessThan(1.8); // under its eaves
-      else for (const u of [-wide, 0, wide]) expect(y - at(u, -Math.min(front, 8)), `the bank under ${name} at ${x}`).toBeLessThan(10);
+      if (!bank) expect(Math.max(...[-1, 0, 1].flatMap((u) => [0, 0.5, 1].map((v) => at(u * wide, v * back)))), `${name} at ${x}, on the water`).toBeLessThan(2); // under its eaves
+      else {
+        for (const u of [-wide, 0, wide]) expect(y - at(u, -Math.min(front, 8)), `the bank under ${name} at ${x}`).toBeLessThan(10);
+        for (const u of [-wide, wide]) { // neither end dug in: level at the middle of the wall, and under the eaves at its back
+          expect(at(u, 0) - y, `an end of ${name} at ${x}`).toBeLessThan(1);
+          expect(at(u, back) - y, `the back of ${name} at ${x}`).toBeLessThan(MODELS[name].top * size * 0.5);
+        }
+      }
     }
     expect(seen.filter((h) => !h.bank).length).toBeGreaterThan(80);
+  }, 30000);
+
+  it("keep their banks off one another's walls", () => {
+    const noise = buildNoise(), s = createScenery('norway', noise), { at, runs } = raiseHomes('norway');
+    const seen = [...ride(s, 120000), ...ride(s, 148000, 150, undefined, 146000), ...ride(s, 281500, 150, undefined, 279500)].filter((h) => !h.own).sort((a, b) => a.x - b.x), deep = [];
+    seen.forEach((a, i) => seen.slice(Math.max(0, i - 3), i + 4).forEach((b) => {
+      if (a === b || !a.bank || Math.abs(a.x - b.x) > 45) return;
+      const { wide, front, back } = MODELS[b.name], { first, count, bank } = runs[a.name];
+      for (let v = first + count; v < first + count + bank; v++) {
+        const o = v * HOME_FLOATS, [px, , pz] = [at[o] * a.size, 0, at[o + 2] * a.size], far = Math.max(0, at[o + 7]);
+        const x = a.x + a.cos * px - a.sin * pz, d = a.d + a.sin * px + a.cos * pz, slope = landHeight(noise, x, d), y = a.y + (slope - a.y) * far * far * (3 - 2 * far);
+        const dx = x - b.x, dd = d - b.d, u = (b.cos * dx + b.sin * dd) / b.size, w = (b.cos * dd - b.sin * dx) / b.size;
+        if (Math.abs(u) < wide && w > -Math.min(front, 6) && w < back && y > slope + 0.5 && y > b.y + 1.3) deep.push(`${b.name} at ${b.x}, ${(y - b.y).toFixed(1)} m under the bank of ${a.name}`);
+      }
+    }));
+    expect(deep).toEqual([]);
   }, 30000);
 
   // What stands, not only what was chosen: the ground turns some away.
@@ -605,7 +626,7 @@ describe('the hamlets', () => {
       reach[kind] = reach[`near-${kind}`] = far;
     }
     const near = [];
-    const seen = ride(createScenery('norway', buildNoise(), false, Object.keys(reach)), 60000, 120, (h, { view }) => {
+    const seen = ride(createScenery('norway', buildNoise(), winter, Object.keys(reach)), 60000, 120, (h, { view }) => {
       const { wide, front, back } = MODELS[h.name];
       for (const { name, from, count } of view.runs) for (let i = from; i < from + count; i++) {
         const at = i * STAND_FLOATS, dx = Math.abs(view.stands[at] + view.base - h.x) - wide * h.size, dd = view.stands[at + 2] - h.d;

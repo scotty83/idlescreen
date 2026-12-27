@@ -7,11 +7,12 @@ export const HOME_FLOATS = 8; // position (out from the window is +z), normal, p
 // it running out into the slope, whose height the shader knows. Its place on the
 // sheet says so instead: -1, and how far out it is, 0 at the edge of the level part
 // and 1 where it is all slope.
-const SIDES = 24, RINGS = [0, 0.25, 0.5, 0.75, 1], RUN = 10;
+export const BANK = { step: 1.2, porch: 8, run: 10 }; // metres level round the walls, the most of a front it carries, and how far it runs out
+const SIDES = 24, RINGS = [0, 0.25, 0.5, 0.75, 1];
 function bank({ wide, front }) {
-  const out = [], a = wide + 1.2, b = Math.min(front, 8) + 1.2, at = (k, far) => {
+  const out = [], a = wide + BANK.step, b = Math.min(front, BANK.porch) + BANK.step, at = (k, far) => {
     const t = k / SIDES * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t), round = 1 / (Math.abs(c) ** 4 + Math.abs(s) ** 4) ** 0.25;
-    return [(a + far * RUN) * c * round, 0, (b + far * RUN) * s * round, 0, 1, 0, -1, far];
+    return [(a + far * BANK.run) * c * round, 0, (b + far * BANK.run) * s * round, 0, 1, 0, -1, far];
   };
   for (let k = 0; k < SIDES; k++) {
     out.push(0, 0, 0, 0, 1, 0, -1, -0.4, ...at(k, 0), ...at(k + 1, 0));

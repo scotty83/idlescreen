@@ -8,6 +8,7 @@
 
 import { ATLAS } from './atlas.js';
 import { HOUSES } from './houses.js';
+import { BANK } from './homes.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 
 export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
@@ -181,9 +182,9 @@ function lanes(noise, sprites) {
   const SPRUCE = ['spruce1', 'spruce2', 'spruce5', 'spruce1', 'spruce4', 'spruce2', 'spruce3', 'pine1', 'pine2', 'pine3'];
   const ground = (x, d) => landHeight(noise, x, d);
   // Whether the shore is meadow here and not forest, as LAND paints it.
-  const meadow = (x, d) => {
+  const meadow = (x, d, to) => {
     const n = (i) => { const [c, s] = OCTAVES[i]; return sampleNoise(noise, c * x - s * d, s * x + c * d); };
-    return ground(x, d) + 26 * n(3) + 9 * n(4) < 8.5;
+    return ground(x, d) + 26 * n(3) + 9 * n(4) < to;
   };
   // Whether the land would cut across a building's front, seen from anywhere
   // along the line: a corner in the slope, or a rise between it and the water.
@@ -191,28 +192,42 @@ function lanes(noise, sprites) {
     ground(x + s * (wide / 2 + b * HALF_FOV), d - b) > y + (9 - y) * b / d + 0.16 * tall));
   // Whether an island has water all round it.
   const afloat = (name, x, d, h) => [-0.6, -0.3, 0, 0.3, 0.6].every((k) => ground(x + k * h * sprites[name][2] / sprites[name][3], d) < -1.2);
+  // How high the bank under one building stands at a point: as homes.js lays it, and the
+  // shader runs it out into the slope. Nothing where it does not reach.
+  const bankAt = ([name, hx, hd, y, k, , bank, turn], x, d) => {
+    if (!bank) return -9;
+    const { wide, front } = HOMES[name], c = Math.cos(turn), s = Math.sin(turn);
+    const far = Math.max(Math.abs(c * (x - hx) + s * (d - hd)) / k - wide, Math.abs(c * (d - hd) - s * (x - hx)) / k - Math.min(front, BANK.porch)) - BANK.step;
+    const slope = ground(x, d);
+    return far >= BANK.run ? -9 : slope + (y - slope) * (1 - smooth(0, BANK.run, far));
+  };
+  // Whether building `a` stands on the walls of building `b`.
+  const over = (a, b) => [-1, -0.5, 0, 0.5, 1].some((u) => [-1, -0.5, 0, 0.5, 1].some((v) => {
+    const { wide, front, back } = HOMES[b[0]], x = b[1] + u * wide * b[4], d = b[2] + v * (v < 0 ? Math.min(front, 6) : back) * b[4], h = bankAt(a, x, d);
+    return h > b[3] + (b[6] ? 0.6 : 1) && h > ground(x, d) + 0.3;
+  }));
   // The buildings of hamlet `i`, as the lane below puts them. Kept for a while: the
   // trees about them ask as well.
   const villages = new Map();
   function village(i) {
     if (villages.has(i)) return villages.get(i);
-    if (villages.size > 12) villages.clear();
+    if (villages.size > 12) villages.delete(villages.keys().next().value); // the one longest behind
     const r = rng((Math.imul(i, 2654435761) ^ 0x4d2f) >>> 0), x0 = i * HAMLET;
     const lay = () => {
       if (!settled(i)) return [];
       const names = hamlet(i), from = x0 + 60 + r() * 150;
-      const faces = (r() - 0.5) * 0.14; // the way they look out over the water: all much alike
+      const all = [], left = [], faces = (r() - 0.5) * 0.14; // the way they look out over the water: all much alike
       // Where one of them fits, at `x` or a little farther on, or null.
       const site = (name, x, tries, free = () => true) => {
-        const { top, wide, front, back } = HOMES[name], onWater = AFLOAT.includes(name), out = Math.min(front, onWater ? 6 : 8), up = onWater ? 0.7 : 1.9 + r() * 2.6;
+        const { top, wide, front, back } = HOMES[name], onWater = AFLOAT.includes(name), out = Math.min(front, onWater ? 6 : BANK.porch), up = onWater ? 0.7 : 1.4 + r() * 1.2;
         const k = (top < 12 ? 1.32 : 1) * (0.95 + r() * 0.1), turn = faces + (r() - 0.5) * 0.10;
-        for (; tries > 0 && x < x0 + 445; tries--, x += 9) { // clear of the next hamlet's first
+        for (; tries > 0 && x < x0 + 445; tries--, x += 6) { // clear of the next hamlet's first
           let d = 170;
           while (d < 620 && ground(x, d) < up) d += 3;
           if (ground(x, d) < up || !free(x)) continue; // the mouth of a fjord, or taken
-          // Its piles stand in the shallows, and its back clear of the hill.
-          const behind = (out + back + 1) * k;
-          if (onWater) while (d > 180 && (ground(x, d) > -0.6 || Math.max(...[-1, 0, 1].map((s) => ground(x + s * wide * k, d + behind))) > 1.2)) d -= 1.5;
+          // Its piles stand in the shallows, and its walls clear of the hill.
+          const deep = (out + back + 1) * k, inland = () => [0.25, 0.5, 0.75, 1].some((v) => [-1, 0, 1].some((s) => ground(x + s * wide * k, d + v * deep) > 1.2));
+          if (onWater) while (d > 180 && (ground(x, d) > -0.6 || inland())) d -= 1.5;
           // It stands on a bank dug level with the slope behind the middle of the house,
           // or its uphill side would be buried.
           const mid = d + out * k, y = onWater ? 0 : 0.2 + Math.max(...[-0.8, 0, 0.8].map((s) => ground(x + s * wide * k, mid)));
@@ -220,24 +235,28 @@ function lanes(noise, sprites) {
           // edge of a cove, where it would run out into the water.
           if (!onWater && [-1, -0.5, 0, 0.5, 1].some((s) => ground(x + s * (wide + 3) * k, d - 3 * k) < y - 8)) continue;
           if (!onWater && [-1, 1].some((s) => ground(x + s * (wide + 9) * k, mid) < 0.5)) continue;
-          if (!onWater && [-1, 0, 1].filter((s) => meadow(x + s * (wide + 8) * k, d - 4)).length < 2) continue; // houses stand in the open
-          if (!buried(x, d, y, top * k, 2 * wide * k)) return { x, args: [name, x, mid, y, k, 1, !onWater, turn] };
+          // Houses stand in the open, in front and to either side.
+          if (!onWater && !([-1, 0, 1].every((s) => meadow(x + s * (wide + 8) * k, d - 4, 8.5)) && [-1, 1].every((s) => meadow(x + s * (wide + 5) * k, mid, 10)))) continue;
+          // And the hill comes no higher up the walls than the sills, at either end.
+          if (!onWater && [-1, 1].some((s) => ground(x + s * wide * k, mid + back * k) > y + Math.min(3.5, 0.42 * top * k) || ground(x + s * wide * k, mid) > y + 0.3)) continue;
+          const args = [name, x, mid, y, k, 1, !onWater, turn];
+          if (!buried(x, d, y, top * k, 2 * wide * k) && !all.some((other) => over(args, other) || over(other, args))) return { x, args };
         }
         return null;
       };
       // The red one has first choice of the ground, and the rest stand about it.
-      const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 40);
+      const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 60);
       if (!red) return [];
-      const all = [red.args], left = [];
+      all.push(red.args);
       let x = Math.max(from, red.x - 28 * (k + 1)); // where the red one had to walk, they follow
       for (const name of names) {
         if (name === names[k]) continue;
         x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here
-        const at = site(name, x, 8, (x) => Math.abs(x - red.x) > 24);
+        const at = site(name, x, 12, (x) => Math.abs(x - red.x) > 24);
         if (at) { all.push(at.args); x = at.x; } else left.push(name);
       }
       for (const name of left) { // wherever there is room for them yet
-        const at = site(name, from, 40, (x) => all.every(([, other]) => Math.abs(x - other) > 26));
+        const at = site(name, from, 72, (x) => all.every(([, other]) => Math.abs(x - other) > 26));
         if (at) all.push(at.args);
       }
       return all;
@@ -252,7 +271,7 @@ function lanes(noise, sprites) {
     const { wide, front, back } = HOMES[name], room = 0.8 + h * SPREAD[kind.slice(0, 4)];
     return Math.abs(x - hx) < wide * k + room && d > hd - front * k - room - 3 && d < hd + back * k + room;
   };
-  return [
+  const all = [
     // Forest along the far shore and up the first slopes.
     { len: 60, reach: 1300, fill(x0, r, put) {
       const about = [-1, 0, 1].flatMap((k) => village(Math.floor(x0 / HAMLET) + k)).filter(([, x]) => x > x0 - 30 && x < x0 + 90);
@@ -352,6 +371,9 @@ function lanes(noise, sprites) {
       }
     } },
   ];
+  // Lays out the next hamlet before anything asks for it, on a frame with little else to do.
+  all.ahead = (x) => { village(Math.floor((x + 800) / HAMLET) + 2); };
+  return all;
 }
 
 const MAX_MOVERS = 64;
@@ -535,7 +557,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   // Bring the buffers up to track position `x`. Answers true when they changed.
   function update(x) {
     const step = Math.floor(x / 20);
-    if (step === built) return false;
+    if (step === built) { made.ahead(x); return false; }
     built = step;
     view.base = step * 20;
     const seen = [], homes = [];

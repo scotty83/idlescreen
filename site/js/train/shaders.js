@@ -469,7 +469,7 @@ void main() {
   if (aUv.x < 0.0) {
     vec3 slope = terrain(vP.xz); float out1 = smoothstep(0.0, 1.0, aUv.y);
     vP.y = mix(vP.y, slope.x, out1);
-    vOver = vP.y - slope.x; vLean = slope.yz * 0.187 * out1; // as softly as LAND lights it by the water
+    vOver = vP.y - slope.x; vLean = slope.yz * 0.187; // as softly as LAND lights it by the water
   }
   gl_Position = place(vP.x, vP.y, vP.z);
 }`,
