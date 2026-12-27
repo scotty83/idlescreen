@@ -14,28 +14,23 @@
 const W = 1920, H = 1081; // what the numbers below are measured in: the plate
 
 // `glass` is the window within the plate (left, top, right, bottom as
-// fractions), printed by build-cabins.py when the art was cut, and `lamps` the
+// fractions), printed when the art was cut, and `lamps` the
 // middle of the left wall light, the right one and the table lamp. `cup` is the brim of the hot drink.
 export const CABINS = {
-  oak: { // rendered rather than painted: light oak, grey wool, a walnut table (build-oak.py)
-    glass: [0.12708, 0.14206, 0.87292, 0.7367],
+  oak: { // rendered rather than painted: light oak, grey wool, a walnut table (build-cabin.py)
+    glass: [0.12708, 0.08561, 0.87292, 0.7367],
     lamps: [[61, 378], [1859, 378], [880, 820]],
     cup: [1068, 870],
-  },
-  birch: { // Scandinavian: pale birch and blue grey wool
-    glass: [0.10052, 0.06849, 0.89609, 0.73068],
-    lamps: [[73, 161], [1847, 161], [952, 874]],
-    cup: [754, 905],
   },
   dining: { // the dining car: cream panels, linen, cognac leather
     glass: [0.11276, 0.06664, 0.88828, 0.68024],
     lamps: [[76, 161], [1848, 161], [960, 821]],
     cup: [1090, 925],
   },
-  heritage: { // the grand express: mahogany, brass, green velvet
-    glass: [0.11797, 0.11337, 0.87943, 0.7168],
-    lamps: [[100, 144], [1822, 144], [960, 861]],
-    cup: [1141, 927],
+  heritage: { // the grand express, rendered too: rosewood, brass, buttoned green velvet
+    glass: [0.14974, 0.14762, 0.85026, 0.71726],
+    lamps: [[91, 334], [1829, 334], [948, 786]],
+    cup: [1113, 878],
   },
 };
 const ORDER = Object.keys(CABINS);

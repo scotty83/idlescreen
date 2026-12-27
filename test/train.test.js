@@ -418,12 +418,12 @@ describe('as a screensaver', () => {
 
   it('opens in the next cabin each time it starts, round and round', async () => {
     const seen = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       setMode('ambient', TRAIN); await flush();
       seen.push(engine.views.at(-1).cabin);
       setMode('dashboard', TRAIN);
     }
-    expect(seen).toEqual(['oak', 'birch', 'dining', 'heritage', 'oak']);
+    expect(seen).toEqual(['oak', 'dining', 'heritage', 'oak']);
     expect(nextCabin('a cabin since retired')).toBe('oak');
   });
 
@@ -431,18 +431,18 @@ describe('as a screensaver', () => {
     setMode('ambient', TRAIN); await flush();
     const [view] = engine.views;
     swipe(-300); await vi.advanceTimersByTimeAsync(1200);
-    expect(view.cabin).toBe('birch');
+    expect(view.cabin).toBe('dining');
     swipe(300); await vi.advanceTimersByTimeAsync(1200);
     expect(view.cabin).toBe('oak');
     swipe(-300); swipe(-300); await vi.advanceTimersByTimeAsync(1200);
-    expect(view.cabin).toBe('dining');
+    expect(view.cabin).toBe('heritage');
     engine.missing = true;
     swipe(-300); await vi.advanceTimersByTimeAsync(1200);
-    expect(view.cabin).toBe('dining'); // stays seated, and lit
+    expect(view.cabin).toBe('heritage'); // stays seated, and lit
     expect(view.el.style.opacity).toBe('');
     engine.missing = false;
     setMode('dashboard', TRAIN); setMode('ambient', TRAIN); await flush();
-    expect(engine.views.at(-1).cabin).toBe('heritage');
+    expect(engine.views.at(-1).cabin).toBe('oak');
   });
 
   it('comes back to the cabin it was in when the next one is too slow, and lands on the newest swipe', async () => {
@@ -455,9 +455,9 @@ describe('as a screensaver', () => {
     expect([view.cabin, view.el.style.opacity]).toEqual(['oak', '']);
     // Without motion there is no fade to supersede: the first cabin arriving last must not win.
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    engine.slow = (id) => new Promise((r) => { setTimeout(r, id === 'birch' ? 800 : 100); });
+    engine.slow = (id) => new Promise((r) => { setTimeout(r, id === 'dining' ? 800 : 100); });
     swipe(-300); swipe(-300); await vi.advanceTimersByTimeAsync(1500);
-    expect(view.cabin).toBe('dining');
+    expect(view.cabin).toBe('heritage');
     engine.slow = null;
   });
 

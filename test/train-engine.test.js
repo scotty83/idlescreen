@@ -237,7 +237,7 @@ describe('the cabin', () => {
   });
 
   it('keeps the lamps as they were when the cabin changes, and stays put when one will not load', async () => {
-    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'birch', touch: true, light: 'night' });
+    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night' });
     v.tap(lamps(v)[2]);
     const next = await v.fetchCabin('heritage');
     v.sit(next);
@@ -295,7 +295,13 @@ describe('the cabin', () => {
       held.stop();
     }
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    const noon = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'real', loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
+    const midday = { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 };
+    // So does one on the move that night comes to there.
+    const late = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'real', loc: midday, from: 76787 });
+    beat(2e6); beat(2e6 + 16); late.setLight('night'); beat(2e6 + 32); beat(2e6 + 48);
+    expect(Math.max(...beams(late))).toBeLessThan(0.1);
+    late.stop();
+    const noon = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'real', loc: midday, from: 51648 });
     beat(1e6); beat(1e6 + 16);
     expect(beams(noon)).toEqual(Array(7).fill(0));
     noon.stop();

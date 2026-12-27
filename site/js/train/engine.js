@@ -350,25 +350,27 @@ function createRenderer(gl, route, noise, art, winter) {
   // its way in is what stands before the moon in the glass, so the table goes
   // dark as the moon does. A shadow really crosses it in a sixth of a second;
   // the columns are spread so that it can be seen to.
-  let ridge = 0, highest = 0, looked = 0, open = 1;
+  let ridge = 0, highest = 0, looked = -1, open = 1; // -1: not looked yet tonight
   const slopeAt = (x, above, row) => {
     const d = LAND_FROM * (LAND_TO / LAND_FROM) ** (row / (ROWS_OUT - 1));
     return (landHeight(noise, x + MOON[0] * d, d) - above) / d;
   };
-  function moonlight(x, above, bank, shift, mood, fall, moved) {
+  function moonlight(x, above, bank, shift, mood, fall, passed) {
     const lit = Array(MOON_COLUMNS).fill(0);
     const much = Math.max(0, mood.night * 2 - 1) * (1 - 0.8 * fall);
     // How much of it a mountain leaves: a few rows of the land a frame, all of
-    // them within half a second, or at once in a view that stands still.
-    if (much > 0) {
-      const whole = !moved;
+    // them within half a second, or at once as the moon comes out
+    // and in a view that stands still.
+    if (much <= 0) looked = -1;
+    else {
+      const whole = !passed || looked < 0;
       if (whole) ridge = looked = 0;
       for (let n = whole ? ROWS_OUT : 8; n > 0; n--) {
         ridge = Math.max(ridge, slopeAt(x, above, looked));
         if (++looked === ROWS_OUT) { highest = ridge; ridge = looked = 0; }
       }
       const left = Math.min(1, Math.max(0, (MOON[1] + MOON_SIZE - highest) / (2 * MOON_SIZE)));
-      open = whole ? left : open + (left - open) * Math.min(1, moved * 0.8);
+      open = whole ? left : open + (left - open) * (1 - Math.exp(-0.5 * passed));
     }
     if (much * open < 0.002) return lit;
     const { stands, runs } = scenery.view;
@@ -589,7 +591,7 @@ function createRenderer(gl, route, noise, art, winter) {
       });
     }
     gl.bindVertexArray(null);
-    return { ...cast(shift, clock, mood, fall), moon: moonlight(x, above, bank, shift, mood, fall, moved) };
+    return { ...cast(shift, clock, mood, fall), moon: moonlight(x, above, bank, shift, mood, fall, passed) };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow
