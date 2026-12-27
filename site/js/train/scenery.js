@@ -219,14 +219,14 @@ function lanes(noise, sprites) {
       const all = [], left = [], faces = (r() - 0.5) * 0.14; // the way they look out over the water: all much alike
       // Where one of them fits, at `x` or a little farther on, or null.
       const site = (name, x, tries, free = () => true) => {
-        const { top, wide, front, back } = HOMES[name], onWater = AFLOAT.includes(name), out = Math.min(front, onWater ? 6 : BANK.porch), up = onWater ? 0.7 : 1.4 + r() * 1.2;
+        const { top, wide, front, back, eave } = HOMES[name], onWater = AFLOAT.includes(name), out = Math.min(front, onWater ? 6 : BANK.porch), up = onWater ? 0.7 : 1.4 + r() * 1.2;
         const k = (top < 12 ? 1.32 : 1) * (0.95 + r() * 0.1), turn = faces + (r() - 0.5) * 0.10;
         for (; tries > 0 && x < x0 + 445; tries--, x += 6) { // clear of the next hamlet's first
           let d = 170;
           while (d < 620 && ground(x, d) < up) d += 3;
           if (ground(x, d) < up || !free(x)) continue; // the mouth of a fjord, or taken
           // Its piles stand in the shallows, and its walls clear of the hill.
-          const deep = (out + back + 1) * k, inland = () => [0.25, 0.5, 0.75, 1].some((v) => [-1, 0, 1].some((s) => ground(x + s * wide * k, d + v * deep) > 1.2));
+          const deep = (out + back + 1) * k, inland = () => [0.25, 0.5, 0.75, 1].some((v) => [-1, -0.5, 0, 0.5, 1].some((s) => ground(x + s * wide * k, d + v * deep) > 1.2));
           if (onWater) while (d > 180 && (ground(x, d) > -0.6 || inland())) d -= 1.5;
           // It stands on a bank dug level with the slope behind the middle of the house,
           // or its uphill side would be buried.
@@ -237,8 +237,9 @@ function lanes(noise, sprites) {
           if (!onWater && [-1, 1].some((s) => ground(x + s * (wide + 9) * k, mid) < 0.5)) continue;
           // Houses stand in the open, in front and to either side.
           if (!onWater && !([-1, 0, 1].every((s) => meadow(x + s * (wide + 8) * k, d - 4, 8.5)) && [-1, 1].every((s) => meadow(x + s * (wide + 5) * k, mid, 10)))) continue;
-          // And the hill comes no higher up the walls than the sills, at either end.
-          if (!onWater && [-1, 1].some((s) => ground(x + s * wide * k, mid + back * k) > y + Math.min(3.5, 0.42 * top * k) || ground(x + s * wide * k, mid) > y + 0.3)) continue;
+          // And the hill stays off the ends of it, and under the eaves at its back.
+          const under = (u, v) => ground(x + (Math.cos(turn) * u - Math.sin(turn) * v) * k, mid + (Math.sin(turn) * u + Math.cos(turn) * v) * k) - y;
+          if (!onWater && [-wide, wide].some((u) => under(u, 0) > 0.3 || under(u, back) > Math.min(3.5, 0.9 * eave * k))) continue;
           const args = [name, x, mid, y, k, 1, !onWater, turn];
           if (!buried(x, d, y, top * k, 2 * wide * k) && !all.some((other) => over(args, other) || over(other, args))) return { x, args };
         }

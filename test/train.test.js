@@ -547,15 +547,15 @@ describe('the hamlets', () => {
   });
 
   it('stand clear of the hill behind them, and on no cliff', () => {
-    const noise = buildNoise(), s = createScenery('norway', noise), seen = [...ride(s, 120000), ...ride(s, 472000, 150, undefined, 470500)].filter((h) => !h.own);
+    const noise = buildNoise(), s = createScenery('norway', noise), seen = [...ride(s, 120000), ...ride(s, 472000, 150, undefined, 470500), ...ride(s, 156000, 150, undefined, 120000), ...ride(s, 364500, 150, undefined, 362000)].filter((h) => !h.own);
     for (const { name, x, y, d, size, cos, sin, bank } of seen) {
       const { wide, back, front } = MODELS[name], at = (u, v) => landHeight(noise, x + (cos * u - sin * v) * size, d + (sin * u + cos * v) * size);
-      if (!bank) expect(Math.max(...[-1, 0, 1].flatMap((u) => [0, 0.5, 1].map((v) => at(u * wide, v * back)))), `${name} at ${x}, on the water`).toBeLessThan(2); // under its eaves
+      if (!bank) expect(Math.max(...[-1, -0.5, 0, 0.5, 1].flatMap((u) => [0, 0.5, 1].map((v) => at(u * wide, v * back)))), `${name} at ${x}, on the water`).toBeLessThan(2); // under its eaves
       else {
         for (const u of [-wide, 0, wide]) expect(y - at(u, -Math.min(front, 8)), `the bank under ${name} at ${x}`).toBeLessThan(10);
         for (const u of [-wide, wide]) { // neither end dug in: level at the middle of the wall, and under the eaves at its back
           expect(at(u, 0) - y, `an end of ${name} at ${x}`).toBeLessThan(1);
-          expect(at(u, back) - y, `the back of ${name} at ${x}`).toBeLessThan(MODELS[name].top * size * 0.5);
+          expect(at(u, back) - y, `the back of ${name} at ${x}`).toBeLessThan(MODELS[name].eave * size);
         }
       }
     }
