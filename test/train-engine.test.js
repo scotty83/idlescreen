@@ -40,7 +40,7 @@ beforeEach(async () => {
   drawn = [];
   HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind === '2d') {
-      const c = { canvas: this, globalAlpha: 1, drawImage: (img) => drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
+      const c = { canvas: this, globalAlpha: 1, fillRect() {}, drawImage: (img) => drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
       return c;
     }
     const g = fakeGl(this); contexts.push(g); return g;
@@ -205,7 +205,7 @@ describe('the light setting', () => {
 
 describe('the cabin', () => {
   const lamps = (v) => [...v.el.querySelectorAll('.trainwin__lamp')];
-  const last = (night) => { const all = drawn.filter((d) => d.night === night); return all.slice(all.findLastIndex((d) => /-(day|night)$/.test(d.name))); };
+  const last = (night) => { const all = drawn.filter((d) => d.night === night); return all.slice(all.slice(0, -1).findLastIndex((d) => /-(day|night)$/.test(d.name)), -1); }; // the last draw only cuts the glass out again
 
   it('puts both wall lights on one switch, and leaves the table lamp its own', async () => {
     const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night' });
@@ -237,15 +237,30 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(2);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(4);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
     const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
-    expect(plates.map((c) => c.width)).toEqual([0, 0]);
+    expect(plates.map((c) => c.width)).toEqual([0, 0, 0, 0]);
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
+  });
+
+  it('is touched by what passes outside: tree shadows by day, the northern lights by night', async () => {
+    const halves = (v) => [...v.el.querySelectorAll('.trainwin__cabin--left, .trainwin__cabin--right')];
+    for (const light of ['real', 'night']) {
+      // Noon by the board's own sun, in the middle of a wood.
+      const v = await engine.createTrain(host(), { route: 'norway', winter: false, light, loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
+      const seen = new Set();
+      for (let t = 0; t < 1500; t++) { beat(t * 16); seen.add(halves(v).map((c) => c.style.opacity).join()); }
+      const all = [...seen].flatMap((s) => s.split(',').map(Number));
+      expect(seen.size, light).toBeGreaterThan(20);
+      expect(Math.min(...all)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...all)).toBeLessThan(0.7);
+      v.stop();
+    }
   });
 
   it('has no lamps to tap in the settings preview, where a tap closes it', async () => {

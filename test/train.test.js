@@ -147,16 +147,15 @@ describe('the scenery', () => {
   });
 
   it('every cabin has its pictures at both sizes, and its window and lamps on the plate', () => {
-    for (const [id, { glass, boxes, lamps }] of Object.entries(CABINS)) {
-      for (const n of ['day', 'night', 'lit-wall', 'lit-table', 'off-wall', 'off-table']) for (const size of ['', '-4k']) {
+    for (const [id, { glass, lamps, cup }] of Object.entries(CABINS)) {
+      for (const n of ['day', 'night', 'lit-wall', 'lit-table']) for (const size of ['', '-4k']) {
         expect(existsSync(`site/assets/train/cabin-${id}-${n}${size}.webp`), `${id} ${n}${size}`).toBe(true);
       }
       expect(0 < glass[0] && glass[0] < glass[2] && glass[2] < 1 && 0 < glass[1] && glass[1] < glass[3] && glass[3] < 1).toBe(true);
-      lamps.forEach(([x, y], i) => {
-        const [x0, y0, x1, y1] = boxes[i < 2 ? 'wall' : 'table'];
-        expect(x > x0 && x < x1 && y > y0 && y < y1).toBe(true);
-      });
+      expect(existsSync(`site/assets/train/cabin-${id}-near.webp`), `${id} near`).toBe(true);
+      for (const [x, y] of [...lamps, cup]) expect(x > 0 && x < 1920 && y > 0 && y < 1081).toBe(true);
     }
+    expect(existsSync('site/assets/train/steam.webp')).toBe(true);
   });
 });
 

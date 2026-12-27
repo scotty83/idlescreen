@@ -534,6 +534,33 @@ function createRenderer(gl, route, noise, art, winter) {
       });
     }
     gl.bindVertexArray(null);
+    return cast(shift, clock, mood, fall);
+  }
+
+  // What all this throws into the carriage, left and right: by day the shadow
+  // of whatever tree is passing, at golden hour the sun between them, by night
+  // the northern lights. One look at a time, each gone before the next comes.
+  function cast(shift, clock, mood, fall) {
+    const look = mood.night >= 0.5 ? 'night' : mood.gold >= 0.5 ? 'gold' : 'day';
+    const much = Math.max(0, mood[look] * 2 - 1) * (1 - 0.8 * fall);
+    if (look === 'night') {
+      const slow = (phase) => 0.5 + 0.3 * Math.sin(clock * 0.31 + phase) + 0.2 * Math.sin(clock * 0.83 + phase * 2.3);
+      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.10 + 0.26 * v)) };
+    }
+    const shade = [0, 0], { stands, runs } = scenery.view;
+    for (const { name, from, count } of runs) {
+      if (!name.startsWith('near')) continue;
+      for (let i = from; i < from + count; i++) {
+        const at = i * STAND_FLOATS, d = stands[at + 2], h = stands[at + 3];
+        if (d > 90 || h < 5) continue;
+        const across = (stands[at] + shift) / (d * HALF_FOV), wide = 0.16 + 0.3 * h / (d * HALF_FOV);
+        for (const s of [0, 1]) shade[s] += Math.min(1, h / d * 2) * Math.exp(-(((across - (s - 0.5) * 1.1) / wide) ** 2));
+      }
+    }
+    return { look, sides: shade.map((v) => {
+      const dim = 1 - Math.exp(-1.1 * v);
+      return much * (look === 'day' ? 0.42 * dim : 0.62 * (1 - 0.8 * dim));
+    }) };
   }
 
   return { resize, draw, scenery };
@@ -622,7 +649,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
       b.setAttribute('aria-pressed', String(on[lamp]));
       return b;
     });
-    stage.replaceChildren(canvas, ...seat.plates, ...switches);
+    stage.replaceChildren(canvas, ...seat.plates, seat.steam, ...switches);
     seat.step(Infinity); // a lamp may have been switched while this one loaded
     shaded = null; moodAsOf = -1e9;
     fit();
@@ -736,8 +763,9 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     relight(now); size(); seat.step(dt);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, clearing by night.
-    paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
+    const { look, sides } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
     if (timed) gpu.end();
+    seat.outside(look, sides);
   }
 
   // Every frame goes through here. A step down makes a new reflection target,
