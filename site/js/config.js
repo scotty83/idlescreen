@@ -195,11 +195,11 @@ export const TRAIN_SOURCES = Object.freeze({
 
 // How the light outside the train runs. The first is the default, and stays out
 // of the saved config.
-export const TRAIN_LIGHTS = Object.freeze({ cycle: 'Day to night, every 20 min', real: 'Real time', night: 'Always night' });
+export const TRAIN_LIGHTS = Object.freeze({ cycle: 'A day in 20 min', real: 'Local time', night: 'Always night' });
 
 // Whether snow lies outside: by the time of year, or one way all year round.
 // Again the first is the default and is not saved.
-export const TRAIN_SNOW = Object.freeze({ season: 'Snow in winter', always: 'Always snow', never: 'No snow' });
+export const TRAIN_SNOW = Object.freeze({ season: 'Snow in winter', always: 'Snow all year', never: 'No snow' });
 
 export const SCREENSAVER_SOURCES = Object.freeze([
   'art', 'photos', 'gdrivephotos', ...Object.keys(CURATED_SOURCES), ...Object.keys(TRAIN_SOURCES), 'clock', 'worldclocks', 'clockrow',

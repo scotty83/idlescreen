@@ -1466,7 +1466,7 @@ async function openSsPreview(source) {
         onFail: () => { ov.innerHTML = '<div class="ss-preview__hint">This board could not keep the train window running. Tap to close.</div>'; },
       });
       if (view) rememberCabin(view.cabin);
-      if (!view && ov.isConnected) ov.innerHTML = '<div class="ss-preview__hint">This board cannot show the train window. It would show the Art slideshow instead. Tap to close.</div>';
+      if (!view && ov.isConnected) ov.innerHTML = '<div class="ss-preview__hint">This board cannot show the train window. The screensaver will show the Art slideshow instead. Tap to close.</div>';
     } else if (source === 'art') {
       const man = await fetchJSON('data/art-manifest.json');
       const p = man[Math.floor(Math.random() * man.length)];
@@ -1496,7 +1496,7 @@ async function renderScreensaver() {
   const OPTIONS = [
     ['art', 'Art slideshow', ''],
     ...Object.entries(CURATED_SOURCES).map(([id, s]) => [id, s.label, 'curated slideshow']),
-    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, 'live view, beta']),
+    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, 'animated 3D view (beta)']),
     ['photos', 'iCloud Photos', state.cfg.photos.album ? '' : 'no album connected yet'],
     ['gdrivephotos', 'GDrive Photos', state.cfg.gdrivephotos.album ? '' : 'no folder connected yet'],
     ['clock', 'Big clock', ''],
