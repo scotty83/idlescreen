@@ -204,7 +204,7 @@ function createRenderer(gl, route, noise, art, winter) {
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const t of [tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls]) {
+  if (aniso) for (const t of [tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes]) {
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
   }

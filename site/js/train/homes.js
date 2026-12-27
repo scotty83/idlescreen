@@ -9,7 +9,7 @@ export const HOME_FLOATS = 8; // position (out from the window is +z), normal, p
 // and 1 where it is all slope.
 const SIDES = 24, RINGS = [0, 0.25, 0.5, 0.75, 1], RUN = 10;
 function bank({ wide, front }) {
-  const out = [], a = wide + 1.2, b = Math.min(front, 6) + 1.2, at = (k, far) => {
+  const out = [], a = wide + 1.2, b = Math.min(front, 8) + 1.2, at = (k, far) => {
     const t = k / SIDES * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t), round = 1 / (Math.abs(c) ** 4 + Math.abs(s) ** 4) ** 0.25;
     return [(a + far * RUN) * c * round, 0, (b + far * RUN) * s * round, 0, 1, 0, -1, far];
   };

@@ -459,22 +459,22 @@ export const HOUSES = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
 uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, whether it is on our side
-out vec3 vN; out vec2 vUv; out vec3 vP; out float vUp, vOver, vCloud; // how far over the slope its bank is
+out vec3 vN; out vec2 vUv, vLean; out vec3 vP; out float vUp, vOver, vCloud; // how far over the slope its bank is, and how that slope leans
 vec3 turned(vec3 v) { return vec3(uTurn.x * v.x - uTurn.y * v.z, v.y, uTurn.y * v.x + uTurn.x * v.z); }
 void main() {
   vec3 p = turned(aAt) * uHome.w;
   vN = turned(aNormal); vUv = aUv; vUp = aAt.y;
   vP = uHome.xyz + p; // out from the window is away from the viewer
-  vOver = 0.0; vCloud = oct(9, uHome.xz).x;
+  vOver = 0.0; vLean = vec2(0.0); vCloud = oct(9, uHome.xz).x;
   if (aUv.x < 0.0) {
-    float slope = terrain(vP.xz).x;
-    vP.y = mix(vP.y, slope, smoothstep(0.0, 1.0, aUv.y));
-    vOver = vP.y - slope;
+    vec3 slope = terrain(vP.xz); float out1 = smoothstep(0.0, 1.0, aUv.y);
+    vP.y = mix(vP.y, slope.x, out1);
+    vOver = vP.y - slope.x; vLean = slope.yz * 0.187 * out1; // as softly as LAND lights it by the water
   }
   gl_Position = place(vP.x, vP.y, vP.z);
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}
-in vec3 vN; in vec2 vUv; in vec3 vP; in float vUp, vOver, vCloud; out vec4 o;
+in vec3 vN; in vec2 vUv, vLean; in vec3 vP; in float vUp, vOver, vCloud; out vec4 o;
 uniform sampler2D uArt, uGlow; uniform float uLit; uniform vec4 uTurn; uniform vec3 uWall;
 void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
@@ -483,15 +483,16 @@ void main() {
   if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
     float broad = oct(3, vP.xz).x, fine = oct(5, vP.xz).x, mid = oct(4, vP.xz).x;
     vec3 c = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * broad + 0.8 * fine + 0.9 * mid, 0.0, 1.0));
-    c = mix(c, vec3(0.12, 0.19, 0.11), smoothstep(5.0, 12.0, vP.y + 26.0 * broad + 9.0 * mid));
+    c = mix(c, vec3(0.12, 0.19, 0.11), smoothstep(5.0, 12.0, vP.y + 26.0 * broad + 9.0 * mid) * smoothstep(0.3, 1.0, vUv.y)); // a lawn, though it be in a forest
     c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.45 * fine + 0.35 * mid), c, smoothstep(0.5, 2.8, vP.y + 5.0 * mid + 3.0 * fine));
     c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine), uSnow * smoothstep(0.1, 1.5, vP.y + 4.0 * fine + 2.0 * mid));
-    n = vec3(0.0, 1.0, 0.03);
+    n = normalize(vec3(-vLean.x, 1.0, vLean.y));
     float shade = clouds(oct(9, vP.xz).x);
     c *= uAmb * (0.72 + 0.28 * n.y) + uSun * (0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir))) * shade * 0.80;
     c *= mix(mix(0.62, 0.80, uSnow), 1.0, smoothstep(-0.10, -0.01, vUv.y)); // dim against the walls
-    o = vec4(air(c, vP.z, vP.y), smoothstep(0.05, 0.6, vOver)); // and it is lost in the slope
-    if (o.a < 0.02) discard;
+    o = vec4(air(c, vP.z, vP.y), smoothstep(0.05, 0.6 + 1.2 * clamp(vUv.y, 0.0, 1.0), vOver)); // and it is lost in the slope
+    // On the water nothing blends it: there it thins out in grains, which the ripples hide.
+    if (o.a < (uMirror > 0.5 ? fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058)))) : 0.02)) discard;
     return;
   }
   vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vUp));

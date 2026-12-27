@@ -16,7 +16,6 @@ import { existsSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
 import { HOUSES } from '../site/js/train/houses.js';
 import { raiseHomes, HOME_FLOATS } from '../site/js/train/homes.js';
-import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
 import { CABINS, nextCabin } from '../site/js/train/cabins.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
@@ -547,6 +546,17 @@ describe('the hamlets', () => {
     }
   });
 
+  it('stand clear of the hill behind them, and on no cliff', () => {
+    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 120000).filter((h) => !h.own);
+    for (const { name, x, y, d, size, cos, sin, bank } of seen) {
+      const { wide, back, front } = MODELS[name], at = (u, v) => landHeight(noise, x + (cos * u - sin * v) * size, d + (sin * u + cos * v) * size);
+      const behind = Math.max(at(-wide, back), at(wide, back)) - y;
+      if (!bank) expect(behind, `${name} at ${x}, on the water`).toBeLessThan(1.8); // under its eaves
+      else for (const u of [-wide, 0, wide]) expect(y - at(u, -Math.min(front, 8)), `the bank under ${name} at ${x}`).toBeLessThan(10);
+    }
+    expect(seen.filter((h) => !h.bank).length).toBeGreaterThan(80);
+  }, 30000);
+
   // What stands, not only what was chosen: the ground turns some away.
   it('each keep a red house, with room between them all', () => {
     const cells = new Map();
@@ -587,9 +597,9 @@ describe('the hamlets', () => {
     expect(gone).toBeGreaterThan(200);
   }, 30000);
 
-  it('have no tree growing into them', () => {
-    const reach = {};
-    for (const [kind, { at }] of Object.entries(growTrees(false))) {
+  for (const [set, winter] of [['norway', false], ['norway-winter', true]]) it(`have no tree growing into them (${set})`, () => {
+    const reach = {}, MODELS = HOUSES[set].models;
+    for (const [kind, { at }] of Object.entries(growTrees(winter))) {
       let far = 0;
       for (let i = 0; i < at.length; i += TREE_FLOATS) far = Math.max(far, Math.hypot(at[i], at[i + 2]));
       reach[kind] = reach[`near-${kind}`] = far;

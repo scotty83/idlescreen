@@ -89,12 +89,12 @@ export function cabinAt(i) {
   const r = rng((Math.imul(i, 0x5bd1e995) ^ 0x2f1b) >>> 0), x = i * YARD + 15;
   return r() < 0.75 && wooded(x, 78) > 0.98 ? { x, d: 70 + r() * 4, turn: (r() - 0.5) * 0.24, name: pick(r, ['darkcabin', 'turfcabin', 'ochrehouse', 'redhouse']) } : null;
 }
-let yardAt = null, yard = null;
+let yardOf = null, yardAt = null, yard = null;
 export function woodHeight(noise, x, d) {
   const y = woodSlope(noise, x, d), i = Math.round((x - 15) / YARD);
   const off = Math.abs(x - 15 - i * YARD);
   if (off >= LEVEL + 24 || d <= 42 || d >= 97) return y;
-  if (yardAt !== i) { yardAt = i; const c = cabinAt(i); yard = c && { ...c, y: woodSlope(noise, c.x, 67) }; }
+  if (yardAt !== i || yardOf !== noise) { yardOf = noise; yardAt = i; const c = cabinAt(i); yard = c && { ...c, y: woodSlope(noise, c.x, 67) }; }
   if (!yard) return y;
   return y + (yard.y - y) * (1 - smooth(LEVEL, LEVEL + 24, off)) * smooth(42, 63, d) * (1 - smooth(80, 97, d));
 }
@@ -171,7 +171,7 @@ const ISLES = { pines: 13.4, beacon: 15.9, cabin: 10.3, skerry: 6.7, spruces: 14
 const NEAR_ISLES = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef'];
 const FAR_ISLES = ['holm', 'beacon', 'spruces'];
 // How far a tree's branches reach from its trunk, of its height.
-const SPREAD = { spru: 0.36, pine: 0.46, birc: 0.51 };
+const SPREAD = { spru: 0.36, pine: 0.46, birc: 0.65 }; // a bare birch reaches farthest
 const mod = (i, n) => ((i % n) + n) % n;
 
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
@@ -180,6 +180,11 @@ const mod = (i, n) => ((i % n) + n) % n;
 function lanes(noise, sprites) {
   const SPRUCE = ['spruce1', 'spruce2', 'spruce5', 'spruce1', 'spruce4', 'spruce2', 'spruce3', 'pine1', 'pine2', 'pine3'];
   const ground = (x, d) => landHeight(noise, x, d);
+  // Whether the shore is meadow here and not forest, as LAND paints it.
+  const meadow = (x, d) => {
+    const n = (i) => { const [c, s] = OCTAVES[i]; return sampleNoise(noise, c * x - s * d, s * x + c * d); };
+    return ground(x, d) + 26 * n(3) + 9 * n(4) < 8.5;
+  };
   // Whether the land would cut across a building's front, seen from anywhere
   // along the line: a corner in the slope, or a rise between it and the water.
   const buried = (x, d, y, tall, wide) => [0, 5, 12, 22].some((b) => [-1, 0, 1].some((s) =>
@@ -199,16 +204,23 @@ function lanes(noise, sprites) {
       const faces = (r() - 0.5) * 0.14; // the way they look out over the water: all much alike
       // Where one of them fits, at `x` or a little farther on, or null.
       const site = (name, x, tries, free = () => true) => {
-        const { top, wide, front } = HOMES[name], onWater = AFLOAT.includes(name), up = onWater ? 0.7 : 1.9 + r() * 2.6;
+        const { top, wide, front, back } = HOMES[name], onWater = AFLOAT.includes(name), out = Math.min(front, onWater ? 6 : 8), up = onWater ? 0.7 : 1.9 + r() * 2.6;
         const k = (top < 12 ? 1.32 : 1) * (0.95 + r() * 0.1), turn = faces + (r() - 0.5) * 0.10;
         for (; tries > 0 && x < x0 + 445; tries--, x += 9) { // clear of the next hamlet's first
           let d = 170;
           while (d < 620 && ground(x, d) < up) d += 3;
           if (ground(x, d) < up || !free(x)) continue; // the mouth of a fjord, or taken
-          if (onWater) while (d > 180 && ground(x, d) > -0.6) d -= 1.5; // its piles stand in the shallows
+          // Its piles stand in the shallows, and its back clear of the hill.
+          const behind = (out + back + 1) * k;
+          if (onWater) while (d > 180 && (ground(x, d) > -0.6 || Math.max(...[-1, 0, 1].map((s) => ground(x + s * wide * k, d + behind))) > 1.2)) d -= 1.5;
           // It stands on a bank dug level with the slope behind the middle of the house,
           // or its uphill side would be buried.
-          const mid = d + Math.min(front, 6) * k, y = onWater ? 0 : 0.2 + Math.max(...[-0.8, 0, 0.8].map((s) => ground(x + s * wide * k, mid)));
+          const mid = d + out * k, y = onWater ? 0 : 0.2 + Math.max(...[-0.8, 0, 0.8].map((s) => ground(x + s * wide * k, mid)));
+          // Not where its bank would hang in the air, on a corner of the land, nor by the
+          // edge of a cove, where it would run out into the water.
+          if (!onWater && [-1, -0.5, 0, 0.5, 1].some((s) => ground(x + s * (wide + 3) * k, d - 3 * k) < y - 8)) continue;
+          if (!onWater && [-1, 1].some((s) => ground(x + s * (wide + 9) * k, mid) < 0.5)) continue;
+          if (!onWater && [-1, 0, 1].filter((s) => meadow(x + s * (wide + 8) * k, d - 4)).length < 2) continue; // houses stand in the open
           if (!buried(x, d, y, top * k, 2 * wide * k)) return { x, args: [name, x, mid, y, k, 1, !onWater, turn] };
         }
         return null;
@@ -216,13 +228,17 @@ function lanes(noise, sprites) {
       // The red one has first choice of the ground, and the rest stand about it.
       const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 40);
       if (!red) return [];
-      const all = [red.args];
+      const all = [red.args], left = [];
       let x = Math.max(from, red.x - 28 * (k + 1)); // where the red one had to walk, they follow
       for (const name of names) {
         if (name === names[k]) continue;
         x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here
         const at = site(name, x, 8, (x) => Math.abs(x - red.x) > 24);
-        if (at) { all.push(at.args); x = at.x; }
+        if (at) { all.push(at.args); x = at.x; } else left.push(name);
+      }
+      for (const name of left) { // wherever there is room for them yet
+        const at = site(name, from, 40, (x) => all.every(([, other]) => Math.abs(x - other) > 26));
+        if (at) all.push(at.args);
       }
       return all;
     };
