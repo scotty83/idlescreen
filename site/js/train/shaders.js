@@ -360,44 +360,59 @@ void main() {
 };
 
 // The painted forest lies on the slope, and would end in a bare curve against
-// the sky. Small spruces stand wherever a wooded hill turns away from the
-// window, found here from the land itself; everywhere else they have no size.
+// whatever is behind it. Small spruces stand wherever a wooded hill turns away
+// from the window at any point of the ride past it, found here from the land
+// itself. Each keeps its place and its height throughout: that a hill has
+// turned is no reason for a tree to grow.
 export const SPIRES = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
 uniform float uAlong;
-out vec4 vS; out vec4 vP;
+out vec4 vS; out vec4 vP; flat out vec4 vTree;
+// Where a whole treetop stands clear in the painted canopy: the tip of each, in its pixels.
+const vec2 TIPS[8] = vec2[8](vec2(884, 136), vec2(974, 342), vec2(464, 297), vec2(817, 583), vec2(876, 489), vec2(406, 249), vec2(525, 154), vec2(108, 787));
 void main() {
   float col = mod(floor((aGrid.x * aGrid.z - mod(uAlong, aGrid.z) + uAlong) / aGrid.z + 0.5), 3072.0 / aGrid.z);
   vec2 key = vec2(col, floor(aGrid.y));
-  float r1 = fract(sin(dot(key, vec2(12.9898, 78.233))) * 4375.85), r2 = fract(r1 * 91.7), r3 = fract(r1 * 737.3);
+  float r1 = fract(sin(dot(key, vec2(12.9898, 78.233))) * 4375.85), r2 = fract(r1 * 91.7), r3 = fract(r1 * 737.3), r4 = fract(r1 * 3191.9);
   vec2 p = vec2((aGrid.x + r2 - 0.5) * aGrid.z - mod(uAlong, aGrid.z), aGrid.y * (1.0 + 0.044 * (r3 - 0.5)));
-  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0);
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0); vTree = vec4(0.0);
   if (abs(p.x) > p.y / uProj.x * 1.02 + 8.0) return;
   vec3 land = terrain(p);
   float broad = oct(3, p).x;
-  // How the ground runs along the line of sight, against the line of sight itself: level with it at the crest.
-  float turn = land.z + p.x / p.y * land.y - (land.x - uEye) / p.y;
-  float on = smoothstep(-0.42, -0.24, turn) * (1.0 - smoothstep(0.02, 0.08, turn)); // they rise and sink as the hill turns
-  on *= smoothstep(0.50, 0.66, 1.0 / sqrt(1.0 + dot(land.yz, land.yz) * 0.75) + 0.10 * broad) * (1.0 - smoothstep(210.0, 330.0, land.x + 160.0 * broad)) * smoothstep(8.0, 16.0, land.x);
-  if (on < 0.05) return;
-  float tall = (9.0 + 8.0 * r1) * on;
+  // How steeply the ground meets the line of sight: 0 at the crest, more where it
+  // faces the window, less where it is turned away. From one edge of the window to
+  // the other it goes from turn - lean to turn + lean, at the line's middling height.
+  float turn = land.z - (land.x - 15.0) / p.y, lean = 0.53 * abs(land.y);
+  if (turn + lean < -0.34) return; // behind the hill all the way past
+  float wood = smoothstep(0.50, 0.66, 1.0 / sqrt(1.0 + dot(land.yz, land.yz) * 0.75) + 0.10 * broad) * (1.0 - smoothstep(210.0, 330.0, land.x + 160.0 * broad)) * smoothstep(8.0, 16.0, land.x);
+  // They thin out, whole trees at a time, where it only ever faces the window and
+  // the painted ones nearly do, and none stands out on the bare rock.
+  if (0.60 * smoothstep(0.20, 0.75, turn - lean) >= r4 || wood < 0.55 + 0.4 * r4) return;
+  float tall = (9.0 + 8.0 * r1) * (0.6 + 0.4 * wood);
   vec2 q = gl_VertexID == 0 ? vec2(-1.0, 0.0) : gl_VertexID == 1 ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-  vS = vec4(q, r2, on);
-  vP = vec4(p.y, land.x + q.y * tall, 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(normalize(vec3(-land.y, 1.0, land.z)), uDir)), 0.0);
+  // In the light that lies on the forest there (LAND).
+  float soft = mix(0.85, 0.50, smoothstep(700.0, 4200.0, p.y)) * mix(0.22, 1.0, smoothstep(30.0, 190.0, land.x));
+  vec3 n = normalize(vec3(-land.y * soft, 1.0, land.z * soft));
+  float sun = (0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir))) * (0.78 + 0.44 * smoothstep(-0.18, 0.22, oct(9, p).x)) * 0.80;
+  vS = vec4(q, 0.72 + 0.28 * n.y, sun);
+  vP = vec4(p.y, land.x + q.y * tall, (r3 < 0.5 ? q.x : -q.x) * tall * 0.25, (1.0 - q.y) * tall);
+  vTree = vec4(TIPS[int(r2 * 7.99)] / 1024.0, r4 * 9.0, (0.78 + 0.34 * r3) * (1.0 + 0.6 * broad));
   gl_Position = place(p.x + q.x * tall * 0.25, land.x - 0.8 + q.y * tall, p.y);
 }`,
   frag: `${HEAD}${AIR}
-in vec4 vS; in vec4 vP; out vec4 o;
+in vec4 vS; in vec4 vP; flat in vec4 vTree; out vec4 o;
+uniform sampler2D uCanopy;
 void main() {
-  float up = vS.y, tier = fract(up * 4.0 + vS.z * 7.0 + 0.7 * abs(vS.x)), px = fwidth(vS.x);
-  float edge = (1.0 - up) * (0.62 + 0.38 * (1.0 - tier)) - abs(vS.x); // boughs in tiers, drooping at the ends
+  float up = vS.y, tier = fract(up * 5.0 + vTree.z + 0.7 * abs(vS.x)), px = fwidth(vS.x);
+  float edge = (1.0 - up) * (0.62 + 0.38 * (1.0 - tier)) * smoothstep(-0.03, 0.10, up) - abs(vS.x); // boughs in tiers, drooping at the ends, and drawn in at the foot
   float a = clamp(edge / max(px, 0.001) + 0.5, 0.0, 1.0);
   if (a < 0.1) discard;
-  float light = clamp(0.20 + 0.35 * up + 0.30 * vS.z - 0.30 * tier - 0.25 * vS.x, 0.0, 1.0);
-  vec3 c = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), light); // as the painted ones
-  c = mix(c, vec3(0.68, 0.74, 0.84), uSnow * (0.22 + 0.40 * smoothstep(0.2, 0.9, 1.0 - tier) * vS.z + 0.25 * up));
-  c *= uAmb * 0.93 + uSun * vP.z * 0.80;
+  // One of the painted forest's own trees, coloured as that is.
+  vec2 crowns = texture(uCanopy, vTree.xy + vec2(vP.z / 320.0, vP.w / 256.0)).rg * vTree.w * smoothstep(vec2(-0.25, -0.45), vec2(0.75, 0.65), vec2(up)); // its foot in its neighbours' shade
+  vec3 c = mix(vec3(0.045, 0.100, 0.080), vec3(0.25, 0.35, 0.165), clamp(crowns.r * 1.25 - 0.10, 0.0, 1.0));
+  c = mix(c, vec3(0.68, 0.74, 0.84), uSnow * clamp(crowns.g * 1.05 - 0.05, 0.04, 0.92));
+  c *= uAmb * vS.z + uSun * vS.w;
   o = vec4(air(c, vP.x, vP.y), a);
 }`,
 };

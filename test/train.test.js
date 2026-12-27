@@ -17,6 +17,7 @@ import { ATLAS } from '../site/js/train/atlas.js';
 import { HOUSES } from '../site/js/train/houses.js';
 import { raiseHomes, HOME_FLOATS } from '../site/js/train/homes.js';
 import { CABINS, nextCabin } from '../site/js/train/cabins.js';
+import { SPIRES } from '../site/js/train/shaders.js';
 import { rough, spring } from '../site/js/train/ride.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
@@ -557,6 +558,15 @@ describe('the 3D trees', () => {
   });
 });
 
+describe('the spruces on the hills', () => {
+  // A hill turns as the train goes by. What grows on it must not know.
+  it('stand or not, and as high as they do, whatever the train sees of the hill', () => {
+    const [, decided] = SPIRES.vert.match(/vec3 land = terrain\(p\);([^]*?float tall = [^;]+;)/);
+    expect(decided).toContain('return');
+    expect(decided).not.toMatch(/p\.x|uEye|uAlong|uProj/);
+  });
+});
+
 describe('the hamlets', () => {
   const MODELS = HOUSES.norway.models, REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'];
   // Every building met along the line, by where it stands.
@@ -593,6 +603,15 @@ describe('the hamlets', () => {
       }
     }
     expect(seen.filter((h) => !h.bank).length).toBeGreaterThan(80);
+  }, 30000);
+
+  it('stand with the shore behind them and to either side, those on the water', () => {
+    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 150000).filter((h) => !h.own && !h.bank);
+    expect(seen.length).toBeGreaterThan(80);
+    for (const { name, x, d, size, cos, sin } of seen) for (const u of [-1, 0, 1]) {
+      const { wide, back } = MODELS[name], at = [x + (cos * u * wide - sin * back) * size + u * 12, d + (sin * u * wide + cos * back) * size];
+      expect(Math.max(...[3, 7, 11].map((far) => landHeight(noise, at[0], at[1] + far))), `${u ? 'beside' : 'behind'} ${name} at ${x}`).toBeGreaterThan(u ? 1 : 0);
+    }
   }, 30000);
 
   it("keep their banks off one another's walls", () => {

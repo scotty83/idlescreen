@@ -228,6 +228,8 @@ function lanes(noise, sprites) {
           // Its piles stand in the shallows, and its walls clear of the hill.
           const deep = (out + back + 1) * k, inland = () => [0.25, 0.5, 0.75, 1].some((v) => [-1, -0.5, 0, 0.5, 1].some((s) => ground(x + s * wide * k, d + v * deep) > 1.2));
           if (onWater) while (d > 180 && (ground(x, d) > -0.6 || inland())) d -= 1.5;
+          // With the shore behind it and showing on either side: off a point of land it would look adrift.
+          if (onWater && ([-1, 0, 1].some((s) => ground(x + s * wide * k, d + (out + back) * k + 3) <= 0) || [-1, 1].some((s) => ground(x + s * (wide * k + 13), d + (out + back) * k + 8) < 1.5))) continue;
           // It stands on a bank dug level with the slope behind the middle of the house,
           // or its uphill side would be buried.
           const mid = d + out * k, y = onWater ? 0 : 0.2 + Math.max(...[-0.8, 0, 0.8].map((s) => ground(x + s * wide * k, mid)));
@@ -246,7 +248,12 @@ function lanes(noise, sprites) {
         return null;
       };
       // The red one has first choice of the ground, and the rest stand about it.
-      const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 60);
+      const k = names.findIndex((name) => REDS.includes(name));
+      let red = site(names[k], from + k * 28, 60);
+      if (!red) { // no shore for that one: another, that nobody near by has
+        const others = [...names, ...hamlet(i - 1), ...hamlet(i + 1)], spare = REDS.filter((name) => !AFLOAT.includes(name) && !others.includes(name));
+        while (!red && spare.length) red = site(names[k] = i % 2 ? spare.pop() : spare.shift(), from + k * 28, 60);
+      }
       if (!red) return [];
       all.push(red.args);
       let x = Math.max(from, red.x - 28 * (k + 1)); // where the red one had to walk, they follow

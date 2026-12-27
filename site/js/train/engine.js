@@ -232,12 +232,12 @@ function createRenderer(gl, route, noise, art, winter) {
       buffer(index, gl.ELEMENT_ARRAY_BUFFER);
     }) };
   };
-  // Where a spruce may stand on a hill's crest: rows out from the window, each
-  // spaced so its trees stay where they are as the train goes by.
+  // Where a spruce may stand on a hill that turns away: rows out from the window, from
+  // the nearest shore, each spaced so its trees stay where they are as the train goes by.
   const spires = (() => {
     const at = [];
-    for (let d = 360; d < 2800; d *= 1.046) {
-      const gap = gridSpacing(2 * d * HALF_FOV * 1.04 / 270), half = Math.ceil(d * HALF_FOV * 1.04 / gap) + 1;
+    for (let d = 226; d < 2800; d *= 1.046) {
+      const gap = gridSpacing(Math.max(3, 2 * d * HALF_FOV * 1.04 / 270)), half = Math.ceil(d * HALF_FOV * 1.04 / gap) + 1;
       for (let c = -half; c <= half; c++) at.push(c, d, gap);
     }
     return { count: at.length / 3, vao: vao(() => { buffer(new Float32Array(at)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1); }) };
@@ -581,6 +581,7 @@ function createRenderer(gl, route, noise, art, winter) {
     if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     {
       const u = use(prog.spires, false);
+      unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
       gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
       gl.bindVertexArray(spires.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, spires.count);
     }
