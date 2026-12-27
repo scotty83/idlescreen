@@ -902,7 +902,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     on[lamp] = !on[lamp];
     pacer.rest(); // redrawing the cabin is no sign of a slow board
     for (const b of stage.querySelectorAll(`[data-lamp=${lamp}]`)) b.setAttribute('aria-pressed', String(on[lamp]));
-    if (still) seat.step(Infinity);
+    if (still) { seat.step(Infinity); last = null; show(performance.now()); } // no frame would come for a while
   };
   view.pause = () => cancelAnimationFrame(raf);
 

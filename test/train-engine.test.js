@@ -254,6 +254,23 @@ describe('the cabin', () => {
     v.stop();
   });
 
+  it('shows a lamp switched in a view that stands still at once, in all that it lights', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const now = () => thrown.slice(thrown.lastIndexOf('all'));
+    const noon = await engine.createTrain(host(), { route: 'norway', winter: false, cabin: 'dining', touch: true, light: 'real', loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
+    expect(now()).toEqual(['all', 'pool 1', 'pool 1']);
+    noon.tap(lamps(noon)[0]);
+    expect(now()).toEqual(['all', 'pool 1']);
+    noon.stop();
+    // The moon's light lies over the table lamp's, and has a picture for it lit and one for it not.
+    const moonlit = () => drawn.filter((d) => d.name === 'dining-moon').slice(-2).map((d) => d.alpha);
+    const night = await engine.createTrain(host(), { route: 'norway', winter: false, cabin: 'dining', touch: true, light: 'night', from: 15888 });
+    expect(moonlit()).toEqual([0, 1]);
+    night.tap(lamps(night)[2]);
+    expect(moonlit()).toEqual([1, 0]);
+    night.stop();
+  });
+
   it('keeps the lamps as they were when the cabin changes, and stays put when one will not load', async () => {
     const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night' });
     v.tap(lamps(v)[2]);

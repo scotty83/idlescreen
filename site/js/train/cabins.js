@@ -134,12 +134,18 @@ export async function loadCabin(id, picture, big, on) {
     p.c.style.cssText = `left:${(x + left) / W * 100}%;top:${y / H * 100}%;width:${(right - left) / W * 100}%;height:${h / H * 100}%`;
     return { ...p, left, mid: i * step - left };
   });
-  // Only once there is a moon to see it by.
+  // Only once there is a moon to see it by. Its picture is never darker than the
+  // room it lies over, and so comes twice: the table lamp off above, lit below.
   function moonrise(p) {
     if (!p.stale) return;
     p.stale = false;
-    const { ctx, c, left, mid } = p, ramp = ctx.createLinearGradient(mid - step, 0, mid + step, 0);
-    ctx.drawImage(art.moon, -left, 0, MOON_BOX[2], MOON_BOX[3]);
+    const { ctx, c, left, mid } = p, ramp = ctx.createLinearGradient(mid - step, 0, mid + step, 0), [, , w, h] = MOON_BOX;
+    ['copy', 'lighter'].forEach((how, i) => {
+      ctx.globalCompositeOperation = how;
+      ctx.globalAlpha = i ? level.table : 1 - level.table;
+      ctx.drawImage(art.moon, 0, i * h, w, h, -left, 0, w, h);
+    });
+    ctx.globalAlpha = 1;
     // Laid over one another they come to a little less than their sum: more where two share.
     [0, 0.55, 1, 0.55, 0].forEach((a, i) => ramp.addColorStop(i / 4, `rgba(0,0,0,${a})`));
     ctx.globalCompositeOperation = 'destination-in';
@@ -322,7 +328,7 @@ export async function loadCabin(id, picture, big, on) {
         level[lamp] = to > from ? Math.min(to, from + dt / FADE_S) : Math.max(to, from - dt / FADE_S);
         moved = true;
       }
-      if (moved) { for (const p of [day, night, ...pieces]) p.stale = true; seen(); dress(true); }
+      if (moved) { for (const p of [day, night, ...pieces, ...beams]) p.stale = true; seen(); dress(true); }
       paint(day); paint(night);
     },
   };
