@@ -289,6 +289,36 @@ describe('the cabin', () => {
     expect(live()).toBe(0);
   });
 
+  it('rocks the room over a view that lies still, with no edge of either ever showing, and not where motion is unwelcome', async () => {
+    const { FARTHEST } = await import('../site/js/train/ride.js'), { CABINS } = await import('../site/js/train/cabins.js');
+    const REST = 'translate(0.000px, 0.000px)', part = (v, name) => v.el.querySelector(`.trainwin__${name}`).style;
+    for (const [w, h] of [[1920, 1040], [1920, 1080], [1024, 768]]) for (const cabin of Object.keys(CABINS)) {
+      vi.stubGlobal('innerWidth', w); vi.stubGlobal('innerHeight', h);
+      const v = await engine.createTrain(host(), { route: 'norway', cabin, light: 'night', from: 51648 });
+      const seen = new Set();
+      for (let t = 1; t < 90; t++) { beat(t * 16); seen.add(part(v, 'stage').transform); }
+      expect(seen.size).toBeGreaterThan(80);
+      expect([...seen].every((s) => /^translate\(-?[\d.]+px, -?[\d.]+px\)$/.test(s))).toBe(true); // to lean or turn it costs a board five frames in sixty
+      expect(part(v, 'view').transform).toBe('');
+      const box = (name) => ['left', 'top', 'width', 'height'].map((k) => parseFloat(part(v, name)[k]));
+      const [x, y, wide, tall] = box('stage'), far = FARTHEST.map((f) => f * wide);
+      expect(Math.max(x + far[0], y + far[1])).toBeLessThan(0);
+      expect(x + wide - far[0]).toBeGreaterThan(w); expect(y + tall - far[1]).toBeGreaterThan(h);
+      const [cx, cy, cw, ch] = box('view'), [l, t, r, b] = CABINS[cabin].glass;
+      expect(cx).toBeLessThan(x + l * wide - far[0]); expect(cy).toBeLessThan(y + t * tall - far[1]);
+      expect(cx + cw).toBeGreaterThan(x + r * wide + far[0]); expect(cy + ch).toBeGreaterThan(y + b * tall + far[1]);
+      v.stop();
+    }
+    const calm = await engine.createTrain(host(), { route: 'norway', light: 'night', from: 51648, sway: false });
+    for (let t = 1; t < 60; t++) beat(t * 16);
+    expect(part(calm, 'stage').transform.replaceAll('-', '')).toBe(REST);
+    calm.stop();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const still = await engine.createTrain(host(), { route: 'norway', light: 'night' });
+    expect(part(still, 'stage').transform.replaceAll('-', '')).toBe(REST);
+    still.stop();
+  });
+
   it('swings what hangs loose, each flower going with its stem, and none of it where motion is unwelcome', async () => {
     const loose = (v) => [...v.el.querySelectorAll('.trainwin__cabin--loose')].map((c) => c.style.transform);
     const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night', from: 51648 });

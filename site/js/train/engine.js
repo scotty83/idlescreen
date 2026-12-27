@@ -1,7 +1,8 @@
 // The train window: a first class seat, and a country going by outside. The
 // cabin is a still picture with the glass cut out of it (the seat never moves
 // relative to the window, so drawing it live would buy nothing; cabins.js),
-// laid over a WebGL canvas exactly the size of the glass.
+// laid over a WebGL canvas a hair larger than the glass. As the train rides, the
+// picture shifts over the canvas (ride.js), and the canvas itself lies still.
 //
 // createTrain() answers once a first frame is on the canvas, or null when this
 // board cannot show it, and the caller puts up something else. Whoever creates
@@ -13,7 +14,7 @@ import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, landHeight } from './scenery.js';
-import { rough, spring } from './ride.js';
+import { FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
@@ -25,7 +26,13 @@ const SPEED = 6.5; // metres a second. Faster, and the near bank strobes.
 // drops a few frames every eight seconds (its clock and the panel's differ a
 // little), and a longer smear on the frame after each gap hides the step.
 const shutter = (dt) => (dt > 0.025 ? 0.95 : 0.6);
-const TILT = 0.0021; // how far the track tilts the carriage, in radians: some three pixels of the view on a full screen
+const TILT = 0.0018; // how far a push of the track tilts the carriage, in radians: some three pixels of the view on a full screen
+const HEAVE = 0.025; // and lifts it, in metres: felt up close
+// Round the glass, how much more of the view is drawn than shows, as shares of the
+// picture's width and height: the window shifts over it. And how much larger than
+// the screen the picture is, so that no edge of it shows either.
+const SPARE = [FARTHEST[0] + 0.001, FARTHEST[1] * PLATE_ASPECT + 0.001];
+const ROOMY = 1 / (1 - 2 * Math.max(...SPARE));
 const ART = 'assets/train/';
 const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen has them: more is lost in the motion, and costs smoothness
 // Snow hangs in the air and the train runs through it: distance and cell size,
@@ -408,7 +415,7 @@ function createRenderer(gl, route, noise, art, winter) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, tilt = 0, steady = false) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip } = { lift: 0, tip: 0 }) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const lights = mood.night * (1 - fall); // the lights overhead catch the snow a little
@@ -441,16 +448,16 @@ function createRenderer(gl, route, noise, art, winter) {
     // Travel reaches the shaders only as a position within a repeating tile,
     // worked out here in double precision, so week two is as sharp as minute one.
     OCTAVES.forEach(([c, s], i) => octaves.set([c, s, frac(c * x), frac(s * x)], i * 4));
-    // A carriage is never quite still: a couple of millimetres, felt up close.
-    // And it rolls a little on its springs, which tips all that is outside, near and far alike.
-    const aim = [proj[0], proj[1], proj[2] + tilt * proj[1]];
-    const sway = steady ? 0 : 0.022 * Math.sin(clock * 1.7) + 0.013 * Math.sin(clock * 2.9 + 1);
+    // A carriage is never quite still. It rolls a little on its springs, which moves
+    // all that is outside, near and far alike, and it rises, which is felt up close.
+    const aim = [proj[0], proj[1], proj[2] + TILT * rise * proj[1]];
+    const sway = HEAVE * rise, wide = proj[1] / proj[0], nose = [tip / wide, -tip * wide];
 
     const unit = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); };
     unit(0, tex.noise);
     const use = ({ p, u }, mirror) => {
       gl.useProgram(p);
-      gl.uniform3fv(u.uProj, aim); gl.uniform1f(u.uEye, above + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
+      gl.uniform3fv(u.uProj, aim); gl.uniform2fv(u.uTip, nose); gl.uniform1f(u.uEye, above + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
       gl.uniform3fv(u.uSun, look.sun); gl.uniform3fv(u.uAmb, look.amb); gl.uniform3fv(u.uHaze, look.haze);
       gl.uniform3fv(u.uCard, look.card); gl.uniform3fv(u.uDir, look.dir); gl.uniform1f(u.uThick, look.thick);
       if (u.uSnow) gl.uniform1f(u.uSnow, winter ? 1 : 0);
@@ -598,7 +605,7 @@ function createRenderer(gl, route, noise, art, winter) {
     const { p, u } = prog.shutter;
     gl.useProgram(p);
     unit(1, flatView.color); unit(2, flatView.depth);
-    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, aim);
+    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, aim); gl.uniform2fv(u.uTip, nose);
     gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall), mood.night);
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
     gl.uniform4f(u.uSmear, smear, smear / 15, 1 / width, above + sway);
@@ -694,27 +701,38 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   const big = (innerWidth || 1920) * (globalThis.devicePixelRatio || 1) > 2200;
   const root = document.createElement('div');
   root.className = 'trainwin';
-  root.innerHTML = `<div class="trainwin__stage"><canvas class="trainwin__view"></canvas></div>
+  root.innerHTML = `<canvas class="trainwin__view"></canvas><div class="trainwin__stage"></div>
     ${readout ? '<div class="trainwin__readout"></div>' : ''}`;
   const canvas = root.querySelector('canvas');
   // The stage covers the screen at the plate's own shape, centred. Worked out
   // here rather than with container units, which the oldest boards lack.
   const stage = root.querySelector('.trainwin__stage');
-  let glass = [1716, 720], seat = null;
+  let glass = [1716, 720], seat = null, broad = 0, lies = '';
   const on = { wall: true, table: true }; // the lamps: lit each time one sits down
   function fit() {
     const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
-    const wide = Math.max(w, h * PLATE_ASPECT), tall = wide / PLATE_ASPECT;
-    stage.style.cssText = `width:${wide}px;height:${tall}px;left:${(w - wide) / 2}px;top:${(h - tall) / 2}px`;
-    const [left, top, right, bottom] = seat.glass, across = right - left + 0.006, down = bottom - top + 0.01;
-    canvas.style.left = `${(left - 0.003) * 100}%`;
-    canvas.style.top = `${(top - 0.005) * 100}%`;
-    canvas.style.width = `${across * 100}%`;
-    canvas.style.height = `${down * 100}%`;
+    const wide = ROOMY * Math.max(w, h * PLATE_ASPECT), tall = wide / PLATE_ASPECT;
+    const x = (w - wide) / 2, y = (h - tall) / 2;
+    stage.style.cssText = `width:${wide}px;height:${tall}px;left:${x}px;top:${y}px`;
+    broad = wide; lies = '';
+    const [left, top, right, bottom] = seat.glass, across = right - left + 2 * SPARE[0], down = bottom - top + 2 * SPARE[1];
+    // On whole pixels: this one lies still, and stays as sharp as it is drawn.
+    const [from, to, over, deep] = [x + (left - SPARE[0]) * wide, y + (top - SPARE[1]) * tall, across * wide, down * tall].map(Math.round);
+    canvas.style.cssText = `width:${over}px;height:${deep}px;left:${from}px;top:${to}px`;
     // Some windows are larger than others. What it costs to draw them is not:
     // each gets as many pixels as one of ordinary size, spread a little thinner.
-    const spread = Math.min(1, Math.sqrt(ORDINARY / (across * down)));
-    glass = [wide * across * spread, tall * down * spread];
+    // Nor does what lies past the edges of the screen, but where a pixel drawn is
+    // a pixel shown: there a hair fewer would blur them all.
+    const spread = Math.min(1, Math.sqrt(ORDINARY / (across * down))) / (sharp > 1 ? ROOMY : 1);
+    glass = [over * spread, deep * spread];
+  }
+
+  // The room shifts as one's head does. The land is too far off for that: the
+  // window passes over it. Only ever straight across and down: a picture that
+  // leans or turns costs a Desk Pro G2 five frames in sixty.
+  function pose({ across, down }) {
+    const to = `translate(${(across * broad).toFixed(3)}px, ${(down * broad).toFixed(3)}px)`;
+    if (to !== lies) stage.style.transform = lies = to; // at rest, nothing to do
   }
 
   // A plate is a picture the size of the screen: its memory goes back at once,
@@ -736,7 +754,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
       b.setAttribute('aria-pressed', String(on[lamp]));
       return b;
     });
-    stage.replaceChildren(canvas, ...seat.plates, seat.steam, ...switches);
+    stage.replaceChildren(...seat.plates, seat.steam, ...switches);
     seat.step(Infinity); // a lamp may have been switched while this one loaded
     shaded = null; moodAsOf = -1e9;
     fit();
@@ -820,7 +838,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   const spot = 10 + Math.floor(Math.random() * 200), woodland = Math.random() < 0.4 ? wood(spot) : null;
   let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : woodland ? woodland.x - woodland.half - 60 : arm(spot).x - 330);
   let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
-  const springs = spring(0.95, 0.24);
+  const rides = ride();
   sit(seat);
   addEventListener('resize', fit);
 
@@ -849,9 +867,11 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     last = now;
     x += dt * SPEED; clock += dt; toured += dt;
     relight(now); size(); seat.step(dt); seat.swing(dt, x, sway);
+    const rock = rides(dt, x, sway);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, TILT * springs(dt, sway ? rough(x) : 0), !sway);
+    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock);
+    pose(rock);
     if (timed) gpu.end();
     seat.outside(look, sides, moon);
   }

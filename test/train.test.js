@@ -18,7 +18,7 @@ import { HOUSES } from '../site/js/train/houses.js';
 import { raiseHomes, HOME_FLOATS } from '../site/js/train/homes.js';
 import { CABINS, nextCabin } from '../site/js/train/cabins.js';
 import { SPIRES } from '../site/js/train/shaders.js';
-import { rough, spring } from '../site/js/train/ride.js';
+import { FARTHEST, ride, rough, spring } from '../site/js/train/ride.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
 
@@ -972,5 +972,36 @@ describe('the ride', () => {
     let at; for (let i = 0; i < 1200; i++) at = s(1 / 60, 0);
     expect(Math.abs(at)).toBeLessThan(0.001);
     expect(spring(1.25, 0.07)(0, 1)).toBe(0);
+  });
+
+  it('moves the room a moment after the carriage, not just as the carriage does, and never past the room to spare', () => {
+    const rides = ride(), seen = [];
+    for (let t = 0; t < 7200; t += 1 / 30) seen.push(rides(1 / 30, 300000 + t * 6.5, true));
+    for (const [k, i] of [['across', 0], ['down', 1]]) {
+      const far = seen.reduce((most, p) => Math.max(most, Math.abs(p[k])), 0);
+      expect(far, k).toBeLessThan(FARTHEST[i]); // short of where it would be held
+      expect(far, k).toBeGreaterThan(FARTHEST[i] / 2);
+    }
+    // How alike two of them are, one taken `late` frames after the other.
+    const alike = (a, b, late) => {
+      let ab = 0, aa = 0, bb = 0;
+      for (let i = 0; i + late < seen.length; i++) { const p = seen[i][a], q = seen[i + late][b]; ab += p * q; aa += p * p; bb += q * q; }
+      return Math.abs(ab) / Math.sqrt(aa * bb);
+    };
+    const best = (a, b) => { let at = 0; for (let late = 0; late < 30; late++) if (alike(a, b, late) > alike(a, b, at)) at = late; return at / 30; };
+    for (const pair of [['tip', 'across'], ['lift', 'down']]) {
+      expect(best(...pair), pair.join()).toBeGreaterThan(0.2);
+      expect(best(...pair), pair.join()).toBeLessThan(0.6);
+    }
+    expect(alike('lift', 'tip', 0)).toBeLessThan(0.7);
+  });
+
+  it('comes to rest when it may not rock, and never stirs without having rocked', () => {
+    const rides = ride(), calm = ride();
+    for (let t = 0; t < 60; t += 1 / 60) rides(1 / 60, 1000 + t * 6.5, true);
+    let at; for (let t = 60; t < 80; t += 1 / 60) at = rides(1 / 60, 1000 + t * 6.5, false);
+    for (const [k, v] of Object.entries(at)) expect(Math.abs(v), k).toBeLessThan(1e-6);
+    for (let t = 0; t < 5; t += 1 / 60) at = calm(1 / 60, 1000 + t * 6.5, false);
+    for (const [k, v] of Object.entries(at)) expect(Math.abs(v), k).toBe(0);
   });
 });

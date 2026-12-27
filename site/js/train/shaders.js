@@ -10,6 +10,7 @@ precision highp float;
 precision highp int;
 precision highp sampler2D; // the noise carries heights; the default is low
 uniform vec3 uProj;   // x scale, y scale, y shift
+uniform vec2 uTip;    // the carriage's nose up or down: how much of y goes to x, and of x to y
 uniform float uEye;
 uniform float uMirror; // 1 while drawing what the water reflects
 uniform vec3 uSun, uAmb, uHaze, uCard, uDir;
@@ -20,7 +21,8 @@ uniform float uSnow; // 1 with winter on the ground
 const PLACE = `
 vec4 place(float x, float y, float d) {
   float yy = mix(y, -y, uMirror);
-  return vec4(x * uProj.x, (yy - uEye) * uProj.y - uProj.z * d, d - 20.0, d); // finite at any distance
+  vec2 at = vec2(x * uProj.x, (yy - uEye) * uProj.y - uProj.z * d);
+  return vec4(at + uTip * at.yx, d - 20.0, d); // finite at any distance
 }`;
 
 // Distance and low mist, the depth cue the whole look leans on.
@@ -145,18 +147,19 @@ float star(vec2 p) {
   return (1.0 - smoothstep(0.0, 0.11, length(f - (vec2(a, b) - 0.5) * 0.7))) * step(0.86, m) * (0.35 + 0.65 * a);
 }
 void main() {
-  float s = (vN.y + uProj.z) / uProj.y; // slope above the horizon
+  vec2 at = vN - uTip * vN.yx; // the tip of it undone
+  float s = (at.y + uProj.z) / uProj.y; // slope above the horizon
   if (uMirror > 0.5) s = -s - 0.0;
-  vec2 uv = vec2(vN.x * 0.5 * uSkyAt.y + uSkyAt.x, 1.0 - clamp(s / 0.42, 0.004, 0.996));
+  vec2 uv = vec2(at.x * 0.5 * uSkyAt.y + uSkyAt.x, 1.0 - clamp(s / 0.42, 0.004, 0.996));
   vec3 day = texture(uDay, uv).rgb, gold = texture(uGold, uv).rgb;
   float up = clamp(s / 0.28, 0.0, 1.0);
   // Evening settles over the painted clouds: peach low down, toward the sun.
-  float west = exp(-abs(vN.x / uProj.x + 0.40) * 1.5);
+  float west = exp(-abs(at.x / uProj.x + 0.40) * 1.5);
   gold = mix(vec3(dot(gold, vec3(0.35, 0.45, 0.20))), gold, 0.62) * vec3(1.02, 0.99, 0.97);
   gold = mix(gold, mix(vec3(0.80, 0.73, 0.80), vec3(1.0, 0.83, 0.62), west), 0.80 * exp(-max(s, 0.0) * 8.0));
   vec3 c = day * uMood.x + gold * uMood.y;
   // Low sun on the left at golden hour.
-  float x = vN.x / uProj.x;
+  float x = at.x / uProj.x;
   c += uMood.y * vec3(1.0, 0.62, 0.28) * (0.55 * exp(-length(vec2(x + 0.40, (s - uSunUp) * 1.6)) * 7.0));
   c += uMood.y * vec3(0.9, 0.7, 0.4) * exp(-length(vec2(x + 0.40, s - uSunUp)) * 34.0);
   float sunDisc = uMood.y * (1.0 - smoothstep(0.0135, 0.0155, length(vec2(x + 0.40, s - uSunUp))));
@@ -665,7 +668,8 @@ void main() {
   // Fainter on the move than at rest, but no fainter on a late frame.
   vF = vec4(big, uRun.x, (0.95 - 0.05 * float(uDepth)) * clamp(big / (big + uRun.x * 0.8), 0.66, 1.0), 0.0);
   vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV + vec2(0.0, vV.x * uRun.y + 0.05 * sin(uSway + r.x * 40.0))) / d;
-  gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at.x * uProj.x, at.y * uProj.y - uProj.z, 0.0, 1.0);
+  at = vec2(at.x * uProj.x, at.y * uProj.y - uProj.z);
+  gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at + uTip * at.yx, 0.0, 1.0);
 }`,
   frag: `${HEAD}
 in vec2 vV; flat in vec4 vF; out vec4 o;
@@ -687,9 +691,11 @@ in vec2 vN; out vec4 o;
 uniform sampler2D uSeen, uDeep;
 uniform vec4 uSmear; // half the smear of something one metre off, its limit, a pixel, then the eye's height
 uniform vec3 uProj, uMood;
+uniform vec2 uTip;
 float reach(vec2 uv) {
   float w = texture(uDeep, uv).r, d = 10.0 / max(1.0 - w, 1e-6); // place(), undone
-  float s = ((uv.y * 2.0 - 1.0) + uProj.z) / uProj.y;
+  vec2 at = uv * 2.0 - 1.0;
+  float s = (at.y - uTip.y * at.x + uProj.z) / uProj.y;
   if (uSmear.w + s * d < 0.4) return 0.0; // water: what shows in it is far away
   return min(uSmear.x / d, uSmear.y);
 }
@@ -707,7 +713,7 @@ void main() {
   vec3 c = sum / all;
   // Settled like a photograph: deeper darks, and at golden hour the air itself
   // lit from the low sun on the left, fading to cool on the far side.
-  float x = vN.x / uProj.x, s = (vN.y + uProj.z) / uProj.y;
+  float x = (vN.x - uTip.x * vN.y) / uProj.x, s = (vN.y - uTip.y * vN.x + uProj.z) / uProj.y;
   float near = exp(-length(vec2(x + 0.40, (s - 0.10) * 1.5)) * 2.6);
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.30 * uMood.x + 0.42 * uMood.y);
   c += uMood.y * near * vec3(0.28, 0.175, 0.07) * (1.0 - c);

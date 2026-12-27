@@ -1,13 +1,15 @@
 // How the carriage rides. The track pushes, and everything hung on springs
-// answers in its own time: the carriage itself, which tilts the view outside
-// against the frame of the window, and in some cabins a tassel or a flower.
+// answers in its own time: the carriage first, which rises and tips against the
+// land outside, then whoever sits in it, to whom the room seems to shift, and in
+// some cabins a tassel or a flower.
 // The push belongs to the place, not the moment, so what stands farther along
 // the carriage feels it a little later.
 
 const TAU = 2 * Math.PI;
-const WAVES = [[4.3, 0.42, 0], [6.9, 0.5, 1.7], [10.7, 0.5, 3.1], [17.3, 0.45, 5.2]]; // metres long, how strong, where it starts
+const WAVES = [[4.3, 0.42, 0], [6.9, 0.5, 1.7], [10.7, 0.5, 3.1], [17.3, 0.45, 5.2], [31, 0.5, 2.4]]; // metres long, how strong, where it starts
 const POINTS = 270; // metres of line that hold one set of points
-const WHEELS = [[0, 1], [14, 0.55]]; // the carriage's, fore and aft: metres behind, how much is felt of them
+const APART = 14; // metres between the carriage's wheels, fore and aft
+const WHEELS = [[0, 1], [APART, 0.55]]; // metres behind, how much is felt of them
 
 // The push at `x` metres along the line. About -1 to 1, in stretches rougher and
 // smoother, but for a jolt where there are points in the track.
@@ -37,5 +39,29 @@ export function spring(hz, drag) {
       at += going * dt / steps;
     }
     return at;
+  };
+}
+
+// The farthest the room ever shifts, sideways and up or down, as shares of the
+// picture's width. The engine leaves this much to spare round its edges.
+export const FARTHEST = [0.0038, 0.0023];
+const within = (v, most) => Math.max(-most, Math.min(most, v));
+
+// The whole ride: takes the time gone by, where the train is and whether it may
+// rock at all, and answers how the carriage lies and where in it one's head is.
+// Nothing here has a clock of its own, so what a joint in the track does to the
+// carriage it does to the head a moment later. Without a push all comes to rest.
+export function ride() {
+  const up = spring(0.95, 0.24), nose = spring(0.5, 0.4), aside = spring(0.6, 0.4), bob = spring(0.6, 0.4);
+  return (dt, x, rocks) => {
+    const fore = rocks ? rough(x) : 0, aft = rocks ? rough(x - APART) : 0;
+    const lift = up(dt, fore), tip = nose(dt, (fore - aft) / 2); // one end of it higher than the other
+    return {
+      lift, // about -1 to 1
+      tip: 0.0075 * tip, // radians, nose up
+      // How far the room is from where it stood, to the right and down.
+      across: within(0.0021 * aside(dt, tip), FARTHEST[0]),
+      down: within(-0.00065 * bob(dt, lift), FARTHEST[1]),
+    };
   };
 }

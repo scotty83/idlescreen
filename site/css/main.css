@@ -815,11 +815,12 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
 }
 .slide[data-active] { opacity: 1; }
 /* The train window screensaver: the cabin picture and the canvas behind its
-   glass share one stage, which covers the screen at the plate's own shape on
-   any panel, so the horizon and the window can never drift apart. */
+   glass are both placed by train/engine.js, from the plate's own shape on any
+   panel. The picture's stage shifts a little as the train rides; the canvas
+   lies still. */
 .trainwin { touch-action: none; position: absolute; inset: 0; overflow: hidden; background: #000; opacity: 0; transition: opacity 1.6s ease-in-out; }
 .trainwin.is-in { opacity: 1; }
-.trainwin__stage { position: absolute; } /* sized and centred by train/engine.js */
+.trainwin__stage { position: absolute; will-change: transform; } /* sized and rocked by train/engine.js */
 .trainwin__view { position: absolute; display: block; }
 .trainwin__cabin { position: absolute; inset: 0; width: 100%; height: 100%; }
 .trainwin__cabin--night { opacity: 0; }
