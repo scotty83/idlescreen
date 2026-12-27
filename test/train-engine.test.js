@@ -283,9 +283,18 @@ describe('the cabin', () => {
     expect(Math.max(...all)).toBeGreaterThan(0.9);
     // It crosses the table rather than blinking: the right is dark first, as the country goes by to the left.
     const first = (k) => { const i = table.findIndex((b) => b[k] > 0.8); return table.findIndex((b, j) => j > i && b[k] < 0.4); };
-    expect(first(6)).toBeLessThan(first(0));
+    expect(first(6)).toBeGreaterThan(0);
+    expect(first(0)).toBeGreaterThan(first(6));
     // Nor does any of it go out between one frame and the next.
     for (let j = 60; j < table.length; j++) table[j].forEach((b, k) => expect(Math.abs(b - table[j - 1][k])).toBeLessThan(0.25));
+    // Behind a mountain there is none, and a view that stands still knows it at once.
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    for (const [from, lit] of [[76787, false], [76910, false], [15888, true]]) {
+      const held = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'night', from });
+      expect(beams(held).some((b) => b > 0.5), `at ${from}`).toBe(lit);
+      held.stop();
+    }
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const noon = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'real', loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
     beat(1e6); beat(1e6 + 16);
     expect(beams(noon)).toEqual(Array(7).fill(0));

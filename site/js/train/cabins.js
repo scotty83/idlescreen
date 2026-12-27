@@ -116,7 +116,8 @@ export async function loadCabin(id, picture, big, on) {
     p.stale = false;
     const { ctx, c, left, mid } = p, ramp = ctx.createLinearGradient(mid - step, 0, mid + step, 0);
     ctx.drawImage(art.moon, -left, 0, MOON_BOX[2], MOON_BOX[3]);
-    ramp.addColorStop(0, 'rgba(0,0,0,0)'); ramp.addColorStop(0.5, '#000'); ramp.addColorStop(1, 'rgba(0,0,0,0)');
+    // Laid over one another they come to a little less than their sum: more where two share.
+    [0, 0.55, 1, 0.55, 0].forEach((a, i) => ramp.addColorStop(i / 4, `rgba(0,0,0,${a})`));
     ctx.globalCompositeOperation = 'destination-in';
     ctx.fillStyle = ramp;
     ctx.fillRect(0, 0, c.width, c.height);

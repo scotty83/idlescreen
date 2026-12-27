@@ -152,7 +152,7 @@ describe('the scenery', () => {
         expect(existsSync(`site/assets/train/cabin-${id}-${n}${size}.webp`), `${id} ${n}${size}`).toBe(true);
       }
       expect(0 < glass[0] && glass[0] < glass[2] && glass[2] < 1 && 0 < glass[1] && glass[1] < glass[3] && glass[3] < 1).toBe(true);
-      expect(existsSync(`site/assets/train/cabin-${id}-near.webp`), `${id} near`).toBe(true);
+      for (const n of ['near', 'moon']) expect(existsSync(`site/assets/train/cabin-${id}-${n}.webp`), `${id} ${n}`).toBe(true);
       for (const [x, y] of [...lamps, cup]) expect(x > 0 && x < 1920 && y > 0 && y < 1081).toBe(true);
     }
     expect(existsSync('site/assets/train/steam.webp')).toBe(true);
