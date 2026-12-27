@@ -249,18 +249,19 @@ describe('the cabin', () => {
   });
 
   it('is touched by what passes outside: tree shadows by day, the northern lights by night', async () => {
-    const halves = (v) => [...v.el.querySelectorAll('.trainwin__cabin--cast')];
+    const pieces = (v) => [...v.el.querySelectorAll('.trainwin__cabin--cast')];
     for (const light of ['real', 'night']) {
       // Noon by the board's own sun, in the middle of a wood.
       const v = await engine.createTrain(host(), { route: 'norway', winter: false, light, loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
       const seen = new Set();
-      for (let t = 0; t < 1500; t++) { beat(t * 16); seen.add(halves(v).map((c) => c.style.opacity).join()); }
+      let unseen = 0;
+      for (let t = 0; t < 1500; t++) { beat(t * 16); seen.add(pieces(v).map((c) => c.style.opacity).join()); unseen += pieces(v).filter((c) => c.style.visibility !== (Number(c.style.opacity) > 0 ? 'visible' : 'hidden')).length; }
       const all = [...seen].flatMap((s) => s.split(',').map(Number));
       expect(seen.size, light).toBeGreaterThan(20);
       expect(Math.min(...all)).toBeGreaterThanOrEqual(0);
       expect(Math.max(...all)).toBeLessThan(0.7);
-      // main.css hides these two until told otherwise, so an empty value would leave them unseen.
-      for (const c of halves(v)) expect(c.style.visibility).toBe(Number(c.style.opacity) > 0 ? 'visible' : 'hidden');
+      // main.css hides these until told otherwise, so an empty value would leave them unseen.
+      expect(unseen).toBe(0);
       v.stop();
     }
   });

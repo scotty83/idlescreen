@@ -166,6 +166,9 @@ export async function loadCabin(id, picture, big, on) {
       dusk = dark; seen();
       night.c.style.opacity = String(dark);
       night.c.style.visibility = dark === 0 ? 'hidden' : '';
+      // Both shade the edge of the glass, so the day's goes gently at the last
+      // rather than all at once.
+      day.c.style.opacity = String(Math.min(1, (1 - dark) / 0.1));
       day.c.style.visibility = dark === 1 ? 'hidden' : '';
       paint(day); paint(night);
     },
