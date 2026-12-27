@@ -25,11 +25,10 @@ const SPEED = 6.5; // metres a second. Faster, and the near bank strobes.
 const shutter = (dt) => (dt > 0.025 ? 0.95 : 0.6);
 const ART = 'assets/train/';
 const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen has them: more is lost in the motion, and costs smoothness
-// Distance and cell size, metres. None is near: a flake close to the glass
-// crosses it so fast that one late frame shows. They drift along with the train
-// for the same reason, so that most of what they do is fall.
-const FLAKES = [[26, 1.75], [38, 2.2], [60, 2.9], [90, 3.7]];
-const DRIFT = 0.42; // how much of the train's speed a flake passes at
+// Snow hangs in the air and the train runs through it: distance and cell size,
+// metres. The near ones say how fast the train goes, the far ones how deep the air is.
+const FLAKES = [[9, 1.7], [14, 1.7], [21, 1.9], [31, 2.3], [46, 3.0], [70, 4.2]];
+const SINK = 0.8, WIND = -0.35; // metres a second
 const ORDINARY = 0.508; // the share of the screen an ordinary window takes
 const SKIES = { norway: 'sky-no' };
 
@@ -518,17 +517,20 @@ function createRenderer(gl, route, noise, art, winter) {
     gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, proj);
     gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall), mood.night);
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
-    gl.uniform4f(u.uSmear, smear, smear / 24, 1 / width, above + sway);
+    gl.uniform4f(u.uSmear, smear, smear / 15, 1 / width, above + sway);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Snow last: it brings its own smear, and must not take that of the hill behind.
     if (prog.flakes && fall > 0.01) {
       const u = use(prog.flakes, false);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform1f(u.uPx, 2 * HALF_FOV / width); gl.uniform1f(u.uSway, (clock * 0.9) % (2 * Math.PI));
+      gl.uniform1f(u.uPx, 2 * HALF_FOV / width);
+      // Each flake a fine line as long as it went since the last frame, so that one frame's meets the next's.
+      gl.uniform2f(u.uRun, moved * 0.8, SINK / (SPEED + WIND));
+      gl.uniform1f(u.uSway, (clock * 0.9) % (2 * Math.PI));
       gl.bindVertexArray(empty);
       FLAKES.forEach(([d, size], i) => {
         const across = Math.ceil(2 / proj[0] * d / size) + 1, down = Math.ceil(2 / proj[1] * d / size) + 1;
-        gl.uniform4f(u.uAt, (x * DRIFT + clock * 0.8 + 31 * i) % (1024 * size), (clock * (1.9 + 0.3 * i) + 2000 + 17 * i) % (1024 * size), size, d);
+        gl.uniform4f(u.uAt, (x + clock * WIND + 2000 + 31 * i) % (1024 * size), (clock * SINK + 2000 + 17 * i) % (1024 * size), size, d);
         gl.uniform1i(u.uAcross, across); gl.uniform1i(u.uDepth, i);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, across * down);
       });
@@ -545,7 +547,7 @@ function createRenderer(gl, route, noise, art, winter) {
     const much = Math.max(0, mood[look] * 2 - 1) * (1 - 0.8 * fall);
     if (look === 'night') {
       const slow = (phase) => 0.5 + 0.3 * Math.sin(clock * 0.31 + phase) + 0.2 * Math.sin(clock * 0.83 + phase * 2.3);
-      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.02 + 0.13 * v)) };
+      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.01 + 0.07 * v)) };
     }
     const shade = [0, 0], { stands, runs } = scenery.view;
     for (const { name, from, count } of runs) {
@@ -600,7 +602,7 @@ function createGpuClock(gl) {
 // `cabin` is which one to sit in (cabins.js); `touch` lets its lamps be tapped.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'birch', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'oak', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
@@ -693,7 +695,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
     const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock' };
     const [first, ...pictures] = await Promise.all([
-      loadCabin(cabin in CABINS ? cabin : 'birch', picture, big, on),
+      loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on),
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
     ]);
     const art = Object.fromEntries(pictures);
@@ -762,8 +764,8 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     x += dt * SPEED; clock += dt; toured += dt;
     relight(now); size(); seat.step(dt);
     const timed = gpu.begin();
-    // The preview has no time to wait for a shower: snow by day, clearing by night.
-    const { look, sides } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 : undefined);
+    // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
+    const { look, sides } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined);
     if (timed) gpu.end();
     seat.outside(look, sides);
   }

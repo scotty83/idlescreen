@@ -574,6 +574,7 @@ export const FLAKES = {
   vert: `${HEAD}
 uniform vec4 uAt; // travel and fall within the pattern, cell size, distance
 uniform float uFalling, uPx, uSway;
+uniform vec2 uRun; // half a flake's streak, metres, and its slope
 uniform int uAcross, uDepth;
 out vec2 vV; flat out vec4 vF;
 void main() {
@@ -582,16 +583,16 @@ void main() {
   vec2 c = floor((corner + uAt.xy) / size) + vec2(gl_InstanceID % uAcross, gl_InstanceID / uAcross);
   uvec2 q = uvec2(ivec2(c)) & 1023u; uint h = (q.x + uint(uDepth) * 131u) * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
   vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
-  float px = d * uPx, big = 0.029 + 0.056 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.8);
-  vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * (big + px);
-  vF = vec4(big + px, 0.0, 0.92 - 0.10 * float(uDepth), 0.0);
-  vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV + vec2(0.13 * sin(uSway + r.x * 40.0), 0.0)) / d;
+  float px = d * uPx, big = (0.007 + 0.015 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.8)) * (1.0 + d / 22.0) + px;
+  vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * vec2(big + uRun.x, big);
+  vF = vec4(big, uRun.x, 0.95 - 0.07 * float(uDepth), 0.0);
+  vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV + vec2(0.0, vV.x * uRun.y + 0.05 * sin(uSway + r.x * 40.0))) / d;
   gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at.x * uProj.x, at.y * uProj.y - uProj.z, 0.0, 1.0);
 }`,
   frag: `${HEAD}
 in vec2 vV; flat in vec4 vF; out vec4 o;
 void main() {
-  float a = (1.0 - smoothstep(0.0, vF.x, length(vV))) * vF.z;
+  float a = (1.0 - smoothstep(0.0, vF.x, length(vec2(max(abs(vV.x) - vF.y, 0.0), vV.y)))) * vF.z;
   o = vec4(min(uAmb * 1.15 + uSun * 0.55, 1.0) * a, a);
 }`,
 };

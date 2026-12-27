@@ -92,7 +92,7 @@ describe('the scenery', () => {
           if (name === 'nearspruce' && d < 40 && [0, 7, 12].every((o) => wooded(at + o, 48) > 0.5)) expect.fail(`a spruce before the wood at ${at}`);
         }
       }
-      expect(nearest).toBeGreaterThanOrEqual(28); // bushes; the shutter smears from 24
+      expect(nearest).toBeGreaterThanOrEqual(16); // bushes; the shutter smears from 15
       expect(nearest).toBeLessThan(30); // and they were there to be measured
     });
   }
@@ -418,31 +418,31 @@ describe('as a screensaver', () => {
 
   it('opens in the next cabin each time it starts, round and round', async () => {
     const seen = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       setMode('ambient', TRAIN); await flush();
       seen.push(engine.views.at(-1).cabin);
       setMode('dashboard', TRAIN);
     }
-    expect(seen).toEqual(['birch', 'dining', 'heritage', 'birch']);
-    expect(nextCabin('a cabin since retired')).toBe('birch');
+    expect(seen).toEqual(['oak', 'birch', 'dining', 'heritage', 'oak']);
+    expect(nextCabin('a cabin since retired')).toBe('oak');
   });
 
   it('changes cabin on a swipe, two for two, and the next start carries on from there', async () => {
     setMode('ambient', TRAIN); await flush();
     const [view] = engine.views;
     swipe(-300); await vi.advanceTimersByTimeAsync(1200);
-    expect(view.cabin).toBe('dining');
-    swipe(300); await vi.advanceTimersByTimeAsync(1200);
     expect(view.cabin).toBe('birch');
+    swipe(300); await vi.advanceTimersByTimeAsync(1200);
+    expect(view.cabin).toBe('oak');
     swipe(-300); swipe(-300); await vi.advanceTimersByTimeAsync(1200);
-    expect(view.cabin).toBe('heritage');
+    expect(view.cabin).toBe('dining');
     engine.missing = true;
     swipe(-300); await vi.advanceTimersByTimeAsync(1200);
-    expect(view.cabin).toBe('heritage'); // stays seated, and lit
+    expect(view.cabin).toBe('dining'); // stays seated, and lit
     expect(view.el.style.opacity).toBe('');
     engine.missing = false;
     setMode('dashboard', TRAIN); setMode('ambient', TRAIN); await flush();
-    expect(engine.views.at(-1).cabin).toBe('birch');
+    expect(engine.views.at(-1).cabin).toBe('heritage');
   });
 
   it('comes back to the cabin it was in when the next one is too slow, and lands on the newest swipe', async () => {
@@ -452,12 +452,12 @@ describe('as a screensaver', () => {
     swipe(-300); await vi.advanceTimersByTimeAsync(2500);
     expect(view.el.style.opacity).toBe('0');
     await vi.advanceTimersByTimeAsync(1500);
-    expect([view.cabin, view.el.style.opacity]).toEqual(['birch', '']);
+    expect([view.cabin, view.el.style.opacity]).toEqual(['oak', '']);
     // Without motion there is no fade to supersede: the first cabin arriving last must not win.
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    engine.slow = (id) => new Promise((r) => { setTimeout(r, id === 'dining' ? 800 : 100); });
+    engine.slow = (id) => new Promise((r) => { setTimeout(r, id === 'birch' ? 800 : 100); });
     swipe(-300); swipe(-300); await vi.advanceTimersByTimeAsync(1500);
-    expect(view.cabin).toBe('heritage');
+    expect(view.cabin).toBe('dining');
     engine.slow = null;
   });
 

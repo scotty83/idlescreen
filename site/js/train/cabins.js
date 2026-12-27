@@ -17,6 +17,11 @@ const W = 1920, H = 1081; // what the numbers below are measured in: the plate
 // fractions), printed by build-cabins.py when the art was cut, and `lamps` the
 // middle of the left wall light, the right one and the table lamp. `cup` is the brim of the hot drink.
 export const CABINS = {
+  oak: { // rendered rather than painted: light oak, grey wool, a walnut table (build-oak.py)
+    glass: [0.12708, 0.14206, 0.87292, 0.7367],
+    lamps: [[61, 378], [1859, 378], [880, 770]],
+    cup: [1068, 870],
+  },
   birch: { // Scandinavian: pale birch and blue grey wool
     glass: [0.10052, 0.06849, 0.89609, 0.73068],
     lamps: [[73, 161], [1847, 161], [952, 874]],
@@ -53,7 +58,7 @@ export function rememberCabin(id) {
 // The two wall lights are on one switch.
 const SWITCHES = ['wall', 'wall', 'table'];
 const FADE_S = 0.35;
-const BY_DAY = 0.3; // how much a lamp still adds to a room full of daylight
+const BY_DAY = 0.5; // how much a lamp still adds to a room full of daylight
 
 // What the window throws into the room, by the look outside: the shadow of a
 // passing tree, low sun between them, and the green of the northern lights.

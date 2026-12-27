@@ -266,6 +266,15 @@ function lanes(noise, sprites) {
         if (r() < (0.40 + 4 * sampleNoise(noise, x / 3000, 0.83)) * (1 - 0.5 * wooded(x, 48))) put(r() < 0.5 ? 'nearbush' : 'nearsprig', x, d, 3.75 - (d - 28) * 0.10, h, 0.62 + r() * 0.34);
       }
     } },
+    // And the tops of a few right by the line, in drifts far apart: seen against
+    // a shore that hardly moves, they are what tells how fast the train goes.
+    { len: 20, reach: 26, fill(x0, r, put) {
+      if (sampleNoise(noise, x0 / 2600, 0.37) < 0.02) return;
+      for (let i = 0; i < 5; i++) {
+        const d = 16 + r() * 7, h = 1.6 + r() * 1.2;
+        put(r() < 0.6 ? 'nearsprig' : 'nearbush', x0 + r() * 20, d, 9 - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
+      }
+    } },
   ];
 }
 
