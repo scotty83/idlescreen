@@ -585,7 +585,7 @@ void main() {
   vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
   float px = d * uPx, big = (0.006 + 0.012 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.8)) * (0.72 + d / 20.0) + px;
   vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * vec2(big + uRun.x, big);
-  // The same light over a longer line is a fainter one.
+  // Fainter on the move than at rest, but no fainter on a late frame.
   vF = vec4(big, uRun.x, (0.95 - 0.05 * float(uDepth)) * clamp(big / (big + uRun.x * 0.8), 0.66, 1.0), 0.0);
   vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV + vec2(0.0, vV.x * uRun.y + 0.05 * sin(uSway + r.x * 40.0))) / d;
   gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at.x * uProj.x, at.y * uProj.y - uProj.z, 0.0, 1.0);
