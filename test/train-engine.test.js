@@ -40,7 +40,7 @@ beforeEach(async () => {
   drawn = [];
   HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind === '2d') {
-      const c = { canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }), drawImage: (img) => drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
+      const c = { canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }), drawImage: (img) => img.src && drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }) };
       return c;
     }
     const g = fakeGl(this); contexts.push(g); return g;
@@ -252,6 +252,22 @@ describe('the cabin', () => {
     expect(plates.map((c) => c.width)).toEqual(Array(15).fill(0));
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
+  });
+
+  it('swings what hangs loose, each flower going with its stem, and none of it where motion is unwelcome', async () => {
+    const loose = (v) => [...v.el.querySelectorAll('.trainwin__cabin--loose')].map((c) => c.style.transform);
+    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night' });
+    const at = [loose(v)];
+    for (let t = 1; t < 90; t++) { beat(t * 16); if (t % 30 === 0) at.push(loose(v)); }
+    expect(at[0]).toHaveLength(6);
+    for (let i = 0; i < 6; i++) expect(new Set(at.map((a) => a[i])).size, `piece ${i}`).toBe(at.length);
+    expect(at.at(-1)[0]).toMatch(/^translate\(0\.000%, 0\.000%\)/); // a tassel only turns
+    expect(at.at(-1)[3]).not.toMatch(/^translate\(0\.000%/); // a flower is carried along too
+    v.stop();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const still = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night' });
+    expect(loose(still)).toEqual(Array(6).fill('translate(0.000%, 0.000%) rotate(0.00000rad)'));
+    still.stop();
   });
 
   it('is touched by what passes outside: tree shadows by day, the northern lights by night', async () => {

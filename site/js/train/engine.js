@@ -13,6 +13,7 @@ import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, landHeight } from './scenery.js';
+import { rough, spring } from './ride.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
@@ -24,6 +25,7 @@ const SPEED = 6.5; // metres a second. Faster, and the near bank strobes.
 // drops a few frames every eight seconds (its clock and the panel's differ a
 // little), and a longer smear on the frame after each gap hides the step.
 const shutter = (dt) => (dt > 0.025 ? 0.95 : 0.6);
+const TILT = 0.0021; // how far the track tilts the carriage, in radians: some three pixels of the view on a full screen
 const ART = 'assets/train/';
 const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen has them: more is lost in the motion, and costs smoothness
 // Snow hangs in the air and the train runs through it: distance and cell size,
@@ -406,7 +408,7 @@ function createRenderer(gl, route, noise, art, winter) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, tilt = 0) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const lights = mood.night * (1 - fall); // the lights overhead catch the snow a little
@@ -440,13 +442,15 @@ function createRenderer(gl, route, noise, art, winter) {
     // worked out here in double precision, so week two is as sharp as minute one.
     OCTAVES.forEach(([c, s], i) => octaves.set([c, s, frac(c * x), frac(s * x)], i * 4));
     // A carriage is never quite still: a couple of millimetres, felt up close.
+    // And it rolls a little on its springs, which tips all that is outside, near and far alike.
+    const aim = [proj[0], proj[1], proj[2] + tilt * proj[1]];
     const sway = 0.022 * Math.sin(clock * 1.7) + 0.013 * Math.sin(clock * 2.9 + 1);
 
     const unit = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); };
     unit(0, tex.noise);
     const use = ({ p, u }, mirror) => {
       gl.useProgram(p);
-      gl.uniform3fv(u.uProj, proj); gl.uniform1f(u.uEye, above + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
+      gl.uniform3fv(u.uProj, aim); gl.uniform1f(u.uEye, above + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
       gl.uniform3fv(u.uSun, look.sun); gl.uniform3fv(u.uAmb, look.amb); gl.uniform3fv(u.uHaze, look.haze);
       gl.uniform3fv(u.uCard, look.card); gl.uniform3fv(u.uDir, look.dir); gl.uniform1f(u.uThick, look.thick);
       if (u.uSnow) gl.uniform1f(u.uSnow, winter ? 1 : 0);
@@ -536,7 +540,7 @@ function createRenderer(gl, route, noise, art, winter) {
     if (!scenery.view.dry) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.fbo); gl.viewport(0, 0, seen.w, seen.h);
       // Only as much as the water can show: from the near bank up to the far shore.
-      const row = (slope) => Math.round((slope * proj[1] - proj[2] + 1) / 2 * seen.h);
+      const row = (slope) => Math.round((slope * aim[1] - aim[2] + 1) / 2 * seen.h);
       const low = Math.max(0, row(-0.21));
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
@@ -593,7 +597,7 @@ function createRenderer(gl, route, noise, art, winter) {
     const { p, u } = prog.shutter;
     gl.useProgram(p);
     unit(1, flatView.color); unit(2, flatView.depth);
-    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, proj);
+    gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, aim);
     gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall), mood.night);
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
     gl.uniform4f(u.uSmear, smear, smear / 15, 1 / width, above + sway);
@@ -814,6 +818,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   const spot = 10 + Math.floor(Math.random() * 200), woodland = Math.random() < 0.4 ? wood(spot) : null;
   let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : woodland ? woodland.x - woodland.half - 60 : arm(spot).x - 330);
   let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
+  const springs = spring(0.95, 0.24);
   sit(seat);
   addEventListener('resize', fit);
 
@@ -841,10 +846,10 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     x += dt * SPEED; clock += dt; toured += dt;
-    relight(now); size(); seat.step(dt);
+    relight(now); size(); seat.step(dt); seat.swing(dt, x);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined);
+    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, TILT * springs(dt, rough(x)));
     if (timed) gpu.end();
     seat.outside(look, sides, moon);
   }

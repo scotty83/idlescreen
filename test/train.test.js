@@ -12,11 +12,12 @@ import { createScenery, hamlet, wood, wooded, woodHeight, arm, armMiddle, lift, 
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
 import { createPacer, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
 import { HOUSES } from '../site/js/train/houses.js';
 import { raiseHomes, HOME_FLOATS } from '../site/js/train/homes.js';
 import { CABINS, nextCabin } from '../site/js/train/cabins.js';
+import { rough, spring } from '../site/js/train/ride.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
 
@@ -158,6 +159,25 @@ describe('the scenery', () => {
       for (const [x, y] of [...lamps, cup]) expect(x > 0 && x < 1920 && y > 0 && y < 1081).toBe(true);
     }
     expect(existsSync('site/assets/train/steam.webp')).toBe(true);
+  });
+
+  // The sheet is packed by the script that cuts it: its numbers and the picture go together.
+  it('has every loose piece whole on its sheet, turning about a point of its own', () => {
+    for (const [id, { loose }] of Object.entries(CABINS)) {
+      if (!loose) continue;
+      const file = readFileSync(`site/assets/train/cabin-${id}-loose.webp`);
+      expect(file.toString('latin1', 12, 16)).toBe('VP8X'); // the kind with clear parts
+      const wide = file.readUIntLE(24, 3) + 1, tall = file.readUIntLE(27, 3) + 1;
+      expect(loose.row * 5).toBe(tall); // four lights and the shapes
+      let end = 0;
+      loose.pieces.forEach(({ at: [x, y, w, h], from, pin, on }, i) => {
+        expect(from, `${id} ${i}`).toBeGreaterThanOrEqual(end); end = from + w * 2;
+        expect(h * 2).toBeLessThanOrEqual(loose.row);
+        expect(pin[0] >= x && pin[0] <= x + w && pin[1] >= y && pin[1] <= y + h, `${id} ${i}`).toBe(true);
+        if (on !== undefined) expect(on).toBeLessThan(i); // what carries it moves first
+      });
+      expect(end).toBeLessThanOrEqual(wide); expect(end).toBeGreaterThan(wide - 8);
+    }
   });
 });
 
@@ -891,5 +911,27 @@ describe('the snow setting', () => {
   it('is kept with the train, and only when it is not the default', () => {
     const snow = (v) => normalizeConfig({ screensaver: { source: 'trainnorway', snow: v } }).screensaver.snow;
     expect([snow('always'), snow('never'), snow('season'), snow('nonsense'), snow()]).toEqual(['always', 'never', undefined, undefined, undefined]);
+  });
+});
+
+describe('the ride', () => {
+  it('rocks gently for hours, with a jolt now and then, and never wildly', () => {
+    const body = spring(0.95, 0.24), seen = [];
+    for (let t = 0; t < 3600; t += 1 / 30) seen.push(Math.abs(body(1 / 30, rough(300000 + t * 6.5))));
+    seen.sort((a, b) => a - b);
+    expect(seen[seen.length >> 1]).toBeGreaterThan(0.2);
+    expect(seen[Math.floor(seen.length * 0.95)]).toBeLessThan(1.6);
+    expect(seen.at(-1)).toBeGreaterThan(1.8);
+    expect(seen.at(-1)).toBeLessThan(3.4);
+  });
+
+  it('swings alike at any frame rate, comes to rest, and stands still when no time goes by', () => {
+    const run = (dt) => { const s = spring(1.25, 0.07); let at; for (let t = 0; t < 4 - 1e-9; t += dt) at = s(dt, rough(1000 + t * 6.5)); return at; };
+    expect(run(1 / 30)).toBeCloseTo(run(1 / 60), 0.7);
+    const s = spring(1.25, 0.07);
+    for (let i = 0; i < 60; i++) s(1 / 60, 1);
+    let at; for (let i = 0; i < 1200; i++) at = s(1 / 60, 0);
+    expect(Math.abs(at)).toBeLessThan(0.001);
+    expect(spring(1.25, 0.07)(0, 1)).toBe(0);
   });
 });

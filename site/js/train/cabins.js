@@ -10,6 +10,13 @@
 //
 // A few more pictures round the window carry what moves outside into the room
 // (`outside`): only how strongly they show ever changes.
+//
+// What hangs loose in a room swings as the train rides (`swing`). It is cut out
+// of the plates, which have what is behind it painted in, and comes on a sheet of
+// its own, twice the plate's size: a row by daylight, by night, by the wall lights
+// and by the table lamp, and last a row that is only the shapes.
+
+import { rough, spring } from './ride.js';
 
 const W = 1920, H = 1081; // what the numbers below are measured in: the plate
 
@@ -26,6 +33,21 @@ export const CABINS = {
     glass: [0.11276, 0.06664, 0.88828, 0.68024],
     lamps: [[76, 161], [1848, 161], [960, 821]],
     cup: [1090, 925],
+    // `at` is where each piece is on the plate (left, top, width, height), `from`
+    // how far along the sheet, `pin` the point it turns about and `on` the piece
+    // that carries it. It swings `hz` times a second, `give` degrees to a push,
+    // and is `along` the carriage from the middle by so many metres.
+    loose: {
+      row: 306,
+      pieces: [
+        { at: [126, 487, 44, 151], from: 0, pin: [145.5, 492.5], hz: 1.25, drag: 0.07, give: 2.5, along: -0.9 }, // the tassels
+        { at: [1755, 487, 43, 151], from: 92, pin: [1777.5, 492.5], hz: 1.2, drag: 0.07, give: 2.5, along: 0.9 },
+        { at: [679, 768, 137, 108], from: 182, pin: [730, 874], hz: 1.7, drag: 0.14, give: 1.0, along: -0.3 }, // the stems, and a flower on each
+        { at: [725, 762, 50, 46], from: 460, pin: [745, 798.5], on: 2, hz: 2.3, drag: 0.12, give: 2.6, along: -0.3 },
+        { at: [681, 799, 47, 42], from: 564, pin: [706.5, 831.5], on: 2, hz: 2.7, drag: 0.12, give: 2.4, along: -0.33 },
+        { at: [804, 827, 43, 55], from: 662, pin: [808, 854.5], on: 2, hz: 1.9, drag: 0.1, give: 2.8, along: -0.22 },
+      ],
+    },
   },
   heritage: { // the grand express, rendered too: rosewood, brass, buttoned green velvet
     glass: [0.14974, 0.14762, 0.85026, 0.71726],
@@ -70,11 +92,11 @@ export const MOON_COLUMNS = 7;
 // answers it ready to sit in. `on` holds which lamps are lit; it belongs to the
 // view, so a dark cabin is followed by a dark one.
 export async function loadCabin(id, picture, big, on) {
-  const { glass, lamps, cup } = CABINS[id];
+  const { glass, lamps, cup, loose } = CABINS[id];
   const names = ['day', 'night', 'lit-wall', 'lit-table'];
   const art = Object.fromEntries(await Promise.all([
     ...names.map(async (n) => [n, await picture(`cabin-${id}-${n}${big ? '-4k' : ''}`)]),
-    ...['near', 'moon'].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
+    ...['near', 'moon', ...(loose ? ['loose'] : [])].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
   ]));
   const layer = (kind, w, h) => {
     const c = document.createElement('canvas');
@@ -84,6 +106,12 @@ export async function loadCabin(id, picture, big, on) {
   };
   const plate = (kind) => layer(kind, big ? 3840 : W, big ? 2161 : H);
   const day = plate('day'), night = plate('night');
+  const hung = (loose?.pieces ?? []).map((piece) => {
+    const [x, y, w, h] = piece.at, [px, py] = piece.pin;
+    const p = layer('loose', w * 2, h * 2);
+    p.c.style.cssText = `left:${x / W * 100}%;top:${y / H * 100}%;width:${w / W * 100}%;height:${h / H * 100}%;transform-origin:${(px - x) / w * 100}% ${(py - y) / h * 100}%`;
+    return { ...p, ...piece, turn: 0, swings: spring(piece.hz, piece.drag) };
+  });
   // What the window throws in lies about the glass and never on it, so it is cut
   // into pieces that leave the middle out: a post either side, and a beam above
   // and below that the two sides share. Seats reach in over the glass; the
@@ -118,6 +146,7 @@ export async function loadCabin(id, picture, big, on) {
     ctx.fillRect(0, 0, c.width, c.height);
   }
   const level = { wall: +on.wall, table: +on.table };
+  let dusk = 0;
 
   function paint(p) {
     if (!p.stale || p.c.style.visibility === 'hidden') return;
@@ -141,28 +170,68 @@ export async function loadCabin(id, picture, big, on) {
     ctx.drawImage(art[p.kind], ...all);
   }
 
+  // The loose pieces are one picture each, day and night together, so that what
+  // moves is as little as can be. Dusk is slow: they are seldom redrawn.
+  let dressed = -1;
+  function dress(fresh) {
+    if (!hung.length || (!fresh && Math.abs(dusk - dressed) < 0.01)) return;
+    dressed = dusk;
+    const lamp = BY_DAY + (1 - BY_DAY) * dusk, rows = [1 - dusk, dusk, level.wall * lamp, level.table * lamp];
+    for (const { c, ctx, from } of hung) {
+      const row = (i) => ctx.drawImage(art.loose, from, i * loose.row, c.width, c.height, 0, 0, c.width, c.height);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'copy';
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.globalCompositeOperation = 'lighter';
+      rows.forEach((much, i) => { if (much > 0) { ctx.globalAlpha = much; row(i); } });
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'destination-in';
+      row(4);
+    }
+  }
+
   // Steam: a wisp, three times over, each rising and fading in its turn (main.css).
   const steam = document.createElement('div');
   steam.className = 'trainwin__steam';
   steam.append(...[0, 1, 2].map(() => Object.assign(new Image(), { src: 'assets/train/steam.webp', alt: '' })));
   steam.style.left = `${cup[0] / W * 100}%`; steam.style.top = `${cup[1] / H * 100}%`;
-  let dusk = 0; // seen by daylight, or by the lamp beside it
+  // seen by daylight, or by the lamp beside it
   const seen = () => { steam.style.opacity = String(0.05 + 0.5 * (1 - dusk) + 0.65 * level.table * dusk); };
   seen();
+
+  // The room by day with its loose pieces in their places, but blurred: this lies
+  // still while they swing beneath it.
+  function whole() {
+    if (!hung.length) return art.day;
+    const room = layer('cast', W, H), soft = layer('cast', 1, 1);
+    room.ctx.drawImage(art.day, 0, 0, W, H);
+    for (const { c, at: [x, y, w, h], from } of hung) {
+      const few = [Math.round(w / 6), Math.round(h / 6)];
+      [soft.c.width, soft.c.height] = few; // clears it, too
+      ['source-over', 'destination-in'].forEach((how, i) => {
+        soft.ctx.globalCompositeOperation = how;
+        soft.ctx.drawImage(art.loose, from, i * 4 * loose.row, c.width, c.height, 0, 0, ...few);
+      });
+      room.ctx.drawImage(soft.c, 0, 0, ...few, x, y, w, h);
+    }
+    return room.c;
+  }
 
   let cast;
   function throwing(look) {
     if (look === cast) return;
     cast = look;
+    const room = CAST[look] ? whole() : null;
     pieces.forEach(({ c, ctx, side, left, top }) => {
       const all = [-left, -top, W, H];
       ctx.globalCompositeOperation = 'copy';
       if (CAST[look]) {
         // The room itself as that light shows it: brighter than it is, or a
         // light laid over the picture would darken it.
-        ctx.drawImage(art.day, ...all);
+        ctx.drawImage(room, ...all);
         ctx.globalCompositeOperation = 'lighter';
-        ctx.drawImage(art.day, ...all);
+        ctx.drawImage(room, ...all);
         ctx.globalCompositeOperation = 'multiply';
         ctx.fillStyle = CAST[look];
         ctx.fillRect(0, 0, c.width, c.height);
@@ -178,10 +247,11 @@ export async function loadCabin(id, picture, big, on) {
       ctx.fillStyle = across;
       ctx.fillRect(0, 0, c.width, c.height);
     });
+    if (room && room !== art.day) room.width = room.height = 0;
   }
 
   return {
-    id, glass, plates: [day.c, night.c, ...[...pieces, ...beams].map((p) => p.c)],
+    id, glass, plates: [day.c, night.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
     switches: lamps.map(([x, y], i) => ({ lamp: SWITCHES[i], x: x / W, y: y / H })),
@@ -196,7 +266,17 @@ export async function loadCabin(id, picture, big, on) {
       // rather than all at once.
       day.c.style.opacity = String(Math.min(1, (1 - dark) / 0.1));
       day.c.style.visibility = dark === 1 ? 'hidden' : '';
-      paint(day); paint(night);
+      paint(day); paint(night); dress(false);
+    },
+    // Moves on what hangs loose, `dt` seconds later and with the train at `x`.
+    swing(dt, x) {
+      for (const p of hung) {
+        const [, , w, h] = p.at, under = hung[p.on], by = under?.turn ?? 0;
+        const own = p.swings(dt, rough(x + p.along)) * p.give * Math.PI / 180;
+        p.turn = by + own;
+        const over = under ? by * (under.pin[1] - p.pin[1]) : 0, down = under ? by * (p.pin[0] - under.pin[0]) : 0;
+        p.c.style.transform = `translate(${(over / w * 100).toFixed(3)}%, ${(down / h * 100).toFixed(3)}%) rotate(${p.turn.toFixed(5)}rad)`;
+      }
     },
     // What the window throws in, left and right: `look` is day, gold or night,
     // the rest how strongly, 0 to 1, and `moon` the same for each column of
@@ -220,7 +300,7 @@ export async function loadCabin(id, picture, big, on) {
         level[lamp] = to > from ? Math.min(to, from + dt / FADE_S) : Math.max(to, from - dt / FADE_S);
         moved = true;
       }
-      if (moved) { day.stale = night.stale = true; seen(); }
+      if (moved) { day.stale = night.stale = true; seen(); dress(true); }
       paint(day); paint(night);
     },
   };
