@@ -13,7 +13,7 @@
 
      ?run=2        start over (results are kept per run, so a board that closes the
                    page picks up where it was)
-     ?ride=3       skip the test and just ride in that version (1 is full)
+     ?ride=3       skip the test and just ride in that version (1 is full, 1s softer)
 
      The lighter versions are not in the app yet. This page takes the app's own
      train code and changes the few lines that make them, so it stops working, and
@@ -53,6 +53,8 @@ const VERSIONS = [
   { id: 4, name: 'Level 4', how: 'msaa0+land2+solid250+mirq+nomirtrees+s60' },
   { id: 3, name: 'Level 3', how: 'msaa0+land2+solid350+mirq+nomirtrees+s80' },
   { id: 2, name: 'Level 2', how: 'msaa2+land2+solid350+s100' },
+  // All of the picture in fewer pixels: only a screen with some to spare has this one.
+  ...(devicePixelRatio > 1 ? [{ id: '1s', name: 'Full, softer', how: 'pin+s100' }] : []),
   { id: 1, name: 'Full', how: 'pin' },
 ];
 // The two places every other board was timed at.
@@ -67,11 +69,17 @@ if (log?.run !== RUN) log = { run: RUN, began: Date.now(), done: {}, tries: {}, 
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(log)); kept = load()?.run === RUN; } catch { kept = false; }
 }
+// What it was doing when the page last went away, and for how long it was gone.
+if (log.beat) log.closed = [...log.closed ?? [], { at: log.beat, in: log.in, away: Date.now() - log.beat }].slice(-6);
 log.opened++;
-save();
+log.in = 'starting';
+const beat = () => { log.beat = Date.now(); save(); };
+beat();
+setInterval(beat, 5000);
 
 /* ---------- the panel ---------- */
 const time = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const ago = (ms) => (ms < 120000 ? `${Math.round(ms / 1000)} s` : span(ms));
 const span = (ms) => { const m = Math.floor(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 const say = (head, now = '') => { $('#head').textContent = head; $('#now').textContent = now; };
 const facts = {};
@@ -152,7 +160,9 @@ async function open(how, options) {
 }
 
 async function measure({ v, p }) {
+  log.in = `opening ${v.name}, ${p.id}`; beat();
   const { view, took, failed } = await open(v.how, { tour: 0, from: p.from, winter: p.winter });
+  log.in = `${v.name}, ${p.id}`; beat();
   if (!view) return { no: `did not start: ${failed()}` };
   await wait(SETTLE_MS);
   const gaps = [], gpu = [];
@@ -187,12 +197,13 @@ function pickOne() {
   return at30 ? { v: at30, rate: 30 } : null;
 }
 
+const starts = () => { const o = Object.values(log.done).map((r) => r.open).filter(Boolean); return o.length ? `${(Math.min(...o) / 1000).toFixed(1)} to ${(Math.max(...o) / 1000).toFixed(1)} s` : ''; };
 async function test() {
   for (const [i, t] of TESTS.entries()) {
     if (log.done[t.key]) continue;
     const before = TESTS.slice(0, i).map((o) => log.done[o.key]);
     if (before.some((r) => r?.no || r?.fps < HOPELESS)) { log.done[t.key] = { no: 'not tried, after the trouble with a lighter one' }; save(); continue; }
-    if (!kept && t.v.id < 3) { log.done[t.key] = { no: 'not tried: this board cannot store results' }; continue; }
+    if (!kept && ![4, 3].includes(t.v.id)) { log.done[t.key] = { no: 'not tried: this board cannot store results' }; continue; }
     // The board may close the page for its own reasons, so once is no verdict.
     if ((log.tries[t.key] ?? 0) >= 2) { log.done[t.key] = { no: 'the board closed the page here, twice' }; save(); continue; }
     log.tries[t.key] = (log.tries[t.key] ?? 0) + 1;
@@ -202,7 +213,7 @@ async function test() {
     log.done[t.key] = await measure(t);
     save();
     table();
-    tell({ Graphics: log.chip });
+    tell({ Graphics: log.chip, 'Starts in': starts() });
     await wait(400);
   }
 }
@@ -215,12 +226,12 @@ async function ride(pick, label) {
     const away = Date.now() - past.beat;
     past.reopened++;
     past.short = past.beat - past.from < 120000 && away < 60000 ? (past.short ?? 0) + 1 : 0;
-    past.lastGap = `${time(past.beat)}, back after ${away < 120000 ? `${Math.round(away / 1000)} s` : span(away)}`;
   }
   log.ride = { began: Date.now(), reopened: 0, low: null, ...past, from: Date.now(), beat: Date.now() };
   save();
   const r = log.ride;
   if (r.short >= 3) { say('Stopped', 'The board closed this page three times within two minutes, so the train is held still. Open the page with a new run number to try again.'); return; }
+  log.in = `the ride, ${pick.v.name}`;
   const { view, failed } = await open(pick.v.how + (pick.rate === 30 ? '+r30' : ''), {});
   if (!view) { say(label, `The train would not start again: ${failed()}`); return; }
   let n = 0, since = performance.now(), cabins = 0;
@@ -240,7 +251,6 @@ async function ride(pick, label) {
       Now: [`${fps} fps`, view.stats()?.gpuMs ? `${view.stats().gpuMs.toFixed(1)} ms` : '', heap].filter(Boolean).join(', '),
       Running: `${span(Date.now() - r.began)}, until ${time(Date.now())}, ${cabins} cabin changes`,
       Slowest: r.low === null ? '' : `${r.low} fps over 10 s, at ${time(r.lowAt)}`,
-      Reopened: r.reopened ? `${r.reopened} times, last at ${r.lastGap}` : 'never',
     });
     if (minute % 90 === 0) {
       const seat = await view.fetchCabin(CABINS[cabins++ % 3]);
@@ -252,11 +262,12 @@ async function ride(pick, label) {
 /* ---------- go ---------- */
 const ua = navigator.userAgent, model = /RoomOS;\s*([^)]+)/i.exec(ua)?.[1] ?? 'not a Cisco board';
 tell({
-  Board: model,
-  Browser: /Chrom\w*\/[\d.]+/.exec(ua)?.[0].replace('/', ' ') ?? 'unknown',
+  Board: `${model}, ${/Chrom\w*\/\d+/.exec(ua)?.[0].replace('/', ' ') ?? 'unknown browser'}`,
   Hardware: `${navigator.hardwareConcurrency ?? '?'} cores, ${navigator.deviceMemory ?? '?'} GB, screen ${innerWidth} × ${innerHeight} at ${devicePixelRatio}x`,
   Graphics: log.chip,
   Run: `${RUN}, begun ${time(log.began)}, page opened ${log.opened === 1 ? 'once' : `${log.opened} times`}`,
+  Closed: (log.closed ?? []).slice(-2).map((c) => `${time(c.at)} in ${c.in}, back after ${ago(c.away)}`).join('; '),
+  'Starts in': starts(),
 });
 const probe = document.createElement('canvas').getContext('webgl2');
 const timer = Boolean(probe?.getExtension('EXT_disjoint_timer_query_webgl2'));
