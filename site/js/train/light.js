@@ -57,9 +57,9 @@ export function moodName(m) {
 
 const LOOKS = {
   norway: {
-    day: { sun: [1.0, 0.97, 0.9], amb: [0.5, 0.57, 0.66], haze: [0.74, 0.85, 0.94], card: [0.90, 1.0, 0.97], dir: [-0.55, 0.62, 0.45], thick: 0.00021, water: [0.11, 0.25, 0.33] },
-    gold: { sun: [1.42, 0.92, 0.56], amb: [0.44, 0.49, 0.64], haze: [0.80, 0.72, 0.78], card: [0.90, 0.86, 0.84], dir: [-0.82, 0.3, 0.3], thick: 0.00015, water: [0.13, 0.19, 0.3] },
-    night: { sun: [0.40, 0.475, 0.60], amb: [0.185, 0.24, 0.33], haze: [0.16, 0.235, 0.345], card: [0.34, 0.43, 0.56], dir: [-0.5, 0.6, 0.35], thick: 0.00019, water: [0.02, 0.05, 0.1] },
+    day: { sun: [1.0, 0.97, 0.9], amb: [0.5, 0.57, 0.66], haze: [0.74, 0.85, 0.94], card: [0.90, 1.0, 0.97], wall: [0.97, 0.96, 0.95], dir: [-0.55, 0.62, 0.45], thick: 0.00021, water: [0.11, 0.25, 0.33] },
+    gold: { sun: [1.42, 0.92, 0.56], amb: [0.44, 0.49, 0.64], haze: [0.80, 0.72, 0.78], card: [0.90, 0.86, 0.84], wall: [0.94, 0.85, 0.82], dir: [-0.82, 0.3, 0.3], thick: 0.00015, water: [0.13, 0.19, 0.3] },
+    night: { sun: [0.40, 0.475, 0.60], amb: [0.185, 0.24, 0.33], haze: [0.16, 0.235, 0.345], card: [0.34, 0.43, 0.56], wall: [0.34, 0.43, 0.56], dir: [-0.5, 0.6, 0.35], thick: 0.00019, water: [0.02, 0.05, 0.1] },
   },
 };
 
@@ -74,7 +74,7 @@ export function lookFor(route, mood) {
   };
   const dir = mix('dir'), len = Math.hypot(...dir);
   return {
-    sun: mix('sun'), amb: mix('amb'), haze: mix('haze'), card: mix('card'), thick: mix('thick'), water: mix('water'),
+    sun: mix('sun'), amb: mix('amb'), haze: mix('haze'), card: mix('card'), wall: mix('wall'), thick: mix('thick'), water: mix('water'),
     dir: dir.map((v) => v / len), lit: Math.min(1, mood.night + mood.gold * 0.35),
   };
 }

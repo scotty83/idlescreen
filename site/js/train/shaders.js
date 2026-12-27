@@ -31,6 +31,16 @@ vec3 air(vec3 c, float d, float y) {
   return mix(c, uHaze, clamp(f, 0.0, 1.0));
 }`;
 
+// Snow in a picture or on a model, its shading as it was rendered, in the light
+// that lies on the shore's (LAND): `lies` is its own colour, `up` which way it
+// faces, `cloud` the shade of the clouds there.
+const SNOW = `
+float clouds(float n) { return 0.78 + 0.44 * smoothstep(-0.18, 0.22, n); }
+vec3 snowy(vec3 lies, vec3 up, float cloud) {
+  float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(up, uDir));
+  return vec3(0.68, 0.74, 0.84) * min(dot(lies, vec3(0.41)), 1.03) * (uAmb * (0.72 + 0.28 * up.y) + uSun * lit * cloud * 0.80);
+}`;
+
 const NOISE = `
 uniform sampler2D uNoise;
 uniform vec4 uOct[10]; // rotation-and-scale pair, then the offset that carries travel
@@ -444,13 +454,62 @@ void main() {
 }`,
 };
 
-// Trees and buildings: painted cards standing square to the window.
+// The buildings: flat faces wearing what was rendered on them, light and all.
+export const HOUSES = {
+  vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
+layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
+uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, whether it is on our side
+out vec3 vN; out vec2 vUv; out vec3 vP; out float vUp, vOver, vCloud; // how far over the slope its bank is
+vec3 turned(vec3 v) { return vec3(uTurn.x * v.x - uTurn.y * v.z, v.y, uTurn.y * v.x + uTurn.x * v.z); }
+void main() {
+  vec3 p = turned(aAt) * uHome.w;
+  vN = turned(aNormal); vUv = aUv; vUp = aAt.y;
+  vP = uHome.xyz + p; // out from the window is away from the viewer
+  vOver = 0.0; vCloud = oct(9, uHome.xz).x;
+  if (aUv.x < 0.0) {
+    float slope = terrain(vP.xz).x;
+    vP.y = mix(vP.y, slope, smoothstep(0.0, 1.0, aUv.y));
+    vOver = vP.y - slope;
+  }
+  gl_Position = place(vP.x, vP.y, vP.z);
+}`,
+  frag: `${HEAD}${NOISE}${AIR}${SNOW}
+in vec3 vN; in vec2 vUv; in vec3 vP; in float vUp, vOver, vCloud; out vec4 o;
+uniform sampler2D uArt, uGlow; uniform float uLit; uniform vec4 uTurn; uniform vec3 uWall;
+void main() {
+  if (vP.y < 0.0 && uMirror > 0.5) discard;
+  vec3 t = texture(uArt, vUv).rgb; vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
+  vec3 n = vec3(vN.xy, -vN.z);
+  if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
+    float broad = oct(3, vP.xz).x, fine = oct(5, vP.xz).x, mid = oct(4, vP.xz).x;
+    vec3 c = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * broad + 0.8 * fine + 0.9 * mid, 0.0, 1.0));
+    c = mix(c, vec3(0.12, 0.19, 0.11), smoothstep(5.0, 12.0, vP.y + 26.0 * broad + 9.0 * mid));
+    c = mix(vec3(0.27, 0.26, 0.25) * (1.0 + 0.45 * fine + 0.35 * mid), c, smoothstep(0.5, 2.8, vP.y + 5.0 * mid + 3.0 * fine));
+    c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine), uSnow * smoothstep(0.1, 1.5, vP.y + 4.0 * fine + 2.0 * mid));
+    n = vec3(0.0, 1.0, 0.03);
+    float shade = clouds(oct(9, vP.xz).x);
+    c *= uAmb * (0.72 + 0.28 * n.y) + uSun * (0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir))) * shade * 0.80;
+    c *= mix(mix(0.62, 0.80, uSnow), 1.0, smoothstep(-0.10, -0.01, vUv.y)); // dim against the walls
+    o = vec4(air(c, vP.z, vP.y), smoothstep(0.05, 0.6, vOver)); // and it is lost in the slope
+    if (o.a < 0.02) discard;
+    return;
+  }
+  vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vUp));
+  // In our own woods the snow is a little bluer, as on their floor (WOODS).
+  vec3 white = uTurn.w < 0.5 ? snowy(t, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
+  c = mix(c, white, g.y * uSnow);
+  c = air(c, vP.z, vP.y);
+  o = vec4(mix(c, vec3(1.0, 0.78, 0.42), g.x * uLit), 1.0);
+}`,
+};
+
+// Trees and boats: painted cards standing square to the window.
 export const CARDS = {
-  vert: `${HEAD}${PLACE}
+  vert: `${HEAD}${NOISE}${PLACE}
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aMore;
 uniform float uShift, uRaise; // uRaise: our own side, against the far one
-out vec2 vUv; out vec4 vM; out vec3 vW; flat out float vHue;
+out vec2 vUv; out vec4 vM; out vec3 vW; flat out float vHue; out float vCloud;
 void main() {
   float own = step(4.5, aMore.z);
   vW = vec3(aCorner, aMore.z - 5.0 * own);
@@ -459,6 +518,7 @@ void main() {
   vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
+  vCloud = oct(9, vec2(x, aAt.z)).x;
   if (aMore.z > 6.5) { // a shadow lying on the slope, counted a little nearer than the ground it is on
     vec2 off = (aCorner - 0.5) * vec2(aMore.x, aAt.w);
     gl_Position = place(x, aAt.y + dot(off, aCut.xy) + uRaise, aAt.z + off.y);
@@ -466,9 +526,9 @@ void main() {
   } else gl_Position = place(x, y, aAt.z);
   if (own * uMirror > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`,
-  frag: `${HEAD}${AIR}
+  frag: `${HEAD}${AIR}${SNOW}
 in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;
-flat in float vHue;
+flat in float vHue; in float vCloud;
 uniform sampler2D uArt, uGlow; uniform float uLit;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
@@ -501,9 +561,10 @@ void main() {
   float foot = hue == 0.0 ? 1.0 - gone : smoothstep(0.0, 0.05, vM.w); // the ground laps at it; a hull stays sharp
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
   c *= 1.0 + vec3(0.11, 0.05, -0.05) * hue * (1.0 - uSnow);
-  float g = texture(uGlow, vUv).r;
+  vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
+  c = mix(c, snowy(t.rgb / t.a, vec3(0.0, 1.0, 0.05), clouds(vCloud)), g.y * uSnow);
   c = air(c, vM.x, vM.y);
-  c = mix(c, vec3(1.0, 0.78, 0.42), g * uLit);
+  c = mix(c, vec3(1.0, 0.78, 0.42), g.x * uLit);
   o = vec4(c * t.a, t.a) * foot;
 }`,
 };

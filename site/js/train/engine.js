@@ -16,6 +16,7 @@ import { ROUTES, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOAT
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer } from './pacer.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
+import { raiseHomes, HOME_FLOATS } from './homes.js';
 import * as S from './shaders.js';
 
 const SPEED = 6.5; // metres a second. Faster, and the near bank strobes.
@@ -192,17 +193,18 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter) {
   const { eye, horizon } = ROUTES[route];
-  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
     atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
     foliage: imageTexture(gl, art.foliage), canopy: imageTexture(gl, art.canopy, { repeat: true, both: true }),
     rock: imageTexture(gl, art.rock, { repeat: true, both: true }),
+    walls: imageTexture(gl, art.walls), panes: imageTexture(gl, art.panes),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const t of [tex.canopy, tex.atlas, tex.foliage, tex.grass]) {
+  if (aniso) for (const t of [tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls]) {
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
   }
@@ -254,6 +256,11 @@ function createRenderer(gl, route, noise, art, winter) {
     for (const i of [4, 5]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   }) }]));
   for (const k of FOREST) trees[`near-${k}`] = trees[k];
+  const homes = raiseHomes(winter ? `${route}-winter` : route);
+  homes.vao = vao(() => {
+    buffer(homes.at);
+    [[3, 0], [3, 3], [2, 6]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, HOME_FLOATS * 4, from * 4); });
+  });
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
   const instanced = (data, floats, attrs) => {
     const live = { };
@@ -485,6 +492,22 @@ function createRenderer(gl, route, noise, art, winter) {
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
+    const houses = (mirror) => {
+      if (!scenery.view.homes.length) return;
+      gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+      const u = use(prog.houses, mirror);
+      unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
+      gl.uniform1f(u.uLit, look.lit); gl.uniform3fv(u.uWall, look.wall);
+      if (!mirror && smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.bindVertexArray(homes.vao);
+      for (const h of scenery.view.homes) {
+        if (mirror && h.own) continue;
+        gl.uniform1f(u.uEye, (h.own ? bank : above) + sway);
+        gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, h.own ? 1 : 0);
+        gl.drawArrays(gl.TRIANGLES, homes.runs[h.name].first, homes.runs[h.name].count + (h.bank ? homes.runs[h.name].bank : 0));
+      }
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    };
     const sky = (mirror) => {
       gl.disable(gl.BLEND); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
       const u = use(prog.sky, mirror);
@@ -517,7 +540,7 @@ function createRenderer(gl, route, noise, art, winter) {
       const low = Math.max(0, row(-0.21));
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
-      wipe(); wood(true); backdrop(true); sky(true); standing(true);
+      wipe(); wood(true); houses(true); backdrop(true); sky(true); standing(true);
       gl.depthMask(true); gl.disable(gl.SCISSOR_TEST);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, raw.fbo);
@@ -532,6 +555,7 @@ function createRenderer(gl, route, noise, art, winter) {
       drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount);
     }
     wood(false);
+    houses(false);
     if (scenery.view.woodCorners) {
       const u = use(prog.woods, false);
       gl.uniform1f(u.uEye, bank + sway);
@@ -748,7 +772,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock' };
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock' };
     const [first, ...pictures] = await Promise.all([
       loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on),
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),

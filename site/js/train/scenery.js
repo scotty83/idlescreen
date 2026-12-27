@@ -7,6 +7,7 @@
 // window, and the train moves toward +x, so the view slides to the left.
 
 import { ATLAS } from './atlas.js';
+import { HOUSES } from './houses.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 
 export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
@@ -74,12 +75,28 @@ export function wooded(x, d) {
   for (const m of near) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60 + 9 * Math.sin(d / 11 + x / 19 + m.x) + 6 * Math.sin(d / 5.3 - x / 8 + 2 * m.x)));
   return w;
 }
-export function woodHeight(noise, x, d) {
+function woodSlope(noise, x, d) {
   const w = wooded(x, d);
   if (w <= 0) return -5;
   const swell = sampleNoise(noise, x / 15000, 0.61 + d / 21000), knoll = sampleNoise(noise, x / 2300, d / 2300 + 0.2);
   const y = 2.6 + (10 + 9 * swell) * (smooth(WOOD_FROM, 98, d) - 1.5 * smooth(100, WOOD_TO, d)) + 2.2 * knoll * smooth(WOOD_FROM, 60, d);
   return -5 + w * (y + 5);
+}
+// Here and there a cabin in the woods, on a yard dug level for it: the one on
+// yard `i`, or null. YARD is how far apart they may stand.
+const YARD = 270, LEVEL = 15; // and how far a yard reaches to either side
+export function cabinAt(i) {
+  const r = rng((Math.imul(i, 0x5bd1e995) ^ 0x2f1b) >>> 0), x = i * YARD + 15;
+  return r() < 0.75 && wooded(x, 78) > 0.98 ? { x, d: 70 + r() * 4, turn: (r() - 0.5) * 0.24, name: pick(r, ['darkcabin', 'turfcabin', 'ochrehouse', 'redhouse']) } : null;
+}
+let yardAt = null, yard = null;
+export function woodHeight(noise, x, d) {
+  const y = woodSlope(noise, x, d), i = Math.round((x - 15) / YARD);
+  const off = Math.abs(x - 15 - i * YARD);
+  if (off >= LEVEL + 24 || d <= 42 || d >= 97) return y;
+  if (yardAt !== i) { yardAt = i; const c = cabinAt(i); yard = c && { ...c, y: woodSlope(noise, c.x, 67) }; }
+  if (!yard) return y;
+  return y + (yard.y - y) * (1 - smooth(LEVEL, LEVEL + 24, off)) * smooth(42, 63, d) * (1 - smooth(80, 97, d));
 }
 
 // The three that shape the shore here, kept from one question to the next:
@@ -123,13 +140,9 @@ export function landHeight(noise, x, d) {
 
 const pick = (r, list) => list[Math.floor(r() * list.length)];
 
-// The buildings of a Norwegian hamlet: how tall each stands, and whether it
-// belongs on the water.
-const HOMES = {
-  whitehouse: [7.7], redhouse: [7.2], ochrehouse: [6.8], turfcabin: [5.5], boathouse: [6.4, true], church: [16.6],
-  stavechurch: [16.4], rorbuer: [6.7, true], sauna: [5.2, true], redbarn: [8.6],
-  yellowhouse: [9.6], bluecabin: [7.1], storehouse: [7.7], greybarn: [6], greenhouse: [6.9], darkcabin: [6.1],
-};
+// The buildings of a Norwegian hamlet (their sizes are with their shapes, in
+// houses.js), and those that belong on the water.
+const HOMES = HOUSES.norway.models, AFLOAT = ['boathouse', 'rorbuer', 'sauna'];
 const draw = (r, from, n) => {
   const left = [...from], out = [];
   while (out.length < n && left.length) out.push(...left.splice(Math.floor(r() * left.length), 1));
@@ -157,6 +170,8 @@ const settled = (i) => rng((Math.imul(i, 0x27d4eb2f) ^ 0x6e5) >>> 0)() >= 0.25;
 const ISLES = { pines: 13.4, beacon: 15.9, cabin: 10.3, skerry: 6.7, spruces: 14.3, reef: 2.2, holm: 24.6 };
 const NEAR_ISLES = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef'];
 const FAR_ISLES = ['holm', 'beacon', 'spruces'];
+// How far a tree's branches reach from its trunk, of its height.
+const SPREAD = { spru: 0.36, pine: 0.46, birc: 0.51 };
 const mod = (i, n) => ((i % n) + n) % n;
 
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
@@ -171,50 +186,74 @@ function lanes(noise, sprites) {
     ground(x + s * (wide / 2 + b * HALF_FOV), d - b) > y + (9 - y) * b / d + 0.16 * tall));
   // Whether an island has water all round it.
   const afloat = (name, x, d, h) => [-0.6, -0.3, 0, 0.3, 0.6].every((k) => ground(x + k * h * sprites[name][2] / sprites[name][3], d) < -1.2);
+  // The buildings of hamlet `i`, as the lane below puts them. Kept for a while: the
+  // trees about them ask as well.
+  const villages = new Map();
+  function village(i) {
+    if (villages.has(i)) return villages.get(i);
+    if (villages.size > 12) villages.clear();
+    const r = rng((Math.imul(i, 2654435761) ^ 0x4d2f) >>> 0), x0 = i * HAMLET;
+    const lay = () => {
+      if (!settled(i)) return [];
+      const names = hamlet(i), from = x0 + 60 + r() * 150;
+      const faces = (r() - 0.5) * 0.14; // the way they look out over the water: all much alike
+      // Where one of them fits, at `x` or a little farther on, or null.
+      const site = (name, x, tries, free = () => true) => {
+        const { top, wide, front } = HOMES[name], onWater = AFLOAT.includes(name), up = onWater ? 0.7 : 1.9 + r() * 2.6;
+        const k = (top < 12 ? 1.32 : 1) * (0.95 + r() * 0.1), turn = faces + (r() - 0.5) * 0.10;
+        for (; tries > 0 && x < x0 + 445; tries--, x += 9) { // clear of the next hamlet's first
+          let d = 170;
+          while (d < 620 && ground(x, d) < up) d += 3;
+          if (ground(x, d) < up || !free(x)) continue; // the mouth of a fjord, or taken
+          if (onWater) while (d > 180 && ground(x, d) > -0.6) d -= 1.5; // its piles stand in the shallows
+          // It stands on a bank dug level with the slope behind the middle of the house,
+          // or its uphill side would be buried.
+          const mid = d + Math.min(front, 6) * k, y = onWater ? 0 : 0.2 + Math.max(...[-0.8, 0, 0.8].map((s) => ground(x + s * wide * k, mid)));
+          if (!buried(x, d, y, top * k, 2 * wide * k)) return { x, args: [name, x, mid, y, k, 1, !onWater, turn] };
+        }
+        return null;
+      };
+      // The red one has first choice of the ground, and the rest stand about it.
+      const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 40);
+      if (!red) return [];
+      const all = [red.args];
+      let x = Math.max(from, red.x - 28 * (k + 1)); // where the red one had to walk, they follow
+      for (const name of names) {
+        if (name === names[k]) continue;
+        x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here
+        const at = site(name, x, 8, (x) => Math.abs(x - red.x) > 24);
+        if (at) { all.push(at.args); x = at.x; }
+      }
+      return all;
+    };
+    const all = lay();
+    villages.set(i, all);
+    return all;
+  }
+  // Whether a tree of this kind and height would reach into a building with its branches, or
+  // stand right before its door.
+  const against = ([name, hx, hd, , k], kind, x, d, h) => {
+    const { wide, front, back } = HOMES[name], room = 0.8 + h * SPREAD[kind.slice(0, 4)];
+    return Math.abs(x - hx) < wide * k + room && d > hd - front * k - room - 3 && d < hd + back * k + room;
+  };
   return [
     // Forest along the far shore and up the first slopes.
     { len: 60, reach: 1300, fill(x0, r, put) {
+      const about = [-1, 0, 1].flatMap((k) => village(Math.floor(x0 / HAMLET) + k)).filter(([, x]) => x > x0 - 30 && x < x0 + 90);
       for (let i = 0; i < 58; i++) {
         const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
         // Thick on the slopes, thinner on the meadows by the water.
         // and gathered into stands with open ground between them.
         const stand = sampleNoise(noise, x / 14000, d / 21000 + 0.31);
         if (h < 1.6 || h > 120 || r() < 0.12 - stand * 2.4 + (h < 9 ? 0.18 : 0)) continue;
-        const birch = h < 14 && r() < 0.4;
-        put(birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE),
-          x, d, h - 0.6, (birch ? 9 : 12) + r() * 8, 0.66 + r() * 0.30, h < 30);
+        const birch = h < 14 && r() < 0.4, tall = (birch ? 9 : 12) + r() * 8;
+        const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
+        if (about.some((home) => against(home, kind, x, d, tall))) continue;
+        put(kind, x, d, h - 0.6, tall, 0.66 + r() * 0.30, h < 30);
       }
     } },
     // A hamlet at the waterline every so often.
-    { len: HAMLET, reach: 900, fill(x0, r, put, i) {
-      if (!settled(i)) return;
-      const names = hamlet(i), from = x0 + 60 + r() * 150;
-      // Where one of them fits, at `x` or a little farther on, or null.
-      const site = (name, x, tries, free = () => true) => {
-        const [tall, onWater] = HOMES[name], up = onWater ? 0.7 : 1.9 + r() * 2.6;
-        const [, , w, h] = sprites[name] ?? [0, 0, 1, 1], size = tall * (tall < 12 ? 1.32 : 1) * (0.95 + r() * 0.1), flip = r() < 0.5;
-        for (; tries > 0 && x < x0 + 445; tries--, x += 9) { // clear of the next hamlet's first
-          let d = 170;
-          while (d < 620 && ground(x, d) < up) d += 3;
-          if (ground(x, d) < up || !free(x)) continue; // the mouth of a fjord, or taken
-          if (onWater) while (d > 180 && ground(x, d) > -0.6) d -= 1.5; // its piles stand in the shallows
-          const y = onWater ? -0.4 : ground(x, d) - 0.7;
-          if (!buried(x, d, y, size, size * w / h)) return { x, args: [name, x, d, y, size, 1, !onWater, flip] };
-        }
-        return null;
-      };
-      // The red one has first choice of the ground, and the rest stand about it.
-      const k = names.findIndex((name) => REDS.includes(name)), red = site(names[k], from + k * 28, 40);
-      if (!red) return;
-      put(...red.args);
-      let x = Math.max(from, red.x - 28 * (k + 1)); // where the red one had to walk, they follow
-      for (const name of names) {
-        if (name === names[k]) continue;
-        x += 21 + r() * 15; // the cottages stand a little larger than life, to be made out from here
-        const at = site(name, x, 8, (x) => Math.abs(x - red.x) > 24);
-        if (at) { put(...at.args); x = at.x; }
-      }
-    } },
+    { len: HAMLET, reach: 900, fill(x0, r, put, i) { for (const args of village(i)) put(...args); } },
     // Islands, each kind in its turn, so that one is next to never met twice
     // running, and none past the end of its own stretch, where it could meet the next.
     { len: 760, reach: 270, fill(x0, r, put, i) {
@@ -238,19 +277,20 @@ function lanes(noise, sprites) {
     // then a cabin in one.
     { len: 30, reach: WOOD_TO, own: true, fill(x0, r, put, i) {
       if (wooded(x0 + 15, WOOD_FROM) <= 0) return;
-      const home = i % 9 === 0 && r() < 0.75 ? { x: x0 + 15, d: 66 + r() * 10, name: pick(r, ['darkcabin', 'turfcabin', 'ochrehouse', 'redhouse']) } : null;
-      if (home && wooded(home.x, home.d) > 0.98) put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) - 0.5, HOMES[home.name][0], 1, true, r() < 0.5);
+      const home = i % 9 === 0 && cabinAt(i / 9);
+      if (home) put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) + 0.05, 1, 1, true, home.turn);
       const feet = [];
+      const k = Math.round(x0 / YARD), c = k * YARD + 15, cabin = cabinAt(k);
       let room = COVER; // how much more of the view this stretch's trees may fill
       for (let n = 0; n < 40; n++) { // none past the brow, where they would only be hidden
         const x = x0 + r() * 30, d = 43 + r() * 70, y = woodHeight(noise, x, d), birch = r() < 0.16;
         const stand = sampleNoise(noise, x / 9000, d / 9000 + 0.13);
         if (y < 1.2 || r() < Math.max(0.28, 0.22 - stand * 2.2)) continue;
         // Open ground before the cabins, whichever stretch they fall in.
-        const c = Math.round(x0 / 30 / 9) * 270 + 15;
-        if (Math.abs(x - c) < 13 + (76 - d) * 0.35 && d < 80) continue;
+        if (Math.abs(x - c) < 13 + (76 - d) * 0.35 && d < 81) continue;
         const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
         const h = (birch ? 8 : 9) + r() * 9;
+        if (cabin && against([cabin.name, cabin.x, cabin.d, 0, 1], kind, x, d, h)) continue;
         if ((h / d) ** 2 > room) continue;
         room -= (h / d) ** 2;
         if (d < 75) feet.push([x, d]);
@@ -259,6 +299,7 @@ function lanes(noise, sprites) {
       }
       for (let n = 0; n < 9; n++) { // undergrowth, mostly about the feet of the trees
         const foot = r() < 0.75 && feet.length ? pick(r, feet) : [x0 + r() * 30, 41 + r() * 40];
+        if (Math.abs(foot[0] - c) < 11 && foot[1] > 50) continue; // nor before a door
         const x = foot[0] + (r() - 0.5) * 5, d = Math.max(41, foot[1] - r() * 3), y = woodHeight(noise, x, d), h = 0.9 + r() ** 2 * 1.3;
         if (y > 1.2) put('nearshrub', x, d, y - 0.15 * h, h, 0.80 + r() * 0.25, true);
       }
@@ -370,7 +411,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * 24 * 6 * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], homes: [], cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -380,16 +421,20 @@ export function createScenery(route, noise, winter = false, solid = []) {
     const list = [];
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false, flip = false) => {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
+      if (HOMES[name]) { // a building: `h` is how large, `flip` how far it is turned
+        const { top, wide, front } = HOMES[name], face = d - Math.min(front, 4.4) * h;
+        if (own) list.push({ x: x + wide * 0.3, d: face, y: woodHeight(noise, x, face), h: wide * 1.5, u: (woodHeight(noise, x + 2, face) - woodHeight(noise, x, face)) / 2, v: (woodHeight(noise, x, face + 2) - woodHeight(noise, x, face)) / 2, w: 0, th: 0, wide: wide * 2.7, shade: 1, kind: 7, hue: 0 });
+        list.push({ x, d, y, h: top * h, wide: 2 * wide * h, home: { name, x, y, d, size: h, cos: Math.cos(flip), sin: Math.sin(flip), shade, own: !!own, bank: grounded && !own } });
+        return;
+      }
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;
       const [u, v, w, th] = !sprites[name] ? [0, 0, 0, 0] : sprites[name];
       const wide = tree ? h * 0.8 : h * (w / th);
       // Something standing in the open throws a soft shadow away from the sun.
-      // A building's lies before its door, where the ground meets the wall.
       if (own && grounded) { // laid on the ground as it slopes: `u` and `v` are how it rises, along and out
         const y0 = woodHeight(noise, x, d);
         list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? 0.8 : 1.35), shade: 1, kind: 7, hue: 0 });
-      } else if (grounded && HOMES[name]) list.push({ x: x + wide * 0.05, d: d - 0.6, y: landHeight(noise, x, d - 0.6) - 0.7, h: 1.7, u: 0, v: 0, w: 0, th: 0, wide: wide * 1.3, shade: 1, kind: 2, hue: 0 });
-      else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
+      } else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }, i);
@@ -477,7 +522,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
     if (step === built) return false;
     built = step;
     view.base = step * 20;
-    const seen = [];
+    const seen = [], homes = [];
     for (const list of byKind.values()) list.length = 0;
     made.forEach((lane, k) => {
       const half = lane.reach * HALF_FOV * 1.08 + 60;
@@ -485,11 +530,12 @@ export function createScenery(route, noise, winter = false, solid = []) {
       for (const i of cells[k].keys()) if (i < from || i > to) cells[k].delete(i);
       for (let i = from; i <= to; i++) {
         for (const c of contents(k, i)) {
-          if (Math.abs(c.x - view.base - 10) < c.d * HALF_FOV * 1.02 + c.wide + 12) (c.tree ? byKind.get(c.tree) : seen).push(c);
+          if (Math.abs(c.x - view.base - 10) < c.d * HALF_FOV * 1.02 + c.wide + 12) (c.home ? homes : c.tree ? byKind.get(c.tree) : seen).push(c);
         }
       }
     });
     seen.sort((a, b) => b.d - a.d);
+    view.homes = homes.sort((a, b) => a.d - b.d).map((c) => c.home); // `x` here is along the line, not from `base`
     view.cardCount = Math.min(seen.length, MAX_CARDS);
     for (let i = 0; i < view.cardCount; i++) {
       const c = seen[seen.length - view.cardCount + i], o = i * CARD_FLOATS;
