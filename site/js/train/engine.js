@@ -29,6 +29,9 @@ const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen 
 // metres. The near ones say how fast the train goes, the far ones how deep the air is.
 const FLAKES = [[9, 1.7], [14, 1.7], [21, 1.9], [31, 2.3], [46, 3.0], [70, 4.2]];
 const SINK = 0.8, WIND = -0.35; // metres a second
+// How far a flake goes by in a frame: all of it, whatever the shutter does, and
+// no more, or every flake would flash long whenever a frame came late.
+export const flakeRun = (dt) => (SPEED + WIND) * Math.min(dt, 0.04);
 const ORDINARY = 0.508; // the share of the screen an ordinary window takes
 const SKIES = { norway: 'sky-no' };
 
@@ -344,7 +347,7 @@ function createRenderer(gl, route, noise, art, winter) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, fall = winter ? snowing(x) : 0) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const lights = mood.night * (1 - fall); // the lights overhead catch the snow a little
@@ -525,7 +528,7 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.uniform1f(u.uPx, 2 * HALF_FOV / width);
       // Each flake a fine line as long as it went since the last frame, so that one frame's meets the next's.
-      gl.uniform2f(u.uRun, moved * 0.8, SINK / (SPEED + WIND));
+      gl.uniform2f(u.uRun, passed / 2, SINK / (SPEED + WIND));
       gl.uniform1f(u.uSway, (clock * 0.9) % (2 * Math.PI));
       gl.bindVertexArray(empty);
       FLAKES.forEach(([d, size], i) => {
@@ -547,7 +550,7 @@ function createRenderer(gl, route, noise, art, winter) {
     const much = Math.max(0, mood[look] * 2 - 1) * (1 - 0.8 * fall);
     if (look === 'night') {
       const slow = (phase) => 0.5 + 0.3 * Math.sin(clock * 0.31 + phase) + 0.2 * Math.sin(clock * 0.83 + phase * 2.3);
-      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.01 + 0.07 * v)) };
+      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.005 + 0.035 * v)) };
     }
     const shade = [0, 0], { stands, runs } = scenery.view;
     for (const { name, from, count } of runs) {
@@ -765,7 +768,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     relight(now); size(); seat.step(dt);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined);
+    const { look, sides } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined);
     if (timed) gpu.end();
     seat.outside(look, sides);
   }

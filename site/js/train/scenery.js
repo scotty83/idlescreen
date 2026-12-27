@@ -150,7 +150,7 @@ export function hamlet(i) {
 
 // One lane of scenery: `len` metres per cell, and what a cell holds. Lanes are
 // what keep the pace calm: nothing regular stands nearer than about 30 m, where
-// it would flash past.
+// it would flash past, but for the last lane's few bushes.
 function lanes(noise, sprites) {
   const SPRUCE = ['spruce1', 'spruce2', 'spruce5', 'spruce1', 'spruce4', 'spruce2', 'spruce3', 'pine1', 'pine2', 'pine3'];
   const ground = (x, d) => landHeight(noise, x, d);
@@ -271,8 +271,9 @@ function lanes(noise, sprites) {
     { len: 20, reach: 26, fill(x0, r, put) {
       if (sampleNoise(noise, x0 / 2600, 0.37) < 0.02) return;
       for (let i = 0; i < 5; i++) {
-        const d = 16 + r() * 7, h = 1.6 + r() * 1.2;
-        put(r() < 0.6 ? 'nearsprig' : 'nearbush', x0 + r() * 20, d, 9 - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
+        const d = 16 + r() * 7, h = 1.6 + r() * 1.2, x = x0 + r() * 20;
+        // Up with the bank where the line runs high, or they would sink below the sill.
+        put(r() < 0.6 ? 'nearsprig' : 'nearbush', x, d, 9 + 0.05 * lift(x) - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
       }
     } },
   ];

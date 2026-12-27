@@ -19,7 +19,7 @@ const W = 1920, H = 1081; // what the numbers below are measured in: the plate
 export const CABINS = {
   oak: { // rendered rather than painted: light oak, grey wool, a walnut table (build-oak.py)
     glass: [0.12708, 0.14206, 0.87292, 0.7367],
-    lamps: [[61, 378], [1859, 378], [880, 770]],
+    lamps: [[61, 378], [1859, 378], [880, 820]],
     cup: [1068, 870],
   },
   birch: { // Scandinavian: pale birch and blue grey wool
@@ -58,7 +58,7 @@ export function rememberCabin(id) {
 // The two wall lights are on one switch.
 const SWITCHES = ['wall', 'wall', 'table'];
 const FADE_S = 0.35;
-const BY_DAY = 0.5; // how much a lamp still adds to a room full of daylight
+const BY_DAY = 0.4; // how much a lamp still adds to a room full of daylight
 
 // What the window throws into the room, by the look outside: the shadow of a
 // passing tree, low sun between them, and the green of the northern lights.
@@ -86,8 +86,9 @@ export async function loadCabin(id, picture, big, on) {
   // What the window throws in lies about the glass and never on it, so it is cut
   // into pieces that leave the middle out: a post either side, and a beam above
   // and below that the two sides share. Seats reach in over the glass; the
-  // posts are wide enough for them, and for the glass's round corners.
-  const post = Math.round(0.18 * W), above = Math.ceil((glass[1] + 0.015) * H), below = Math.floor((glass[3] - 0.015) * H);
+  // posts are wide enough for them, and for the glass's round corners. A lamp
+  // stands up before it: the beam below starts above its shade.
+  const post = Math.round(0.18 * W), above = Math.ceil((glass[1] + 0.015) * H), below = Math.floor((glass[3] - 0.06) * H);
   const pieces = [0, 1].flatMap((side) => {
     const x = side ? W - SIDE : post, w = SIDE - post;
     return [[side ? W - post : 0, 0, post, H], [x, 0, w, above], [x, below, w, H - below]].map(([left, top, wide, tall]) => {
@@ -182,7 +183,7 @@ export async function loadCabin(id, picture, big, on) {
     outside(look, sides) {
       throwing(look);
       pieces.forEach(({ c, side }) => {
-        const v = Math.round(sides[side] * 250) / 250;
+        const v = Math.round(sides[side] * 1000) / 1000;
         c.style.opacity = String(v);
         c.style.visibility = v === 0 ? 'hidden' : 'visible'; // main.css has them hidden
       });

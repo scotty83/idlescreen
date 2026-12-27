@@ -62,6 +62,11 @@ describe('its styles', () => {
 });
 
 describe('a train view', () => {
+  it('draws each flake as long as the train went, on a late frame too', () => {
+    expect(engine.flakeRun(1 / 30) / engine.flakeRun(1 / 60)).toBeCloseTo(2);
+    expect(engine.flakeRun(1)).toBe(engine.flakeRun(0.04)); // a stall is no streak across the glass
+  });
+
   it('the preview goes on drawing when a screensaver starts underneath it', async () => {
     const top = host(), below = host();
     const preview = await engine.createTrain(top, { route: 'norway', front: true, tour: 0 });

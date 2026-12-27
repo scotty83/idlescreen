@@ -567,8 +567,8 @@ void main() {
 }`,
 };
 
-// Snow in the air: four depths of round flakes, each swaying a little as it
-// falls. None is nearer than 14 m, where it would only flicker.
+// Snow in the air: six depths, the nearest 9 m off, each flake a fine line as
+// long as it went since the last frame, sinking and swaying a little.
 // One small quad to a flake, placed by its cell of an endless pattern.
 export const FLAKES = {
   vert: `${HEAD}
@@ -583,9 +583,10 @@ void main() {
   vec2 c = floor((corner + uAt.xy) / size) + vec2(gl_InstanceID % uAcross, gl_InstanceID / uAcross);
   uvec2 q = uvec2(ivec2(c)) & 1023u; uint h = (q.x + uint(uDepth) * 131u) * 1597334677u ^ q.y * 3812015801u; h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
   vec3 r = vec3(uvec3(h, h >> 10, h >> 20) & 1023u) / 1023.0;
-  float px = d * uPx, big = (0.007 + 0.015 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.8)) * (1.0 + d / 22.0) + px;
+  float px = d * uPx, big = (0.006 + 0.012 * pow(fract(r.x * 7.0 + r.y * 3.0), 1.8)) * (0.72 + d / 20.0) + px;
   vV = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * vec2(big + uRun.x, big);
-  vF = vec4(big, uRun.x, 0.95 - 0.07 * float(uDepth), 0.0);
+  // The same light over a longer line is a fainter one.
+  vF = vec4(big, uRun.x, (0.95 - 0.05 * float(uDepth)) * clamp(big / (big + uRun.x * 0.8), 0.66, 1.0), 0.0);
   vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV + vec2(0.0, vV.x * uRun.y + 0.05 * sin(uSway + r.x * 40.0))) / d;
   gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at.x * uProj.x, at.y * uProj.y - uProj.z, 0.0, 1.0);
 }`,

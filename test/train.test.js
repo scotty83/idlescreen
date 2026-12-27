@@ -93,7 +93,7 @@ describe('the scenery', () => {
         }
       }
       expect(nearest).toBeGreaterThanOrEqual(16); // bushes; the shutter smears from 15
-      expect(nearest).toBeLessThan(30); // and they were there to be measured
+      expect(nearest).toBeLessThan(23); // and the ones right by the line are there
     });
   }
 
