@@ -42,9 +42,12 @@ export function spring(hz, drag) {
   };
 }
 
+// How strongly the horizon tips and the room shifts. At 1 they move about as much
+// as in the clip they were modelled on.
+const STRENGTH = 0.5;
 // The farthest the room ever shifts, sideways and up or down, as shares of the
 // picture's width. The engine leaves this much to spare round its edges.
-export const FARTHEST = [0.0038, 0.0023];
+export const FARTHEST = [0.0038 * STRENGTH, 0.0023 * STRENGTH];
 const within = (v, most) => Math.max(-most, Math.min(most, v));
 
 // The whole ride: takes the time gone by, where the train is and whether it may
@@ -58,10 +61,10 @@ export function ride() {
     const lift = up(dt, fore), tip = nose(dt, (fore - aft) / 2); // one end of it higher than the other
     return {
       lift, // about -1 to 1
-      tip: 0.0075 * tip, // radians, nose up
+      tip: 0.0075 * STRENGTH * tip, // radians, nose up
       // How far the room is from where it stood, to the right and down.
-      across: within(0.0021 * aside(dt, tip), FARTHEST[0]),
-      down: within(-0.00065 * bob(dt, lift), FARTHEST[1]),
+      across: within(0.0021 * STRENGTH * aside(dt, tip), FARTHEST[0]),
+      down: within(-0.00065 * STRENGTH * bob(dt, lift), FARTHEST[1]),
     };
   };
 }
