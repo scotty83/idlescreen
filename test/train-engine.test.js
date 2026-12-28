@@ -314,13 +314,13 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(15);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(19);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
     const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
-    expect(plates.map((c) => c.width)).toEqual(Array(15).fill(0));
+    expect(plates.map((c) => c.width)).toEqual(Array(19).fill(0));
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
   });
@@ -356,7 +356,8 @@ describe('the cabin', () => {
   });
 
   it('swings what hangs loose, each flower going with its stem, and none of it where motion is unwelcome', async () => {
-    const loose = (v) => [...v.el.querySelectorAll('.trainwin__cabin--loose')].map((c) => c.style.transform);
+    const all = (v) => [...v.el.querySelectorAll('.trainwin__cabin--loose')].map((c) => c.style.transform);
+    const loose = (v) => all(v).slice(0, 6); // after them the cup
     const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', light: 'night', from: 51648 });
     const at = [loose(v)];
     for (let t = 1; t < 90; t++) { beat(t * 16); if (t % 30 === 0) at.push(loose(v)); }
@@ -377,6 +378,32 @@ describe('the cabin', () => {
     for (let t = 60; t < 120; t++) beat(t * 16);
     expect(loose(calm)[0]).not.toMatch(/rotate\(-?0\.00000rad\)/);
     calm.stop();
+  });
+
+  it('laps the drink in the cup, its shine farther than the drink itself, and leans the steam', async () => {
+    const cup = (v) => [...v.el.querySelectorAll('.trainwin__cabin--loose')].slice(-4).map((c) => c.style.transform);
+    const turn = (s) => Number(/rotate\((-?[\d.]+)rad/.exec(s)[1]), lean = (v) => Number(/skewX\((-?[\d.]+)deg/.exec(v.el.querySelector('.trainwin__steam').style.transform)[1]);
+    const { CABINS } = await import('../site/js/train/cabins.js');
+    for (const cabin of Object.keys(CABINS)) {
+      const v = await engine.createTrain(host(), { route: 'norway', cabin, light: 'day', from: 47330 }); // a joint in the track just ahead
+      const most = [0, 0], leans = new Set();
+      for (let t = 1; t < 400; t++) {
+        beat(t * 16);
+        const [inside, drink, shine, front] = cup(v);
+        expect([inside, front]).toEqual(['', '']); // the cup itself stands
+        [drink, shine].forEach((s, i) => { most[i] = Math.max(most[i], Math.abs(turn(s))); });
+        leans.add(lean(v));
+      }
+      expect(most[0], cabin).toBeGreaterThan(0.03); expect(most[0], cabin).toBeLessThan(0.075);
+      expect(most[1]).toBeGreaterThan(1.8 * most[0]);
+      expect(leans.size).toBeGreaterThan(50); expect(Math.max(...[...leans].map(Math.abs))).toBeLessThan(10);
+      v.stop();
+      const calm = await engine.createTrain(host(), { route: 'norway', cabin, light: 'day', from: 47330, sway: false });
+      for (let t = 1; t < 200; t++) beat(t * 16);
+      expect(cup(calm).slice(1, 3).map((s) => Math.abs(turn(s)))).toEqual([0, 0]);
+      expect(Math.abs(lean(calm))).toBe(0);
+      calm.stop();
+    }
   });
 
   it('is touched by what passes outside: tree shadows by day, the northern lights by night', async () => {

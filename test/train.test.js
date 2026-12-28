@@ -166,20 +166,31 @@ describe('the scenery', () => {
 
   // The sheet is packed by the script that cuts it: its numbers and the picture go together.
   it('has every loose piece whole on its sheet, turning about a point of its own', () => {
-    for (const [id, { loose }] of Object.entries(CABINS)) {
-      if (!loose) continue;
-      const file = readFileSync(`site/assets/train/cabin-${id}-loose.webp`);
+    for (const [id, cabin] of Object.entries(CABINS)) for (const [set, sheet] of [['loose', 'loose'], ['drink', 'cup']]) {
+      if (set === 'loose' && !cabin.loose) continue; // but every cabin has a drink
+      const { row, pieces } = cabin[set], file = readFileSync(`site/assets/train/cabin-${id}-${sheet}.webp`);
       expect(file.toString('latin1', 12, 16)).toBe('VP8X'); // the kind with clear parts
       const wide = file.readUIntLE(24, 3) + 1, tall = file.readUIntLE(27, 3) + 1;
-      expect(loose.row * 5).toBe(tall); // four lights and the shapes
+      expect(row * 5).toBe(tall); // four lights and the shapes
       let end = 0;
-      loose.pieces.forEach(({ at: [x, y, w, h], from, pin, on }, i) => {
+      pieces.forEach(({ at: [x, y, w, h], from, pin, on }, i) => {
         expect(from, `${id} ${i}`).toBeGreaterThanOrEqual(end); end = from + w * 2;
-        expect(h * 2).toBeLessThanOrEqual(loose.row);
+        expect(h * 2).toBeLessThanOrEqual(row);
         expect(pin[0] >= x && pin[0] <= x + w && pin[1] >= y && pin[1] <= y + h, `${id} ${i}`).toBe(true);
         if (on !== undefined) expect(on).toBeLessThan(i); // what carries it moves first
       });
       expect(end).toBeLessThanOrEqual(wide); expect(end).toBeGreaterThan(wide - 8);
+    }
+  });
+
+  it('keeps every drink in its cup, however the train jolts', () => {
+    for (const [id, { drink: { pieces: [inside, drink, shine, front] } }] of Object.entries(CABINS)) {
+      expect([inside.still, front.still, shine.on], id).toEqual([true, true, 1]);
+      const tip = drink.most * drink.give * Math.PI / 180, up = drink.most * drink.heave;
+      const top = drink.at[1] - up, side = drink.pin[1] - tip * drink.at[2] / 2 - up;
+      expect(top, id).toBeGreaterThan(inside.at[1] + 1); // the far side of it stays under the brim
+      expect(side, id).toBeGreaterThan(inside.at[1] + inside.at[3] * 0.4); // and so do its ends, where the brim curves down
+      expect(shine.give, id).toBeGreaterThan(drink.give); // light thrown by a mirror goes farther than the mirror
     }
   });
 });
