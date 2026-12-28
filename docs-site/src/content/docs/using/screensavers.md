@@ -38,6 +38,9 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
+As you pass the small islands, you can see around the sides of the cabins
+and lighthouses. Boats cross stretches of open water between headlands.
+
 Village windows light up at different times as evening falls. At night,
 lights from houses and boats shimmer on the water, and the cabin lamps
 reflect faintly in the glass. Clouds soften the moonlight as the northern

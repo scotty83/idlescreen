@@ -876,18 +876,40 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  for (const set of ['norway', 'norway-winter']) it(`give the buildings depth and keep the rocks clear of the shipping lanes (${set})`, () => {
+    const { at, islands } = raiseHomes(set);
+    for (const name of ['cabin', 'beacon']) {
+      const { first, count } = islands[name];
+      const depths = [], rocks = [];
+      for (let i = first; i < first + count; i++) {
+        const [x, y, z, , , , u] = at.subarray(i * HOME_FLOATS);
+        if (u >= 0) depths.push(z);
+        if (u === -2) rocks.push(y);
+        // The closest placement at the largest size and turn.
+        expect(245 - 1.15 * (Math.abs(z) + Math.abs(x) * 0.24)).toBeGreaterThan(224);
+      }
+      expect(Math.max(...depths) - Math.min(...depths)).toBeGreaterThan(5);
+      expect(Math.min(...rocks)).toBeLessThan(0);
+      expect(Math.max(...rocks)).toBe(2);
+    }
+  });
+
   for (const winter of [false, true]) it(`take turns, and stand in the water (${winter ? 'winter' : 'summer'})`, () => {
     const noise = buildNoise(), s = createScenery('norway', noise, winter), art = ATLAS[winter ? 'norway-winter' : 'norway'];
     const kinds = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef', 'holm'], near = new Map(), far = new Map();
     for (let x = 0; x < 120000; x += 300) {
       s.update(x);
-      let shoreLights = s.view.homes.some((h) => !h.own);
+      const shoreLights = s.view.islands.length > 0 || s.view.homes.some((h) => !h.own);
+      for (const { name, x: at, d } of s.view.islands) {
+        (d < 300 ? near : far).set(Math.round(at), name);
+        expect(landHeight(noise, at, d)).toBeLessThan(-0.4);
+      }
       for (let i = 0; i < s.view.cardCount; i++) {
         const c = s.view.cards.subarray(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
         if (c[10] !== 0) continue;
         const name = kinds.find((k) => Math.abs(art[k][1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - art[k][0]) < 1e-5);
         if (!name) continue;
-        if (name === 'beacon' || name === 'cabin') shoreLights = true;
+        expect(['beacon', 'cabin']).not.toContain(name);
         const at = c[0] + s.view.base;
         (c[2] < 300 ? near : far).set(Math.round(at), name);
         for (const side of [-0.5, 0, 0.5]) expect(landHeight(noise, at + side * c[8], c[2]), `${name} at ${at}`).toBeLessThan(-0.4);
@@ -909,9 +931,10 @@ describe('an island', () => {
     const s = createScenery('norway', buildNoise(), false), islands = new Map(), kinds = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef'].map((k) => ATLAS.norway[k]);
     const here = (x) => {
       s.update(x);
-      return Array.from({ length: s.view.cardCount }, (_, i) => s.view.cards.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS))
+      const cards = Array.from({ length: s.view.cardCount }, (_, i) => s.view.cards.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS))
         .filter((c) => c[10] === 0 && c[2] < 300 && kinds.some((k) => Math.abs(k[1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - k[0]) < 1e-5))
         .map((c) => ({ at: Math.round(c[0] + s.view.base), d: c[2], wide: c[8] }));
+      return cards.concat(s.view.islands.map((c) => ({ at: Math.round(c.x), d: c.d, wide: 46 * c.size })));
     };
     let last = [];
     for (let x = 700000; x < 860000; x += 20) { // every step the scenery takes
@@ -1018,17 +1041,29 @@ describe('patterns on the land', () => {
 describe('the far shore', () => {
   it('lies between the water and the trees all along: none stands with its feet wet', () => {
     const noise = buildNoise(), s = createScenery('norway', noise, false, Object.keys(growTrees()));
-    let some = 0;
+    let some = 0, onRock = 0;
     for (let x = 0; x < 40000; x += 300) {
       s.update(x);
       for (const { from, count } of s.view.runs) for (let i = from; i < from + count; i++) {
-        const [at, , d] = s.view.stands.subarray(i * STAND_FLOATS, (i + 1) * STAND_FLOATS);
+        const [at, y, d] = s.view.stands.subarray(i * STAND_FLOATS, (i + 1) * STAND_FLOATS);
         if (d < 160) continue; // on our own side
+        // On the cabin island the supporting ground is the terrace, not LAND.
+        const island = s.view.islands.find((h) => {
+          const dx = s.view.base + at - h.x, dz = d - h.d;
+          const a = (dx * h.cos + dz * h.sin) / h.size, b = (dz * h.cos - dx * h.sin) / h.size;
+          return h.name === 'cabin' && (a / 14) ** 4 + (b / 5) ** 4 < 1;
+        });
+        if (island) {
+          expect(y / island.size).toBeCloseTo(1.75);
+          onRock++;
+          continue;
+        }
         some++;
         expect(landHeight(noise, s.view.base + at, d), `${Math.round(s.view.base + at)} at ${Math.round(d)}`).toBeGreaterThan(1.8);
       }
     }
     expect(some).toBeGreaterThan(10000);
+    expect(onRock).toBeGreaterThan(0);
   });
 
   it('is painted where the trees were told it is', () => {
@@ -1168,24 +1203,43 @@ describe('what lies in the woods', () => {
 });
 
 describe('the ships', () => {
-  it('never show a funnel over the brow of a wood', () => {
-    const noise = buildNoise(), s = createScenery('norway', noise);
-    let fading = 0;
-    for (let k = 0; k < 40; k++) {
-      const m = wood(k);
-      if (!m) continue;
-      for (let clock = 0; clock < 900; clock += 15) {
-        const x = m.x - m.half - 80 + (2 * m.half + 160) * clock / 900;
-        s.move(x, clock, 0);
-        for (const { x: at, y, d, wide, shows } of s.view.boats) {
-          expect(Math.abs(y)).toBeLessThan(0.06); // she fades where she floats, never sinks
-          const brow = Math.min(...[-0.5, 0, 0.5].map((o) => woodHeight(noise, x + (at + o * wide) * 98 / d, 98)));
-          expect(brow).toBeLessThan(9.6);
-          if (brow > 7.6) { fading++; expect(shows).toBeLessThan(1); } else if (brow < 7.5) expect(shows).toBe(1);
+  it('keep the whole hull and wake clear of headlands throughout a pass', () => {
+    const noise = buildNoise();
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', noise, winter);
+      const met = new Set();
+      let last = [], wakes = 0;
+      for (let t = 0; t < 4800; t++) {
+        const x = 20000 + SPEED * t;
+        s.move(x, t, 0);
+        const clear = (at, d, width) => {
+          for (const k of [-0.5, 0, 0.5]) {
+            const slope = (at + k * width) / d;
+            if (Math.abs(slope) > 0.53) continue;
+            for (const row of [36, 75, 98, 136]) {
+              if (wooded(x + slope * row, row) > 0) expect.fail(`land in front of vessel at ${x}, row ${row}`);
+            }
+          }
+        };
+        for (const b of s.view.boats) {
+          expect(Math.abs(b.y)).toBeLessThan(0.06);
+          clear(b.x, b.d, b.wide);
+          if (Math.abs(b.x) < b.d * 0.53) met.add(b.name);
         }
+        for (const b of last) {
+          if (Math.abs(b.x) > b.d * 0.53 + b.wide / 2) continue;
+          expect(s.view.boats.some((c) => c.name === b.name && Math.abs(c.x - b.x) < 11), `lost ${b.name} at ${x}`).toBe(true);
+        }
+        for (let i = 0; i < s.view.moverCount; i++) {
+          const [at, , d, depth, , , , , width] = s.view.movers.subarray(i * CARD_FLOATS);
+          for (const side of [-0.5, 0.5]) clear(at, d + side * depth, width);
+          wakes++;
+        }
+        last = [...s.view.boats];
       }
+      expect(met.size).toBe(winter ? 4 : 6);
+      expect(wakes).toBeGreaterThan(1000);
     }
-    expect(fading).toBeGreaterThan(0);
   });
 
   it('are passed within a minute, whichever way they are going', () => {

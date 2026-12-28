@@ -11,6 +11,7 @@ import { HOUSES } from './houses.js';
 import { BOATS } from './boats.js';
 import { BANK } from './homes.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
+import { SPEED } from './ride.js';
 
 export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
 
@@ -126,11 +127,14 @@ export const BROW = 98; // how far out the woods stand highest
 export const WOOD_FROM = 36, WOOD_TO = 150; // metres out from the window
 // How much of the wood's ground there is at a point, 0 to 1. Its far side comes
 // in later and leaves sooner, so its ends run down to the water on a slant.
-export function wooded(x, d) {
+function woodsNear(x) {
   const k = Math.floor(x / ARM);
   if (k !== woodsAt) { woodsAt = k; near = [k - 2, k - 1, k, k + 1].map(wood).filter(Boolean); }
+  return near;
+}
+export function wooded(x, d) {
   let w = 0;
-  for (const m of near) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60 + 9 * Math.sin(d / 11 + x / 19 + m.x) + 6 * Math.sin(d / 5.3 - x / 8 + 2 * m.x)));
+  for (const m of woodsNear(x)) w = Math.max(w, 1 - smooth(m.half - 110, m.half + 60, Math.abs(x - m.x) + 1.1 * (d - WOOD_FROM) - 60 + 9 * Math.sin(d / 11 + x / 19 + m.x) + 6 * Math.sin(d / 5.3 - x / 8 + 2 * m.x)));
   return w;
 }
 // Where our own trees stand thick, above 0, and where they leave a clearing.
@@ -434,7 +438,9 @@ function lanes(noise, sprites, winter) {
       const name = turns(NEAR_ISLES, i, 0x91b);
       if (!name || (name === 'beacon' && armsAt(Math.floor(x / ARM)).some((a) => !a.none && Math.abs(a.x - x) <= 600))) return; // a fjord may have its own
       const h = ISLES[name] * (0.85 + r() * 0.3);
-      if (afloat(name, x, d, h)) put(name, x, d, -0.4, h, 1, false, r() < 0.5);
+      // Leave room for the near face of a solid island beyond the shipping lane.
+      const depth = name === 'cabin' || name === 'beacon' ? d + 21 : d;
+      if (afloat(name, x, depth, h)) put(name, x, depth, -0.4, h, 1, false, r() < 0.5);
     } },
     // And something far out in most fjords, to give them their size.
     { len: ARM, reach: 1500, fill(x0, r, put, i) {
@@ -571,6 +577,24 @@ const FLEET = {
 };
 const APART = 300; // metres between two of a line that has only one boat: wider than the view
 
+// Judge the whole pass at the point where the train draws level with the
+// boat. That point is fixed as both move, so a boat can't blink in or out
+// when a headland crosses the window. Project both ends of the hull and
+// wake through both edges of the glass onto the nearest row of the wood.
+const WAKE_OFFSET = 1.05, WAKE_LENGTH = 3;
+function openPass(x, at, speed, d, wide, wakeWidth) {
+  const travel = SPEED / (SPEED - speed), meet = x + at * travel;
+  const sweep = (travel * (d + wakeWidth / 2) - WOOD_FROM) * HALF_FOV * 1.1;
+  const bow = travel * (wide / 2 + 2), stern = travel * wide * (WAKE_OFFSET + WAKE_LENGTH / 2);
+  const left = meet - sweep - (speed > 0 ? stern : bow);
+  const right = meet + sweep + (speed > 0 ? bow : stern);
+  // The two 60 m shoulders and both ripples in wooded(), plus a grid cell.
+  for (const m of woodsNear(meet)) {
+    if (left < m.x + m.half + 140 && right > m.x - m.half - 140) return false;
+  }
+  return true;
+}
+
 // Where a stream comes down the far side between two points of the line: from
 // high on the first wall behind the shore, always the steepest way, to the
 // water. Null where the ground holds it up or is too gentle to fall from.
@@ -629,7 +653,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6 * WOOD_FLOATS), corners = new Float32Array(WOOD_ROWS.length * (WOOD_COLS + 1) * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], homes: [], shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], homes: [], islands: [], shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -637,8 +661,24 @@ export function createScenery(route, noise, winter = false, solid = []) {
     const held = cells[k].get(i);
     if (held) return held;
     const list = [];
-    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), (name, x, d, y, h, shade, grounded = false, flip = false, lean = null) => { // `flip` turns a card round; of a model it is how far it is turned
+    function put(name, x, d, y, h, shade, grounded = false, flip = false, lean = null) {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
+      if (name === 'cabin' || name === 'beacon') {
+        const size = h / ISLES[name], r = chance(Math.floor(x), 0x5ea), way = flip ? -1 : 1;
+        const turn = (r() - 0.5) * 0.48, cos = Math.cos(turn), sin = Math.sin(turn);
+        const wide = (name === 'cabin' ? 46 : 38) * size;
+        // Check the footprint, including the back edge, against the far bank.
+        for (const across of [-0.5, -0.25, 0, 0.25, 0.5]) {
+          for (const out of [-15, 0, 15]) if (landHeight(noise, x + across * wide, d + out * size) > -0.6) return;
+        }
+        list.push({ x, d, wide, island: { name, x, d, size, way, cos, sin } });
+        if (name === 'cabin') {
+          for (const [tree, a, b, tall] of [['spruce2', 10.4, 1.7, 8.5], ['pine1', 12.4, -0.9, 5.8], ['spruce1', -5.2, 3.3, 7]]) {
+            put(tree, x + size * (a * way * cos - b * sin), d + size * (a * way * sin + b * cos), 1.75 * size, tall * size, 0.90);
+          }
+        }
+        return;
+      }
       if (HOMES[name]) { // a building: `h` is how large, `flip` how far it is turned
         const { top, wide, front } = HOMES[name], face = d - Math.min(front, 4.4) * h;
         if (own) list.push({ x: x + wide * 0.3, d: face, y: woodHeight(noise, x, face), h: wide * 1.5, u: (woodHeight(noise, x + 2, face) - woodHeight(noise, x, face)) / 2, v: (woodHeight(noise, x, face + 2) - woodHeight(noise, x, face)) / 2, w: 0, th: 0, wide: wide * 2.7, shade: 1, kind: 7, hue: 0 });
@@ -668,8 +708,9 @@ export function createScenery(route, noise, winter = false, solid = []) {
         list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? (winter ? 0.45 : 0.8) : 1.35), shade: 1, kind: 7, hue: 0 });
       } else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
-      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, litIsland: name === 'beacon' || name === 'cabin', hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
-    }, i);
+      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
+    }
+    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), put, i);
     cells[k].set(i, list);
     return list;
   }
@@ -762,6 +803,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
     built = step;
     view.base = step * 20;
     const seen = [], homes = [];
+    view.islands.length = 0;
     for (const list of byKind.values()) list.length = 0;
     made.forEach((lane, k) => {
       const half = lane.reach * HALF_FOV * 1.08 + 60;
@@ -769,19 +811,18 @@ export function createScenery(route, noise, winter = false, solid = []) {
       for (const i of cells[k].keys()) if (i < from || i > to) cells[k].delete(i);
       for (let i = from; i <= to; i++) {
         for (const c of contents(k, i)) {
-          if (Math.abs(c.x - view.base - 10) < c.d * HALF_FOV * 1.02 + c.wide + 12) (c.home ? homes : c.tree ? byKind.get(c.tree) : seen).push(c);
+          if (Math.abs(c.x - view.base - 10) >= c.d * HALF_FOV * 1.02 + c.wide + 12) continue;
+          if (c.island) view.islands.push(c.island);
+          else (c.home ? homes : c.tree ? byKind.get(c.tree) : seen).push(c);
         }
       }
     });
     seen.sort((a, b) => b.d - a.d);
     view.homes = homes.sort((a, b) => a.d - b.d).map((c) => c.home); // `x` here is along the line, not from `base`
-    // Island cabins and beacons are cards, so they can light the water
-    // even when there are no houses on the far shore.
-    view.shoreLights = view.homes.some((h) => !h.own);
+    view.shoreLights = view.islands.length > 0 || view.homes.some((h) => !h.own);
     view.cardCount = Math.min(seen.length, MAX_CARDS);
     for (let i = 0; i < view.cardCount; i++) {
       const c = seen[seen.length - view.cardCount + i], o = i * CARD_FLOATS;
-      if (c.litIsland) view.shoreLights = true;
       cards[o] = c.x - view.base; cards[o + 1] = c.y; cards[o + 2] = c.d; cards[o + 3] = c.h;
       cards[o + 4] = c.u; cards[o + 5] = c.v; cards[o + 6] = c.w; cards[o + 7] = c.th;
       cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = c.kind; cards[o + 11] = c.hue;
@@ -822,19 +863,27 @@ export function createScenery(route, noise, winter = false, solid = []) {
     const add = (...v) => { if (n < MAX_MOVERS) movers.set(v, n++ * CARD_FLOATS); };
     for (const { len, speed, d, crafts, seed: s } of winter ? FLEET.winter : FLEET.summer) {
       const half = d * HALF_FOV * 1.1 + 40, from = x - speed * clock;
-      for (let i = Math.floor((from - half) / len); i <= Math.floor((from + half) / len); i++) {
+      // Include a long wake even after the ship itself is out of sight.
+      const reach = half + 100;
+      for (let i = Math.floor((from - reach) / len); i <= Math.floor((from + reach) / len); i++) {
         const r = rng((Math.imul(i, 0x9e3779b1) ^ s) >>> 0);
         if (r() < 0.2) continue;
         const name = crafts[mod(i, crafts.length)], [tall, rock, foam] = CRAFT[name], size = tall / BOATS.models[name].top, wide = 2 * BOATS.models[name].wide * size;
-        const at = i * len + r() * (len - (crafts.length > 1 ? 60 : APART)) + speed * clock - x;
-        // Where the brow of a wood hides the water no funnel shows above it: she
-        // fades as the ground comes up, and her wake with her.
-        const under = Math.min(...[-0.5, 0, 0.5].map((k) => smooth(7.5, 9.6, woodHeight(noise, x + (at + k * wide) * 98 / d, 98))));
-        if (under === 1) continue;
+        const slot = r(), room = len - (crafts.length > 1 ? 60 : APART);
         const way = speed > 0 ? -1 : 1, veer = (r() - 0.5) * 0.28; // they are modelled heading left, and none keeps quite to the line
-        view.boats.push({ name, x: at, y: 0.05 * Math.sin(clock * 1.1 + i * 2), d, size, wide, way, cos: Math.cos(veer), sin: Math.sin(veer), shows: 1 - under, pitch: 0.4 * rock * Math.sin(clock * 0.9 + i * 3), roll: rock * Math.sin(clock * 1.3 + i * 5) });
         const front = BOATS.models[name].front * size;
-        add(at + way * wide * 1.05, 0.02, d, front * (4 + Math.abs(speed)), 0, 0, 0, 0, wide * 3, -way, 4, foam * (1 - under)); // so long and so broad, lying on the water
+        const wakeWidth = front * (4 + Math.abs(speed));
+        // Try the other half of the same stretch before forgoing a crossing.
+        // Both choices are fixed for this ride, even when neither is visible.
+        let at = i * len + slot * room - from;
+        if (!openPass(x, at, speed, d, wide, wakeWidth)) {
+          at += (slot < 0.5 ? 0.5 : -0.5) * room;
+          if (!openPass(x, at, speed, d, wide, wakeWidth)) continue;
+        }
+        const wake = at + way * wide * WAKE_OFFSET;
+        const hullVisible = Math.abs(at) < half, wakeVisible = Math.abs(wake) < (d + wakeWidth / 2) * HALF_FOV * 1.1 + wide * WAKE_LENGTH / 2;
+        if (hullVisible) view.boats.push({ name, x: at, y: 0.05 * Math.sin(clock * 1.1 + i * 2), d, size, wide, way, cos: Math.cos(veer), sin: Math.sin(veer), pitch: 0.4 * rock * Math.sin(clock * 0.9 + i * 3), roll: rock * Math.sin(clock * 1.3 + i * 5) });
+        if (wakeVisible) add(wake, 0.02, d, wakeWidth, 0, 0, 0, 0, wide * WAKE_LENGTH, -way, 4, foam);
       }
     }
     if (gulls > 0.01) { // 0 to 1: how plainly they show

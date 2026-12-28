@@ -27,9 +27,9 @@ function bank({ wide, front }) {
 
 // Every model of a kind in one run of corners: `at`, and for each name
 // where its triangles start, how many corners they have, and how many more its bank.
-export const raiseHomes = (set) => raise(HOUSES[set], bank);
+export const raiseHomes = (set) => raise(HOUSES[set], bank, true);
 export const raiseBoats = () => raise(BOATS, () => []);
-function raise({ size: [w, h], models }, under) {
+function raise({ size: [w, h], models }, under, withIslands = false) {
   const out = [], runs = {};
   for (const [name, model] of Object.entries(models)) {
     const bytes = Uint8Array.from(atob(model.faces), (c) => c.charCodeAt(0)), n = new Int16Array(bytes.buffer), first = out.length / HOME_FLOATS;
@@ -45,5 +45,64 @@ function raise({ size: [w, h], models }, under) {
     out.push(...under(model));
     runs[name].bank = out.length / HOME_FLOATS - first - runs[name].count;
   }
-  return { at: new Float32Array(out), runs };
+  const islands = withIslands ? buildIslands(out, runs) : null;
+  return { at: new Float32Array(out), runs, islands };
+}
+
+// Bake the buildings and the skerry into one draw per island, once per ride.
+// The terrace is level at y=2. Its outer rings dip below the water. Negative
+// texture coordinates identify exposed rock (-2) and lighthouse paint (-3).
+function buildIslands(out, runs) {
+  const islands = {};
+  function building(name, x, z, size, turn) {
+    const { first, count } = runs[name], c = Math.cos(turn), s = Math.sin(turn);
+    for (let i = first * HOME_FLOATS; i < (first + count) * HOME_FLOATS; i += HOME_FLOATS) {
+      const [a, y, b, nx, ny, nz, u, v] = out.slice(i, i + HOME_FLOATS);
+      out.push(x + size * (c * a - s * b), 1.97 + size * y, z + size * (s * a + c * b),
+        c * nx - s * nz, ny, s * nx + c * nz, u, v);
+    }
+  }
+  function face(a, b, c, paint) {
+    const [x, y, z] = b.map((v, i) => v - a[i]), [p, q, r] = c.map((v, i) => v - a[i]);
+    const nx = y * r - z * q, ny = z * p - x * r, nz = x * q - y * p, len = Math.hypot(nx, ny, nz);
+    for (const point of [a, b, c]) out.push(...point, nx / len, ny / len, nz / len, paint ? -3 : -2, paint);
+  }
+  // Rings run clockwise from above. Join each pair with outward facing facets.
+  function join(inner, outer, paint = 0) {
+    for (let i = 0; i < outer.length; i++) {
+      const j = (i + 1) % outer.length;
+      face(inner[i], outer[j], outer[i], paint);
+      if (inner[i] !== inner[j]) face(inner[i], inner[j], outer[j], paint);
+    }
+  }
+  for (const name of ['cabin', 'beacon']) {
+    const first = out.length / HOME_FLOATS, cabin = name === 'cabin';
+    let ring = Array(32).fill([0, 2, 0]);
+    for (const [width, depth, height, rough] of [[cabin ? 14 : 11, 5, 2, 0], [cabin ? 17 : 13, 7, 1.55, 0.45], [cabin ? 19 : 15, 8, 0.7, 0.58], [cabin ? 21 : 17, 9, -0.7, 0.45]]) {
+      const next = ring.map((_, i) => {
+        const t = i * Math.PI / 16, c = Math.cos(t), s = Math.sin(t);
+        const radius = (1 + rough * (0.12 * Math.sin(5 * t) + 0.08 * Math.sin(11 * t))) / (c ** 4 + s ** 4) ** 0.25;
+        return [width * c * radius, height + rough * Math.cos(9 * t + depth), depth * s * radius];
+      });
+      join(ring, next);
+      ring = next;
+    }
+    if (cabin) {
+      building('redhouse', 1.6, -0.6, 0.92, -0.13);
+      building('storehouse', -8.6, 0.7, 0.63, 0.32);
+    } else {
+      building('whitehouse', 4.4, 0.8, 0.71, 0.20);
+      // Finial, conical cap, lantern, gallery, tapered striped tower and plinth.
+      let top = Array(16).fill([-4.4, 15.9, -0.5]);
+      for (const [y, radius, paint] of [[15, 0.13, 3], [13.9, 1.73, 2], [13.7, 1.38, 3],
+        [12.2, 1.38, 4], [12.1, 1.96, 3], [11.7, 1.96, 2], [11.5, 1.38, 3],
+        [9, 1.61, 1], [6.9, 1.8, 2], [2.6, 2.2, 1], [2.6, 2.45, 3], [1.9, 2.45, 3]]) {
+        const next = top.map((_, i) => [-4.4 + radius * Math.cos(i * Math.PI / 8), y, -0.5 + radius * Math.sin(i * Math.PI / 8)]);
+        join(top, next, paint);
+        top = next;
+      }
+    }
+    islands[name] = { first, count: out.length / HOME_FLOATS - first };
+  }
+  return islands;
 }

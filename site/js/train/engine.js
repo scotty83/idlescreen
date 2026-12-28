@@ -502,14 +502,14 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
     const houses = (mirror) => {
-      if (!scenery.view.homes.length && !scenery.view.boats.length) return;
+      if (!scenery.view.homes.length && !scenery.view.boats.length && !scenery.view.islands.length) return;
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       const u = use(prog.houses, mirror);
       unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
       unit(3, tex.berry); gl.uniform1i(u.uBerry, 3); unit(4, tex.rock); gl.uniform1i(u.uRock, 4);
       gl.uniform1f(u.uHard, smoothed ? 0 : 1); gl.uniform3fv(u.uWall, look.wall);
       if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-      gl.bindVertexArray(homes.vao); gl.uniform4f(u.uRide, 1, 1, 0, 0);
+      gl.bindVertexArray(homes.vao); gl.uniform3f(u.uRide, 1, 0, 0);
       for (const h of scenery.view.homes) {
         if (mirror && h.own) continue;
         gl.uniform1f(u.uEye, (h.own ? bank : above) + sway);
@@ -520,11 +520,19 @@ function createRenderer(gl, route, noise, art, winter) {
         if (h.bank) gl.uniform2f(u.uFront, rooms ? rooms[0] : 0, rooms ? rooms[1] : 0);
         gl.drawArrays(gl.TRIANGLES, homes.runs[h.name].first, homes.runs[h.name].count + (h.bank ? homes.runs[h.name].bank : 0));
       }
-      // And the boats, which are built the same way.
-      unit(1, tex.hulls); unit(2, tex.ports); gl.bindVertexArray(fleet.vao); gl.uniform1f(u.uEye, above + sway);
+      gl.uniform1f(u.uEye, above + sway);
       gl.uniform3f(u.uRooms, look.lit, look.lit, 0.5);
+      for (const island of scenery.view.islands) {
+        const { first, count } = homes.islands[island.name];
+        gl.uniform4f(u.uHome, island.x - x, 0, island.d, island.size);
+        gl.uniform4f(u.uTurn, island.cos, island.sin, 1, 0);
+        gl.uniform3f(u.uRide, island.way, 0, 0);
+        gl.drawArrays(gl.TRIANGLES, first, count);
+      }
+      // And the boats, which are built the same way.
+      unit(1, tex.hulls); unit(2, tex.ports); gl.bindVertexArray(fleet.vao);
       for (const b of scenery.view.boats) {
-        gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform4f(u.uRide, b.way, b.shows, b.pitch, b.roll);
+        gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform3f(u.uRide, b.way, b.pitch, b.roll);
         gl.drawArrays(gl.TRIANGLES, fleet.runs[b.name].first, fleet.runs[b.name].count);
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
