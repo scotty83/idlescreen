@@ -74,9 +74,9 @@ describe('its styles', () => {
 });
 
 describe('a train view', () => {
-  it('keeps the streaks of train light on the water after the last boat leaves', async () => {
+  it.each([['train', 198979], ['car', 13188]])('keeps %s light on the water without boats or village lights', async (_, from) => {
     vi.spyOn(Math, 'random').mockReturnValue(148.25 / 600);
-    const view = await engine.createTrain(host(), { route: 'norway', from: 198979, tour: 36, winter: false });
+    const view = await engine.createTrain(host(), { route: 'norway', from, tour: 36, winter: false });
     expect(contexts[0].values.uLights[0]).toBeGreaterThan(0);
     view.stop();
   });

@@ -69,11 +69,13 @@ float ribbon(float x, float d) {
   return uDawn * smoothstep(-0.02, 0.60, torn + 0.55 * pocket + 0.10) * smoothstep(330.0, 1100.0, d);
 }
 float scarf(float x, float d, float y, float broad) {
-  if (d < 700.0 || y > 0.121 * d + 25.0 * broad) return 0.0;
+  if (d < 330.0 || y > max(0.048 * d, 0.121 * d + 25.0 * broad)) return 0.0;
   float bank = (y - 0.055 * d - 25.0 * broad) / (0.030 * d), low = max(y, 0.0) / (0.016 * d), thick = 0.0;
-  if (abs(bank) < 2.2) thick = 0.34 * (0.45 + 0.75 * uDawn) * exp(-bank * bank) * smoothstep(-0.20, 0.40, textureLod(uNoise, vec2(x / 36000.0 + uMist, d / 90000.0), 0.0).x);
+  // Only the higher bank fades with distance here. The low layer
+  // carries its own fade in ribbon(), shared with the water.
+  if (d > 700.0 && abs(bank) < 2.2) thick = smoothstep(700.0, 1700.0, d) * 0.34 * (0.45 + 0.75 * uDawn) * exp(-bank * bank) * smoothstep(-0.20, 0.40, textureLod(uNoise, vec2(x / 36000.0 + uMist, d / 90000.0), 0.0).x);
   if (low < 3.0) thick = max(thick, 0.50 * exp(-low * low) * ribbon(x, d));
-  return thick * smoothstep(700.0, 1700.0, d);
+  return thick;
 }`;
 
 // Low down and near by, trees cling to steeper ground: a small bare scar at the
@@ -422,7 +424,9 @@ void main() {
     float along = (fract(place) - 0.5) * 36.25 + 14.0 * (kind - 0.5), half_ = 2.0 + 2.6 * kind;
     float off = abs(y - 0.45 - 0.95 * reach - (kind - 0.84) * 0.7 * along), girth = 0.26 * (1.0 - 0.45 * smoothstep(-half_, half_, along));
     float log_ = step(0.70, kind) * smoothstep(0.02, 0.10, vB.w + 0.5 * broad) * (1.0 - smoothstep(girth, girth + max(abs(hy), 0.08), off)) * (1.0 - smoothstep(half_ - 0.3, half_, abs(along)));
-    c = mix(c, vec3(0.36, 0.32, 0.28) * (0.60 + 0.9 * rough), 0.85 * log_);
+    log_ *= smoothstep(0.65, 0.85, flatness);
+    vec3 wood = vec3(0.36, 0.32, 0.28) * (0.60 + 0.9 * rough);
+    c = mix(c, mix(wood, powder, 0.32 * uSnow * cover), 0.85 * log_);
   }
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
@@ -692,7 +696,7 @@ void main() {
     vOver = vP.y - slope.x; vLean = slope.yz * 0.187; // as softly as LAND lights it by the water
   }
   // An island out in the fjord sits in the same mist as the bank.
-  vMist = vP.z < 700.0 ? 0.0 : scarf(vP.x, vP.z, vP.y, oct(3, vP.xz).x);
+  vMist = vP.z < 330.0 ? 0.0 : scarf(vP.x, vP.z, vP.y, oct(3, vP.xz).x);
   gl_Position = place(vP.x, vP.y, vP.z);
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
@@ -1078,7 +1082,7 @@ void main() {
   vLocal = p;
   gl_Position = place(uSpan.x + p.x, uSpan.y + p.y, uSpan.z + p.z);
 }`,
-  frag: `${HEAD}${AIR}
+  frag: `${HEAD}${AIR}${NOISE}${MIST}
 uniform vec4 uSpan; uniform vec2 uTrain, uPortals;
 in vec3 vLocal; flat in int vPart; flat in float vFace; out vec4 o;
 void main() {
@@ -1119,6 +1123,9 @@ void main() {
     c *= light; lamp *= light;
   }
   c = air(c, uSpan.z, uSpan.y + y) + lamp * uTrain.y * exp(-0.65 * uSpan.z * uThick);
+  // All bridges are nearer than the high mist bank. Only their feet
+  // reach the low strip on the water.
+  if (vPart > 0 && vPart <= 10) c = mix(c, uHaze, scarf(uSpan.x + vLocal.x, uSpan.z + vLocal.z, uSpan.y + y, 0.0));
   o = vec4(c, 1.0);
 }`,
 };

@@ -608,7 +608,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       // Keep the linear sampler inside the part refreshed this frame. A
       // narrow gap in the woods may have old reflections on either side.
-      if (mood.night > 0.7 && right > left && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing)) {
+      if (mood.night > 0.7 && right > left && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing || car)) {
         light = plain((mood.night - 0.7) / 0.3);
         first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }

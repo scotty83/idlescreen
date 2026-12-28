@@ -1,14 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { LAND, SPIRES, CARDS, HOUSES, WATER } from '../site/js/train/shaders.js';
+import { LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER } from '../site/js/train/shaders.js';
 
 const engine = readFileSync('site/js/train/engine.js', 'utf8');
 
 describe('the mist on the fjord', () => {
   it('is the same on the water as on the shore it runs up', () => {
-    for (const { vert, frag } of [LAND, SPIRES, CARDS, HOUSES, WATER]) {
+    for (const { vert, frag } of [LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER]) {
       expect([vert, frag].filter((s) => s.includes('float ribbon(float x, float d)'))).not.toHaveLength(0);
     }
+    expect(HOUSES.vert).toContain('vP.z < 330.0 ? 0.0 : scarf(');
+    expect(LAND.frag).toContain('if (d < 330.0 ||');
+    expect(LAND.frag).toContain('return thick;');
     expect(WATER.frag).toMatch(/mix\(c, uHaze, [\d.]+ \* ribbon\(x, d\)\)/);
     expect(LAND.frag).toMatch(/thick = max\(thick, [^;]* \* ribbon\(x, d\)\)/);
   });
