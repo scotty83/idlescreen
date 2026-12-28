@@ -20,8 +20,8 @@ const unit = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / 
 function mesh() {
   const at = [], index = [];
   const uv = (cell, u, v) => [(cell % 4 + 0.02 + 0.96 * u) / 4, (Math.floor(cell / 4) + 0.02 + 0.96 * v) / 3];
-  function point(p, n, cell, u, v, shade, snow, leaf) {
-    at.push(...p, ...n, ...uv(cell, u, v), shade, snow, leaf, Math.max(0, p[1]) ** 2);
+  function point(p, n, cell, u, v, shade, snow, leaf, motion = Math.max(0, p[1]) ** 2) {
+    at.push(...p, ...n, ...uv(cell, u, v), shade, snow, leaf, motion);
     return at.length / TREE_FLOATS - 1;
   }
   const quad = (a, b, c, d) => index.push(a, b, c, b, d, c);
@@ -250,6 +250,82 @@ function fern(seed) {
   return m.done();
 }
 
+// A sheep in profile is about 30 pixels long across a cottage meadow.
+// Keep the silhouette of the haunches, bent neck, ears and narrow muzzle.
+function sheep() {
+  const m = mesh();
+  function oval(x, y, z, rx, ry, rz, shade, tilt = 0, sides = 6) {
+    let last;
+    const c = Math.cos(tilt), s = Math.sin(tilt);
+    for (let j = 0; j <= 4; j++) {
+      const row = [], angle = Math.PI * (j / 4 - 0.5);
+      for (let k = 0; k < sides; k++) {
+        const a = k * TAU / sides, u = Math.cos(angle) * Math.cos(a), v = Math.sin(angle), w = Math.cos(angle) * Math.sin(a);
+        const p = [x + rx * u * c - ry * v * s, y + rx * u * s + ry * v * c, z + rz * w];
+        const n = unit([u / rx * c - v / ry * s, u / rx * s + v / ry * c, w / rz]);
+        row.push(m.point(p, n, CELL.dead, 0.5 + 0.18 * u, 0.5 + 0.28 * v, shade * (0.75 + 0.25 * v), 0, 0, motion));
+      }
+      if (last) for (let k = 0; k < sides; k++) {
+        const next = (k + 1) % sides;
+        m.quad(last[k], row[k], last[next], row[next]);
+      }
+      last = row;
+    }
+  }
+  let motion = -1;
+  for (const side of [-1, 1]) {
+    for (const x of [-0.39, 0.36]) {
+      oval(x + side * 0.06, 0.22, side * 0.14, 0.054, 0.36, 0.052, 0.42, x * side * 0.25, 4);
+    }
+    oval(-0.40, 0.52, side * 0.13, 0.195, 0.27, 0.14, 1.58);
+  }
+  oval(-0.06, 0.62, 0, 0.66, 0.37, 0.32, 1.7, -0.05, 10);
+  motion = -2; // the neck and head turn together around the shoulder
+  oval(0.54, 0.45, 0, 0.36, 0.20, 0.21, 1.48, -0.90);
+  oval(0.78, 0.24, 0, 0.235, 0.125, 0.13, 0.32, -0.95);
+  for (const side of [-1, 1]) oval(0.72, 0.35, 0.14 * side, 0.05, 0.04, 0.12, 0.38);
+  return m.done();
+}
+
+// Short lengths of retaining wall and split rail fence. The same stone,
+// end grain and dead wood as the forest floor, in the near-bank batch.
+function trackside(wall) {
+  const m = mesh(), r = rng(473);
+  function block(left, right, low, high, z, depth, cell, shade) {
+    const front = z + depth, back = z - depth;
+    // Crop below the moss at the top of the stone tile.
+    const start = wall ? 0.42 + 0.18 * r() : 0, height = wall ? 0.40 : 1;
+    const quad = (origin, across, up, normal, light, snow) => {
+      m.quad(...[0, 1, 2, 3].map((i) => {
+        const u = i % 2, v = i >> 1;
+        const p = add(add(origin, across, u), up, v);
+        return m.point(p, normal, cell, u, start + (1 - v) * height, light * shade, snow, 0);
+      }));
+    };
+    const x = [right - left, 0, 0], y = [0, high - low, 0], out = [0, 0, 2 * depth];
+    quad([left, low, front], x, y, [0, 0, 1], 0.94, 0);
+    quad([left, high, front], x, [0, 0, -2 * depth], [0, 1, 0], 1, wall && high < 0.9 ? 0 : 1);
+    quad([left, low, back], out, y, [-1, 0, 0], 0.74, 0);
+    quad([right, low, front], [0, 0, -2 * depth], y, [1, 0, 0], 0.72, 0);
+  }
+  if (wall) {
+    for (let row = 0; row < 4; row++) {
+      for (let left = -2.5; left < 2.5;) {
+        let right = left + 0.36 + 0.48 * r();
+        if (right > 2.23) right = 2.5;
+        const y = row * 0.27 - 0.12;
+        block(left, right, y, y + 0.27 + (row === 3 ? 0.04 * r() : 0), -0.027 * row, 0.19 + 0.04 * r(), CELL.stone, 0.62 + 0.12 * row + 0.26 * r());
+        left = right;
+      }
+    }
+  } else {
+    // Place joins midway between posts, including across repeated sections.
+    for (const x of [-5 / 3, 0, 5 / 3]) block(x - 0.05, x + 0.05, -0.14, 0.95 + 0.07 * r(), 0, 0.06, CELL.dead, 0.88);
+    for (const y of [0.39, 0.77]) block(-2.5, 2.5, y, y + 0.095, 0.08, 0.034, CELL.dead, 1.15);
+  }
+  return m.done(true);
+}
+
 // Every tree the scenery can ask for. The near bank's are grown in full; those
 // across the water are the same trees with fewer, larger parts.
 const BIRCH = { bark: CELL.birchBark, leaf: CELL.birch, spread: 0.62, clear: 0.26, droop: 0.10 };
@@ -269,6 +345,8 @@ const rooted = (model) => {
 export function growTrees(winter = false) {
   const near = winter ? NEAR_BARE : NEAR, far = winter ? { ...FAR, bare: true, forks: 2, size: 0.10, sheets: 1, trim: 0 } : FAR;
   return {
+    ...(!winter && { nearsheep: sheep() }),
+    nearwall: trackside(true), nearfence: trackside(false),
     spruce1: spruce(1, { ...CONIFER, wide: 0.205 }), spruce2: spruce(2, { ...CONIFER, wide: 0.29 }), spruce3: spruce(3, { ...CONIFER, wide: 0.25, boughs: 6 }),
     spruce4: spruce(4, { ...CONIFER, wide: 0.27 }), spruce5: spruce(5, { ...CONIFER, wide: 0.23 }),
     pine1: pine(11, { cushions: 13, sheets: 5 }), pine2: pine(12, { cushions: 16, sheets: 5 }), pine3: pine(13, { cushions: 14, sheets: 5 }),

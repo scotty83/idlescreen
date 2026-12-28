@@ -38,17 +38,24 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
+Cloud shadows move across the hills. Look for stone walls and wooden fences
+beside the tracks. In summer, sheep and lambs graze near some cottages.
+
 Mist drifts over the fjords, especially around sunrise and sunset. Boats
-cross the open water between headlands. Look for wet rocks and driftwood
+leave trails of foam between the headlands. Look for wet rocks and driftwood
 along the shore and tree shadows on the opposite bank. As you pass the
-islands, you can see around the sides of cabins and lighthouses. Sometimes
-a flock of gulls takes off from the rocks. At a narrow inlet, you may see
-another train cross in front of a waterfall and disappear into a tunnel.
+islands, you can see around the sides of cabins and lighthouses. On some
+islands a rowboat bobs beside a dock. The Norwegian flag above it comes
+down at dusk.
+Sometimes a flock of gulls takes off from the rocks. At a narrow inlet, you
+may see another train cross in front of a waterfall and disappear into a
+tunnel.
 
 Village windows light up one by one at dusk. At night, you may see a
 lighthouse beam sweep across the water. Lights from houses and boats
 shimmer in the fjord. The cabin lamps cast faint double reflections in
-the glass. Clouds soften the moonlight. As the northern lights drift
+the glass. In the woods, you may also catch a faint reflection of the table.
+Clouds soften the moonlight. As the northern lights drift
 across the moon, their colors fade in its glow. Occasionally a shooting
 star crosses the sky.
 
@@ -60,7 +67,7 @@ falls on the snow, and you may see smoke rising from a chimney.
 
 - **Swipe left or right** to change cabins.
 - **Tap a lamp** to turn it on or off. The wall lights switch together.
-- **Tap the speaker above Settings** to hear the train, then tap it again to mute. Each ride starts muted. Opening Settings or leaving the ride turns the sound off.
+- **Tap the speaker above Settings** to hear the train, then tap it again to mute. The sound changes slightly in the woods and when another train crosses the inlet. Each ride starts muted. Opening Settings or leaving the ride turns the sound off.
 
 When you select it, three settings appear below it:
 

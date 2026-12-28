@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
-import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
+import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
 import { HOUSES } from '../site/js/train/houses.js';
 import { BOATS } from '../site/js/train/boats.js';
-import { raiseHomes, raiseBoats, HOME_FLOATS } from '../site/js/train/homes.js';
+import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from '../site/js/train/homes.js';
 import { CABINS, MOON_BOX, nextCabin } from '../site/js/train/cabins.js';
 import { SPIRES } from '../site/js/train/shaders.js';
 import { SPEED, FARTHEST, ride, rough, spring } from '../site/js/train/ride.js';
@@ -129,6 +129,26 @@ describe('the scenery', () => {
       expect(path.at(-1)[1]).toBeLessThan(0.5);
     }
     expect(found).toBeGreaterThan(20);
+  });
+
+  it('adds a fan of spray at water level only in summer', () => {
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', noise, winter);
+      s.update(30927);
+      const { falls, fallCorners } = s.view;
+      expect(fallCorners).toBeGreaterThan(0);
+      expect(fallCorners * FALL_FLOATS).toBeLessThanOrEqual(falls.length);
+      let spray = 0;
+      for (let i = 0; i < fallCorners; i += 6) {
+        const fan = falls.subarray(i * FALL_FLOATS, (i + 6) * FALL_FLOATS);
+        if (fan[7] >= 0) continue;
+        expect(fan.every(Number.isFinite)).toBe(true);
+        expect(fan[1]).toBe(0);
+        expect(fan[2 * FALL_FLOATS + 1]).toBeGreaterThan(0);
+        spray++;
+      }
+      expect(spray > 0).toBe(!winter);
+    }
   });
 
   it('keeps its boats on the water and lets them travel without a jump', () => {
@@ -642,6 +662,48 @@ describe('the 3D trees', () => {
     expect(growTrees().near1.at).toEqual(all[0].set.near1.at);
   });
 
+  it('closes the cottage fence while the flock grazes on dry ground in summer', () => {
+    const cottage = cabinAt(15);
+    for (const { route, winter, set } of all) {
+      const s = createScenery(route, noise, winter, Object.keys(set));
+      s.update(cottage.x);
+      const { base, stands, runs } = s.view;
+      const positions = (kind) => runs.filter((r) => r.name === kind).flatMap(({ from, count }) =>
+        Array.from({ length: count }, (_, j) => stands.subarray((from + j) * STAND_FLOATS, (from + j + 1) * STAND_FLOATS)));
+      const fence = positions('nearfence').map(([x, , , size]) => (x + base - cottage.x) / size);
+      expect(fence.some((x) => x < 0) && fence.some((x) => x > 0)).toBe(true);
+      const opening = Math.min(...fence.filter((x) => x > 0)) - Math.max(...fence.filter((x) => x < 0)) - 5;
+      if (winter) expect(opening).toBeGreaterThan(0);
+      else expect(opening).toBeCloseTo(0);
+      const flock = positions('nearsheep');
+      if (winter) expect(flock).toHaveLength(0);
+      else expect(flock.length).toBeGreaterThanOrEqual(3);
+      for (const [dx, y, d] of flock) {
+        expect(d).toBeLessThan(cottage.d);
+        expect(y).toBeGreaterThan(2);
+        expect(wooded(base + dx, d)).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('keeps boulders clear of the grazing sheep at the edge of the yard', () => {
+    const s = createScenery('norway', noise, false, Object.keys(all[0].set));
+    s.update(827295);
+    const { stands, runs } = s.view;
+    const sheep = [], rocks = [];
+    for (const { name, from, count } of runs) {
+      if (name !== 'nearsheep' && !name.startsWith('nearrock')) continue;
+      for (let i = from; i < from + count; i++) {
+        const [x, , d, size] = stands.subarray(i * STAND_FLOATS);
+        (name === 'nearsheep' ? sheep : rocks).push({ x, d, size });
+      }
+    }
+    expect(sheep).toHaveLength(3);
+    for (const a of sheep) for (const b of rocks) {
+      expect(Math.hypot(a.x - b.x, a.d - b.d)).toBeGreaterThan(0.7 * a.size + b.size);
+    }
+  });
+
   it('stand wherever the scenery puts a near tree, and nowhere it has a picture for the far ones', () => {
     const noise = buildNoise();
     for (const { route, winter, set } of all) {
@@ -876,6 +938,16 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  it('keeps the moored dinghy and its oars between the dock and the shipping lane', () => {
+    const { at, runs: { rowboat: { first, count } } } = raiseBoats();
+    for (let i = first; i < first + count; i++) {
+      const x = MOORING.x + MOORING.size * at[i * HOME_FLOATS];
+      const z = MOORING.z + MOORING.size * at[i * HOME_FLOATS + 2];
+      expect(z).toBeLessThan(-12);
+      expect(245 - 1.15 * (Math.abs(z) + Math.abs(x) * 0.24)).toBeGreaterThan(224);
+    }
+  });
+
   it('smooths the snow across shared rock edges without rounding the lighthouse or summer rock', () => {
     for (const set of ['norway', 'norway-winter']) {
       const { at, islands } = raiseHomes(set);
@@ -1266,6 +1338,21 @@ describe('what lies in the woods', () => {
 });
 
 describe('the ships', () => {
+  it('turns the bow wave with the hull in both directions of travel', () => {
+    const s = createScenery('norway', noise);
+    const ways = new Set();
+    for (const x of [552, 5841]) {
+      s.move(x, 0, 0);
+      const { boats, moverCount, movers } = s.view;
+      const boat = boats.find((b) => Math.abs(b.x) < b.wide);
+      const wake = Array.from({ length: moverCount }, (_, i) => movers.subarray(i * CARD_FLOATS))
+        .find((w) => w[10] === 4 && w[2] === boat.d);
+      expect(wake[4] * wake[3]).toBeCloseTo(-boat.way * boat.sin * boat.wide);
+      ways.add(boat.way);
+    }
+    expect(ways.size).toBe(2);
+  });
+
   it('keep the whole hull and wake clear of headlands throughout a pass', () => {
     const noise = buildNoise();
     for (const winter of [false, true]) {

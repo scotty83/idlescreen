@@ -3,6 +3,8 @@ import { HOUSES } from './houses.js';
 import { BOATS } from './boats.js';
 
 export const HOME_FLOATS = 8; // position (out from the window is +z), normal, place on the sheet
+// Local to the cabin island, alongside the outer edge of the landing.
+export const MOORING = { x: 4.5, z: -14.2, size: 0.86 };
 
 // The bank of earth a building on a slope stands on: level under it, and all round
 // it running out into the slope, whose height the shader knows. Its place on the
@@ -51,7 +53,7 @@ function raise({ size: [w, h], models }, under, islandSet) {
 
 // Bake the buildings and the skerry into one draw per island, once per ride.
 // The terrace is level at y=2. Its outer rings dip below the water. Negative
-// texture coordinates identify exposed rock (-2) and lighthouse paint (-3).
+// texture coordinates identify rock (-2), lighthouse paint (-3) and the landing (-4).
 function buildIslands(out, runs, winter) {
   const islands = {};
   const snow = new Map();
@@ -73,7 +75,7 @@ function buildIslands(out, runs, winter) {
         if (!snow.has(point)) snow.set(point, []);
         snow.get(point).push(out.length + 3);
       }
-      out.push(...point, nx / len, ny / len, nz / len, paint ? -3 : -2, paint);
+      out.push(...point, nx / len, ny / len, nz / len, paint > 4 ? -4 : paint ? -3 : -2, paint);
     }
   }
   // Rings run clockwise from above. Join each pair with outward facing facets.
@@ -82,6 +84,36 @@ function buildIslands(out, runs, winter) {
       const j = (i + 1) % outer.length;
       face(inner[i], outer[j], outer[i], paint);
       if (inner[i] !== inner[j]) face(inner[i], inner[j], outer[j], paint);
+    }
+  }
+  // A landing on piles, with a pair of slatted fish boxes and cork floats.
+  // The top of each post stands proud of the decking, even under snow.
+  function landing() {
+    function timber(x, z, width, depth, low, high, paint = 5) {
+      const ring = (y) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * width / 2, y, z + b * depth / 2]);
+      const top = ring(high);
+      join(top, ring(low), paint);
+      face(top[0], top[2], top[1], paint);
+      face(top[0], top[3], top[2], paint);
+    }
+    timber(7.8, -7.5, 1.9, 6, 1.12, 1.48);
+    timber(4.5, -11, 9.6, 2, 1.05, 1.46);
+    for (const x of [0, 3, 6, 9]) for (const z of [-10.2, -11.8]) timber(x, z, 0.26, 0.26, -0.5, 1.86, 6);
+    for (const x of [7.1, 8.5]) timber(x, -8, 0.25, 0.25, -0.5, 1.8, 6);
+    timber(1.2, -10.8, 1.5, 1, 1.46, 2.25, 7);
+    timber(1.4, -10.8, 1.3, 0.9, 2.25, 2.92, 7);
+    for (const x of [7, 7.55, 8.1]) {
+      const ring = Array.from({ length: 6 }, (_, i) => [x + 0.26 * Math.cos(i * Math.PI / 3), 1.73, -11.4 + 0.26 * Math.sin(i * Math.PI / 3)]);
+      join(Array(6).fill([x, 2.04, -11.4]), ring, 8);
+      join(Array(6).fill([x, 1.46, -11.4]), ring.reverse(), 8);
+    }
+    // The hoist stays fixed to the pole. Subdivide only along the fly.
+    timber(7.8, -4.6, 0.13, 0.13, 1.35, 11, 9);
+    // 22 by 16 units, 12 cm apiece. HOUSES shades the cross in these units.
+    const edge = (i, y) => [7.8 + i * 2.64 / 8, y, -4.6];
+    for (let i = 0; i < 8; i++) {
+      const a = edge(i, 10.8), b = edge(i + 1, 10.8), c = edge(i, 8.88), d = edge(i + 1, 8.88);
+      face(a, b, c, 10); face(c, b, d, 10);
     }
   }
   for (const name of ['cabin', 'beacon']) {
@@ -96,9 +128,12 @@ function buildIslands(out, runs, winter) {
       join(ring, next);
       ring = next;
     }
+    let bare;
     if (cabin) {
       building('redhouse', 1.6, -0.6, 0.92, -0.13);
       building('storehouse', -8.6, 0.7, 0.63, 0.32);
+      bare = out.length / HOME_FLOATS - first;
+      landing();
     } else {
       building('whitehouse', 4.4, 0.8, 0.71, 0.20);
       // Finial, conical cap, lantern, gallery, tapered striped tower and plinth.
@@ -111,7 +146,7 @@ function buildIslands(out, runs, winter) {
         top = next;
       }
     }
-    islands[name] = { first, count: out.length / HOME_FLOATS - first };
+    islands[name] = { first, bare, count: out.length / HOME_FLOATS - first };
   }
   for (const corners of snow.values()) {
     let x = 0, y = 0, z = 0;

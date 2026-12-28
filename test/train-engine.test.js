@@ -10,12 +10,14 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan'];
+  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist'];
   const gl = { canvas, lost: false, values: {} };
   const special = {
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
     getParameter: () => 'Fake GPU', getProgramParameter: (p, k) => (k === 'ACTIVE_UNIFORMS' ? uniforms.length : true),
     getActiveUniform: (p, i) => ({ name: uniforms[i] }), getUniformLocation: (p, name) => name,
+    uniform1f: (name, v) => { if (name) gl.values[name] = v; },
+    uniform2fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform4f: (name, ...v) => { if (name) gl.values[name] = v; },
     isContextLost: () => gl.lost, checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
   };
@@ -86,6 +88,12 @@ describe('the train speaker', () => {
       close = close;
       async resume() {}
       async decodeAudioData() { return { duration: 270 / SPEED }; }
+      filters = [];
+      createBiquadFilter() {
+        const filter = { connect() {}, frequency: {}, Q: {}, gain: { setTargetAtTime: vi.fn() } };
+        this.filters.push(filter);
+        return filter;
+      }
       createGain() { return { connect() {}, gain: { setTargetAtTime } }; }
       createBufferSource() { return { connect() {}, start }; }
     });
@@ -116,6 +124,41 @@ describe('the train speaker', () => {
     expect(btn.isConnected).toBe(false);
   });
 
+  it('softens the rail sound in woods and brings up the low notes at a crossing', async () => {
+    for (const [from, index] of [[3900, 0], [30875, 1]]) {
+      const { gear, opened } = setup();
+      const view = await engine.createTrain(host(), { route: 'norway', gear, from });
+      gear.previousElementSibling.click();
+      await flush();
+      beat(16);
+      opened[0].currentTime = 1;
+      beat(32);
+      const { gain } = opened[0].filters[index];
+      const [target] = gain.setTargetAtTime.mock.calls[0];
+      if (index === 0) expect(target).toBeLessThan(gain.value);
+      else expect(target).toBeGreaterThan(gain.value);
+      view.stop();
+    }
+  });
+
+  it('starts with the current landscape even when reduced motion keeps the view still', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    for (const [from, treble, rumble] of [[4065, -3.2, 0], [30927, 0, 2.6], [6087, 0, 0]]) {
+      const { gear, opened } = setup();
+      const view = await engine.createTrain(host(), { route: 'norway', gear, from });
+      const button = gear.previousElementSibling;
+      for (let i = 0; i < 2; i++) {
+        button.click();
+        await flush();
+        const [high, low] = opened[i].filters;
+        expect(high.gain.value).toBeCloseTo(treble);
+        expect(low.gain.value).toBeCloseTo(rumble);
+        button.click();
+      }
+      view.stop();
+    }
+  });
+
   it('cannot start late after mute, page hide, a lost GPU or a failed download', async () => {
     const { gear, start, close, load } = setup();
     const view = await engine.createTrain(host(), { route: 'norway', gear });
@@ -139,6 +182,22 @@ describe('the train speaker', () => {
 });
 
 describe('a train view', () => {
+  it('gives each grazing sheep its own head rotation and lowers the flag by night', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    for (const winter of [false, true]) {
+      const view = await engine.createTrain(host(), { route: 'norway', from: 4065, winter, tour: winter ? 36 : 0 });
+      const { values } = contexts.at(-1);
+      expect(values.uHoist).toBe(winter ? 0 : 1);
+      if (winter) expect(values.uNod).toBeUndefined();
+      else {
+        const pairs = values.uNod;
+        for (let i = 0; i < 6; i += 2) expect(Math.hypot(pairs[i], pairs[i + 1])).toBeCloseTo(1);
+        expect(pairs[1]).not.toBe(pairs[3]);
+      }
+      view.stop();
+    }
+  });
+
   it('draws distant falls once behind the soft roof and leaves the reflection order alone', async () => {
     const view = await engine.createTrain(host(), { route: 'norway', from: 30927, tour: 0 });
     const gl = contexts[0], passes = [];
@@ -375,7 +434,11 @@ describe('a train view', () => {
   });
 
   it('a software renderer is turned away for good', async () => {
-    HTMLCanvasElement.prototype.getContext = function (kind) { if (kind === '2d') return { drawImage() {} }; const g = fakeGl(this); contexts.push(g); return new Proxy(g, { get: (t, k) => (k === 'getParameter' ? () => 'llvmpipe' : t[k]) }); };
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind) {
+      const g = get.call(this, kind);
+      return kind === '2d' ? g : new Proxy(g, { get: (t, k) => (k === 'getParameter' ? () => 'llvmpipe' : t[k]) });
+    };
     expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
     expect(await engine.createTrain(host(), { route: 'norway' })).toBeNull();
     expect(contexts).toHaveLength(1);
@@ -456,6 +519,26 @@ describe('the cabin', () => {
         expect(sheen(true)[0].alpha).toBeLessThan(lit);
       }
     }
+  });
+
+  it('reflects the lit table more clearly in dark woods, fading with the lamps', async () => {
+    const { loadCabin, MOON_COLUMNS } = await import('../site/js/train/cabins.js');
+    const picture = async (name) => Object.assign(new Image(), { src: `assets/train/${name}.webp` });
+    const switches = { wall: true, table: true };
+    const seat = await loadCabin('oak', picture, false, switches, false);
+    const echo = seat.plates.find((p) => p.classList.contains('trainwin__cabin--echo'));
+    const reflection = (dark, forest) => {
+      seat.dim(dark);
+      seat.outside(dark ? 'night' : 'day', [0, 0], Array(MOON_COLUMNS).fill(0), forest);
+      return Number(echo.style.opacity);
+    };
+    expect(reflection(0, 1)).toBe(0);
+    const open = reflection(1, 0);
+    expect(open).toBeGreaterThan(0);
+    expect(reflection(1, 1)).toBeGreaterThan(open);
+    switches.wall = switches.table = false;
+    seat.step(Infinity);
+    expect(reflection(1, 1)).toBe(0);
   });
 
   it('dims one layer of frost smoothly through dusk and dawn', async () => {
@@ -597,13 +680,13 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(19);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(20);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
     const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
-    expect(plates.map((c) => c.width)).toEqual(Array(19).fill(0));
+    expect(plates.map((c) => c.width)).toEqual(Array(20).fill(0));
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
   });

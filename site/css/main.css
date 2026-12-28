@@ -825,7 +825,7 @@ body { position: relative; top: max(0px, calc((100dvh / var(--fit-zoom, 1) - 108
 .trainwin__cabin { position: absolute; inset: 0; width: 100%; height: 100%; }
 .trainwin__cabin--night { opacity: 0; }
 /* What the window throws into the room: pieces round the glass, placed by train/cabins.js. */
-.trainwin__cabin--cast, .trainwin__cabin--moon { inset: auto; opacity: 0; visibility: hidden; will-change: opacity; }
+.trainwin__cabin--cast, .trainwin__cabin--moon, .trainwin__cabin--echo { inset: auto; opacity: 0; visibility: hidden; will-change: opacity; }
 .trainwin__cabin--loose { inset: auto; will-change: transform; }
 .trainwin__steam { position: absolute; width: 4.2%; height: 15%; transform: translate(-50%, -100%); pointer-events: none; }
 .trainwin__steam img { position: absolute; inset: 0; width: 100%; height: 100%; transform-origin: 50% 100%; opacity: 0; will-change: transform, opacity; animation: trainwin-steam 7.5s linear infinite; }

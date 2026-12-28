@@ -209,6 +209,24 @@ export async function loadCabin(id, picture, big, on, winter) {
   const level = { wall: +on.wall, table: +on.table };
   let dusk = 0;
 
+  // The cup, books or folded linen seen in the inner pane. Project just
+  // the tabletop, once, and fade its edges into the existing lamp echoes.
+  const echo = layer('echo', 448, 78);
+  const top = cup[1] - 28, span = 0.56 * 960;
+  echo.c.style.cssText = `left:${50 - span * 50 / W}%;top:${(glass[3] - 86 / H) * 100}%;width:${span / W * 100}%;height:${94 / H * 100}%`;
+  const ctx = echo.ctx, scale = big ? 2 : 1;
+  ctx.drawImage(art.day, 480 * scale, top * scale, 960 * scale, 168 * scale, 0, 0, 448, 78);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = '#ffe2b9';
+  ctx.fillRect(0, 0, 448, 78);
+  ctx.globalCompositeOperation = 'destination-in';
+  for (const [x, y] of [[448, 0], [0, 78]]) {
+    const edge = ctx.createLinearGradient(0, 0, x, y);
+    edge.addColorStop(0, 'transparent'); edge.addColorStop(0.18, '#000');
+    edge.addColorStop(0.72, '#000'); edge.addColorStop(1, 'transparent');
+    ctx.fillStyle = edge; ctx.fillRect(0, 0, 448, 78);
+  }
+
   function paint(p) {
     if (!p.stale || p.c.style.visibility === 'hidden') return;
     p.stale = false;
@@ -362,7 +380,7 @@ export async function loadCabin(id, picture, big, on, winter) {
   }
 
   return {
-    id, glass, plates: [...(frost ? [frost] : []), day.c, night.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
+    id, glass, plates: [...(frost ? [frost] : []), echo.c, day.c, night.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
     kept: pieces.map((p) => p.full.c), // never on the page, but as large: to be let go with the rest
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
@@ -400,13 +418,18 @@ export async function loadCabin(id, picture, big, on, winter) {
     // What the window throws in, left and right: `look` is day, gold or night,
     // the rest how strongly, 0 to 1, and `moon` the same for each column of
     // moonlight. Nothing is drawn, only faded.
-    outside(look, sides, moon) {
+    outside(look, sides, moon, forest = 0) {
       throwing(look);
-      const show = ({ c }, much) => {
+      const show = (piece, much) => {
         const v = Math.round(much * 1000) / 1000;
+        if (piece.strength === v) return;
+        piece.strength = v;
+        const { c } = piece;
         c.style.opacity = String(v);
         c.style.visibility = v === 0 ? 'hidden' : 'visible'; // main.css has them hidden
       };
+      const reflection = dusk * (0.046 * level.table + 0.018 * level.wall) * (0.55 + 0.60 * forest);
+      show(echo, reflection);
       pieces.forEach((p) => {
         if (p.stale && sides[p.side] >= 0.0005) yielding(p);
         show(p, sides[p.side]);

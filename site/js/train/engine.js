@@ -13,13 +13,13 @@
 import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, KEEPS, landHeight } from './scenery.js';
+import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, wooded, armsNear, lift, KEEPS, landHeight } from './scenery.js';
 import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
-import { raiseHomes, raiseBoats, HOME_FLOATS } from './homes.js';
+import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from './homes.js';
 import { crossings, meteor } from './crossings.js';
 import { trainSound } from './sound.js';
 import { beacon } from './signals.js';
@@ -236,6 +236,9 @@ function createRenderer(gl, route, noise, art, winter, still) {
   const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
   const crossing = crossings(noise);
   const scenery = createScenery(route, noise, winter, [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)].sort((a, b) => b.startsWith('near') - a.startsWith('near')));
+  // At most one cottage yard is in view. Compute one head rotation per
+  // animal, keeping the trigonometry out of the shared tree shader.
+  const nods = new Float32Array(MAX_FLOCK * 2);
   const standing3d = buffer(scenery.view.stands, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
   const trees = Object.fromEntries(Object.entries(models).map(([name, { at, index }]) => [name, { count: index.length, vao: vao(() => {
     buffer(at);
@@ -441,7 +444,11 @@ function createRenderer(gl, route, noise, art, winter, still) {
     const shift = scenery.view.base - x;
     // Travel reaches the shaders only as a position within a repeating tile,
     // worked out here in double precision, so week two is as sharp as minute one.
-    OCTAVES.forEach(([c, s], i) => octaves.set([c, s, frac(c * x), frac(s * x)], i * 4));
+    OCTAVES.forEach(([c, s], i) => {
+      // Only cloud shade travels with the wind. All terrain stays world-fixed.
+      const at = i === 9 ? x + clock * 8 : x;
+      octaves.set([c, s, frac(c * at), frac(s * at)], i * 4);
+    });
     // A carriage is never quite still. It rolls a little on its springs, which moves
     // all that is outside, near and far alike, and it rises, which is felt up close.
     const aim = [proj[0], proj[1], proj[2] + TILT * rise * proj[1]];
@@ -520,6 +527,17 @@ function createRenderer(gl, route, noise, art, winter, still) {
       for (const { name, from, count } of scenery.view.runs) {
         if (mirror && name.startsWith('near')) continue; // on our own bank, too close to be in the water
         gl.uniform1f(u.uEye, (name.startsWith('near') ? bank : above) + sway);
+        if (name === 'nearsheep') {
+          for (let i = 0; i < count; i++) {
+            const at = (from + i) * STAND_FLOATS, t = scenery.view.stands;
+            const graze = Math.sin(clock * 0.221 + 7 * t[at + 5]);
+            const lift = plain((graze - 0.76) / 0.08);
+            const angle = 0.06 + 0.045 * Math.sin(clock * 1.56 + t[at + 4] * 8) + 1.13 * lift * lift * (3 - 2 * lift);
+            nods[2 * i] = Math.cos(angle);
+            nods[2 * i + 1] = Math.sin(angle);
+          }
+          gl.uniform2fv(u.uNod, nods);
+        }
         gl.bindVertexArray(trees[name].vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
         for (const i of [0, 1]) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, STAND_FLOATS * 4, (from * STAND_FLOATS + i * 4) * 4);
@@ -531,6 +549,8 @@ function createRenderer(gl, route, noise, art, winter, still) {
       if (!scenery.view.homes.length && !scenery.view.boats.length && !scenery.view.islands.length) return;
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       const u = use(prog.houses, mirror);
+      gl.uniform1f(u.uWind, (clock * 3.2) % (2 * Math.PI));
+      gl.uniform1f(u.uHoist, 1 - plain((mood.night - 0.1) / 0.6));
       unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
       unit(3, tex.berry); gl.uniform1i(u.uBerry, 3); unit(4, tex.rock); gl.uniform1i(u.uRock, 4);
       gl.uniform1f(u.uHard, smoothed ? 0 : 1); gl.uniform3fv(u.uWall, look.wall);
@@ -551,14 +571,26 @@ function createRenderer(gl, route, noise, art, winter, still) {
       for (let i = 0; i < scenery.view.islands.length; i++) {
         const island = scenery.view.islands[i];
         if (beams[i]) gl.uniform1f(u.uFlash, beams[i].flash);
-        const { first, count } = homes.islands[island.name];
+        const { first, bare, count } = homes.islands[island.name];
         gl.uniform4f(u.uHome, island.x - x, 0, island.d, island.size);
         gl.uniform4f(u.uTurn, island.cos, island.sin, 1, 0);
         gl.uniform3f(u.uRide, island.way, 0, 0);
-        gl.drawArrays(gl.TRIANGLES, first, count);
+        gl.drawArrays(gl.TRIANGLES, first, island.landing ? count : bare ?? count);
       }
       // And the boats, which are built the same way.
       unit(1, tex.hulls); unit(2, tex.ports); gl.bindVertexArray(fleet.vao);
+      // A dinghy rides against the landing, in the same local frame as
+      // the jetty. It has neither a wake nor a place in the shipping lane.
+      for (const isle of scenery.view.islands) {
+        if (!isle.landing) continue;
+        const a = MOORING.x * isle.way, b = MOORING.z;
+        const bob = Math.sin(clock * 1.1 + isle.sin * 8);
+        gl.uniform4f(u.uHome, isle.x - x + isle.size * (a * isle.cos - b * isle.sin), 0.05 * bob,
+          isle.d + isle.size * (a * isle.sin + b * isle.cos), isle.size * MOORING.size);
+        gl.uniform4f(u.uTurn, isle.cos, isle.sin, 0.93, 0);
+        gl.uniform3f(u.uRide, isle.way, 0.008 * bob, 0.02 * Math.sin(clock * 1.24));
+        gl.drawArrays(gl.TRIANGLES, fleet.runs.rowboat.first, fleet.runs.rowboat.count);
+      }
       for (const b of scenery.view.boats) {
         gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform3f(u.uRide, b.way, b.pitch, b.roll);
         gl.drawArrays(gl.TRIANGLES, fleet.runs[b.name].first, fleet.runs[b.name].count);
@@ -696,7 +728,9 @@ function createRenderer(gl, route, noise, art, winter, still) {
       });
     }
     gl.bindVertexArray(null);
-    return { ...cast(shift, clock, mood, fall, aurora), moon: moonlight(x, above, bank, shift, mood, fall, passed, veil) };
+    // Let the rumble build while the other train is between the portals.
+    const passing = span?.passing ? plain(Math.min(span.centre - span.portals[0] + 60, span.portals[1] - span.centre + 60) / 120) : 0;
+    return { ...cast(shift, clock, mood, fall, aurora), passing, moon: moonlight(x, above, bank, shift, mood, fall, passed, veil) };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow
@@ -964,11 +998,12 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     const rock = rides(dt, x, sway);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock);
-    sound?.move(rock.lift);
+    const { look, sides, moon, passing } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock);
+    const forest = wooded(x, 60);
+    sound?.move(rock.lift, forest, passing);
     pose(rock);
     if (timed) gpu.end();
-    seat.outside(look, sides, moon);
+    seat.outside(look, sides, moon, forest);
   }
 
   // Every frame goes through here. A step down makes a new reflection target,
@@ -1020,6 +1055,8 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   };
   view.pause = () => { cancelAnimationFrame(raf); sound?.mute(); };
 
+  // Capture the first frame even when reduced motion defers the next one.
+  if (gear) sound = trainSound(gear, () => x);
   if (!show(performance.now())) return null;
   if (gl.isContextLost()) { fail('context lost'); return null; }
   const over = running.at(-1);
@@ -1031,7 +1068,6 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     timer = setInterval(() => { last = null; show(performance.now()); }, 60000);
   } else if (!under) view.resume();
   requestAnimationFrame(() => root.classList.add('is-in'));
-  if (gear) sound = trainSound(gear, () => x);
   handed = true;
   return view;
 }

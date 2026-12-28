@@ -149,6 +149,12 @@ function woodSlope(noise, x, d) {
 // Here and there a cabin in the woods, on a yard dug level for it: the one on
 // yard `i`, or null. YARD is how far apart they may stand.
 const YARD = 270, LEVEL = 15; // and how far a yard reaches to either side
+export const MAX_FLOCK = 5;
+// A private seed shared by the grazing animals and the gap in the fence.
+function grazing(yard) {
+  const flock = chance(yard * 9, 0x520);
+  return flock() < 0.42 ? flock : null;
+}
 const stands = (i) => rng((Math.imul(i, 0x5bd1e995) ^ 0x2f1b) >>> 0)() < 0.5 && wooded(i * YARD + 15, 78) > 0.98;
 const CABINS = [['darkcabin', 'redhouse', 'turfcabin', 'ochrehouse'], ['redhouse', 'ochrehouse', 'darkcabin', 'turfcabin'], ['ochrehouse', 'turfcabin', 'redhouse', 'darkcabin'], ['turfcabin', 'darkcabin', 'ochrehouse', 'redhouse']]; // in which order, wood by wood
 // The order of wood `k`: never that of the wood before it, however far back that is.
@@ -493,7 +499,22 @@ function lanes(noise, sprites, winter) {
     { len: 30, reach: WOOD_TO, own: true, fill(x0, r, put, i) {
       if (wooded(x0 + 15, WOOD_FROM) <= 0) return;
       const home = i % 9 === 0 && cabinAt(i / 9);
-      if (home) put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) + 0.05, 1, 1, true, home.turn);
+      if (home) {
+        put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) + 0.05, 1, 1, true, home.turn);
+        // Keep the sheep on the gently sloping apron below the house.
+        // Their own seed leaves the trees and rocks unchanged in winter.
+        const flock = !winter && grazing(i / 9);
+        if (flock) {
+          const count = 3 + Math.floor(flock() * (MAX_FLOCK - 2));
+          for (let j = 0; j < count; j++) {
+            const x = home.x - 10 + (j + flock() * 0.65) * 20 / count, d = 56 + flock() * 3.5;
+            const turn = (flock() < 0.5 ? 0 : Math.PI) + (flock() - 0.5) * 1.6;
+            const y = floorHeight(noise, x, d), size = j === 1 ? 0.69 : 0.94 + flock() * 0.16;
+            const lean = floorHeight(noise, x + 0.5 * Math.cos(turn), d - 0.5 * Math.sin(turn)) - floorHeight(noise, x - 0.5 * Math.cos(turn), d + 0.5 * Math.sin(turn));
+            if (Math.abs(lean) < 0.24 && y > 2) put('nearsheep', x, d, y, size, 0.97, true, turn, lean);
+          }
+        }
+      }
       const feet = [];
       const cabin = cabinAt(Math.round(x0 / YARD));
       // Open ground before a cabin, whichever stretch it falls in.
@@ -514,11 +535,11 @@ function lanes(noise, sprites, winter) {
           x, d, y - 0.4, h, 0.66 + r() * 0.32, true);
       }
       // What stands and lies between them, on ground that is open enough: `put` with a look
-      // at the ground first. Nothing tall before a cabin, nor anything at its door.
+      // at the ground first. Leave the doorway and grazing strip clear in both seasons.
       // What lies there leans as the ground does from one end of it to the other.
       const strew = (name, x, d, h, deep, shade, turn, shadow = false) => {
         let y = floorHeight(noise, x, d), lean;
-        if (y <= 1.2 || (cabin && Math.abs(x - cabin.x) < 10 && d > 60 && d < 82) || (h > 1.2 && yard(x, d))) return;
+        if (y <= 1.2 || (cabin && Math.abs(x - cabin.x) < 13 && d > 53 && d < 82) || (h > 1.2 && yard(x, d))) return;
         if (LIES.test(name)) {
           if (h < d / 260) return; // a pebble from here
           const far = 0.6 * h, [a, b] = [-1, 1].map((s) => floorHeight(noise, x + s * far * Math.cos(turn), d - s * far * Math.sin(turn)));
@@ -591,6 +612,19 @@ function lanes(noise, sprites, winter) {
         put(r() < 0.6 ? 'nearsprig' : 'nearbush', x, d, 9 + KEEPS * lift(x) - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
       }
     } },
+    // A gap in the rails at a cottage entrance. Elsewhere a short wall
+    // holds the foot of the wood. Both sit on the 33 to 40 m bank slope.
+    { len: YARD, reach: 80, own: true, fill(x0, r, put, i) {
+      const cabin = cabinAt(i), at = cabin ? cabin.x : x0 + 65 + r() * 140;
+      if (!cabin && (r() > 0.55 || wooded(at, 48) < 0.8)) return;
+      const h = cabin ? 1.35 : 1.65, d = 35, y = 3.3 - (d - 33) * 1.1 / 7;
+      const count = 2 + Math.floor(3 * r());
+      const gap = cabin && (winter || !grazing(i)) ? 2.6 : 0;
+      for (let j = -count; j < count; j++) {
+        const x = at + (j + 0.5) * h * 5 + (j < 0 ? -gap : gap);
+        put(cabin ? 'nearfence' : 'nearwall', x, d, y, h, 0.88 + r() * 0.12, false, 0, 0);
+      }
+    } },
   ];
   // Lays out the next hamlet before anything asks for it, on a frame with little else to do.
   all.ahead = (x) => { village(Math.floor((x + 800) / HAMLET) + 2); };
@@ -657,7 +691,7 @@ export function stream(noise, x, r) {
   }
   return null;
 }
-export const FALL_FLOATS = 8; // x, y, d, side | way across, metres down, half-width, strength
+export const FALL_FLOATS = 8; // x, y, d, side | way across, metres down, half-width, strength (-1 for spray)
 const MAX_FALLS = 2600; // corners
 export const WOOD_FLOATS = 7; // x, y, d, how shaded by the trees | slope along and out, what grows
 const COVER = 0.45; // the most of the view one 30 m stretch's trees may fill, as the sum of (height / distance) squared: what they cost to draw
@@ -667,7 +701,7 @@ const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOO
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
-const GIRTH = { nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
+const GIRTH = { nearsheep: 1.45, nearwall: 5, nearfence: 5, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
 const LIES = /^near(rock|stone|stump)/;
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
 const MAX_STANDS = 1500;
@@ -707,11 +741,13 @@ export function createScenery(route, noise, winter = false, solid = []) {
         const size = h / ISLES[name], r = chance(Math.floor(x), 0x5ea), way = flip ? -1 : 1;
         const turn = (r() - 0.5) * 0.48, cos = Math.cos(turn), sin = Math.sin(turn);
         const wide = (name === 'cabin' ? 46 : 38) * size;
+        // The larger cabin islands have room for a landing and dinghy.
+        const landing = name === 'cabin' && size >= 1;
         // Check the footprint, including the back edge, against the far bank.
         for (const across of [-0.5, -0.25, 0, 0.25, 0.5]) {
-          for (const out of [-15, 0, 15]) if (landHeight(noise, x + across * wide, d + out * size) > -0.6) return;
+          for (const out of [landing ? -18 : -15, 0, 15]) if (landHeight(noise, x + across * wide, d + out * size) > -0.6) return;
         }
-        list.push({ x, d, wide, island: { name, x, d, size, way, cos, sin } });
+        list.push({ x, d, wide, island: { name, x, d, size, way, cos, sin, landing } });
         if (name === 'cabin') {
           for (const [tree, a, b, tall] of [['spruce2', 10.4, 1.7, 8.5], ['pine1', 12.4, -0.9, 5.8], ['spruce1', -5.2, 3.3, 7]]) {
             put(tree, x + size * (a * way * cos - b * sin), d + size * (a * way * sin + b * cos), 1.75 * size, tall * size, 0.90);
@@ -740,6 +776,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
         return;
       }
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;
+      if (!tree && !sprites[name]) return; // model-only details have no flat stand-in
       const [u, v, w, th] = !sprites[name] ? [0, 0, 0, 0] : sprites[name];
       const wide = tree ? h * (GIRTH[name] ?? 0.8) : h * (w / th);
       // Something standing in the open throws a soft shadow away from the sun.
@@ -826,7 +863,14 @@ export function createScenery(route, noise, winter = false, solid = []) {
         return [x + Math.cos(across) * off, y + Math.sin(across) * off * 0.3, d, across, k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.90 ? 14 * (q - 0.90) : 0)) * (1 + d / 2600),
           Math.min(1, q * 8) * (0.30 + 0.70 * smooth(0.55, 1.25, (a[1] - b[1]) / Math.hypot(a[0] - b[0], a[2] - b[2]))) * (q > 0.90 ? 1 - 6 * (q - 0.90) : 1)];
       });
-      list.push({ x: path[0][0], d: Math.min(...path.map((p) => p[2])), corners });
+      // One soft fan at the foot of the stream. Intersect the last
+      // segment with the water, since it can finish several metres below.
+      const end = corners.at(-1), prev = corners.at(-2);
+      const t = clamp(prev[1] / (prev[1] - end[1]), 0, 1);
+      const centre = prev[0] + t * (end[0] - prev[0]), depth = prev[2] + t * (end[2] - prev[2]);
+      const spread = end[5] * 1.55;
+      const spray = [[centre, 0, depth, 0, 0, spread, -1], [centre, spread * 0.48, depth, 0, 1, spread, -1]];
+      list.push({ x: path[0][0], d: Math.min(...path.map((p) => p[2])), corners, spray });
     }
     return list;
   }
@@ -835,14 +879,15 @@ export function createScenery(route, noise, winter = false, solid = []) {
     view.nearestFall = Infinity;
     const half = 3600 * HALF_FOV + 100, from = Math.floor((x - half) / REACH), to = Math.floor((x + half) / REACH);
     for (const i of runs.keys()) if (i < from || i > to) runs.delete(i);
-    for (let i = from; i <= to; i++) for (const { x: at, d, corners } of streams(i)) {
+    for (let i = from; i <= to; i++) for (const { x: at, d, corners, spray } of streams(i)) {
       if (Math.abs(at - x) > (d + 300) * HALF_FOV * 1.1 + 120 || n + corners.length * 6 > MAX_FALLS) continue;
       view.nearestFall = Math.min(view.nearestFall, d);
       const put = ([px, y, pd, a, down, wide, k], side) => falls.set([px - view.base, y, pd, side, a, down, wide, k], n++ * FALL_FLOATS);
-      for (let k = 0; k + 1 < corners.length; k++) {
-        const a = corners[k], b = corners[k + 1];
+      const strip = (a, b) => {
         put(a, -1); put(a, 1); put(b, -1); put(b, -1); put(a, 1); put(b, 1);
-      }
+      };
+      for (let k = 0; k + 1 < corners.length; k++) strip(corners[k], corners[k + 1]);
+      if (!winter) strip(...spray);
     }
     view.fallCorners = n;
   }
@@ -934,7 +979,9 @@ export function createScenery(route, noise, winter = false, solid = []) {
         const wake = at + way * wide * WAKE_OFFSET;
         const hullVisible = Math.abs(at) < half, wakeVisible = Math.abs(wake) < (d + wakeWidth / 2) * HALF_FOV * 1.1 + wide * WAKE_LENGTH / 2;
         if (hullVisible) view.boats.push({ name, x: at, y: 0.05 * Math.sin(clock * 1.1 + i * 2), d, size, wide, way, cos: Math.cos(veer), sin: Math.sin(veer), pitch: 0.4 * rock * Math.sin(clock * 0.9 + i * 3), roll: rock * Math.sin(clock * 1.3 + i * 5) });
-        if (wakeVisible) add(wake, 0.02, d, wakeWidth, 0, 0, 0, 0, wide * WAKE_LENGTH, -way, 4, foam);
+        // Shift the bow crest with the turned hull. The tail straightens
+        // into the ship's actual line of travel.
+        if (wakeVisible) add(wake, 0.02, d, wakeWidth, -way * Math.sin(veer) * wide / wakeWidth, mod(i, 31) / 31, 0, 0, wide * WAKE_LENGTH, -way, 4, foam);
       }
     }
     if (gulls > 0.01) { // 0 to 1: how plainly they show
