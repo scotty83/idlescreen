@@ -430,6 +430,13 @@ describe('Settings switches say what they switch', () => {
     expect(document.querySelector('[data-ss-light], [data-ss-snow], [data-ss-sway]')).toBeNull();
     document.querySelector('[data-ss-src="clock"]').click();
     expect(document.querySelector('[data-ss-src="clock"]').getAttribute('aria-pressed')).toBe('true');
+    // A model that cannot run it at all: nothing to turn on.
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; RoomOS; Cisco Room Navigator) AppleWebKit/537.36' });
+    try {
+      const never = await at('art');
+      expect([never.row.disabled, never.preview.disabled, never.help]).toEqual([true, true, null]);
+      expect(never.row.textContent).toContain('not available on this device');
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('turns the train\'s sway off and on again, and keeps nothing of it when on', async () => {

@@ -1502,7 +1502,7 @@ async function renderScreensaver() {
   const OPTIONS = [
     ['art', 'Art slideshow', ''],
     ...Object.entries(CURATED_SOURCES).map(([id, s]) => [id, s.label, 'curated slideshow']),
-    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, { null: 'animated 3D view (beta)', 'no WebGL2': 'needs WebGL' }[lacks] ?? 'not available on this board']),
+    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, { null: 'animated 3D view (beta)', 'no WebGL2': 'needs WebGL' }[lacks] ?? 'not available on this device']),
     ['photos', 'iCloud Photos', state.cfg.photos.album ? '' : 'no album connected yet'],
     ['gdrivephotos', 'GDrive Photos', state.cfg.gdrivephotos.album ? '' : 'no folder connected yet'],
     ['clock', 'Big clock', ''],
@@ -1519,7 +1519,7 @@ async function renderScreensaver() {
   // and what shows meanwhile where it was picked already.
   const trainHelp = (picked) => {
     const help = [
-      lacks === 'no WebGL2' ? 'WebGL is off on this board. To use the train window, turn it on in the device settings, under WebEngine, Features, WebGL.' : '',
+      lacks === 'no WebGL2' ? 'WebGL is off on this device. To use the train window, turn it on in the device settings, under WebEngine, Features, WebGL.' : '',
       picked ? (lacks === 'no WebGL2' ? 'Until then, the Art slideshow shows instead.' : 'The Art slideshow shows instead.') : '',
     ].filter(Boolean).join(' ');
     return help && `<p class="pane__hint ss-suboption" id="ss-train-help">${help}</p>`;
