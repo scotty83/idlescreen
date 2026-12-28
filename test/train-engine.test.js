@@ -10,7 +10,7 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uLights', 'uMeteor'];
+  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan'];
   const gl = { canvas, lost: false, values: {} };
   const special = {
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
@@ -139,6 +139,28 @@ describe('the train speaker', () => {
 });
 
 describe('a train view', () => {
+  it('draws distant falls once behind the soft roof and leaves the reflection order alone', async () => {
+    const view = await engine.createTrain(host(), { route: 'norway', from: 30927, tour: 0 });
+    const gl = contexts[0], passes = [];
+    let mirror, depth, blend;
+    gl.depthMask = (on) => { depth = on; };
+    gl.enable = (key) => { if (key === gl.BLEND) blend = true; };
+    gl.disable = (key) => { if (key === gl.BLEND) blend = false; };
+    gl.uniform1f = (name, value) => {
+      if (name === 'uMirror') mirror = value;
+      if (name === 'uFlow') passes.push(['falls', mirror, depth, blend]);
+    };
+    gl.uniform4f = (name) => {
+      if (name === 'uSpan') passes.push(['bridge', mirror, depth, blend]);
+    };
+    beat(16);
+    expect(passes).toEqual([
+      ['bridge', 1, true, false], ['falls', 1, false, true],
+      ['falls', 0, false, true], ['bridge', 0, true, true],
+    ]);
+    view.stop();
+  });
+
   it('leaves the water dark along an unlit stretch of snowy shore', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(148.25 / 600);
     const view = await engine.createTrain(host(), { route: 'norway', from: 13188, tour: 36, winter: true });

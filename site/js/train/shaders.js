@@ -142,9 +142,9 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   }
   float by = 1.0 - clear; vec2 dby = -dclear;
   da = da * (1.0 + 1.5 * by) + 1.5 * a * dby; a *= 1.0 + 1.5 * by;
-  // Where the two banks cross within half a grid row, their crest
-  // can stand above the drawn slope. Only the treetops need this.
-  gCrease = abs(a - 4.4 * e) - 0.016 * p.y * abs(da.y - 4.4 * de.y);
+  // A crest inside the terrain cell can stand above its triangles.
+  // Allow half a LAND_GRID column and row, even for a nearly vertical seam.
+  gCrease = abs(a - 4.4 * e) - p.y * dot(vec2(0.0029, 0.016), abs(da - 4.4 * de));
   if (4.4 * e < a) { a = 4.4 * e; da = 4.4 * de; }
   float raw = a * 0.15;
   float knee = clamp(raw - 20.0, 0.0, 28.0); // eases to level: a hard stop shows as a crease

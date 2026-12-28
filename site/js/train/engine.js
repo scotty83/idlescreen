@@ -472,6 +472,15 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       gl.clear(gl.DEPTH_BUFFER_BIT);
     };
+    // The feathered roof writes depth even at its translucent edge. Put
+    // distant falls behind it first, allowing for the tunnel liners and
+    // the falls' depth bias. Keep any nearer water in the usual pass.
+    const fallsBehind = span?.passing && scenery.view.fallCorners && scenery.view.nearestFall > span.d + 30;
+    const waterfalls = (mirror) => {
+      const u = use(prog.falls, mirror);
+      gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width)); gl.uniform1f(u.uFlow, winter ? 0 : frac(-clock / 34));
+      gl.bindVertexArray(falls.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.fallCorners);
+    };
     const backdrop = (mirror) => {
       const u = use(prog.land, mirror);
       unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1); unit(2, tex.rock); gl.uniform1i(u.uRock, 2); unit(3, tex.berry); gl.uniform1i(u.uBerry, 3);
@@ -482,19 +491,23 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.bindVertexArray(grid);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
       gl.bindSampler(0, null);
+      sky(mirror);
       if (span) {
+        const feather = span.passing && !mirror;
+        if (feather) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          if (fallsBehind) waterfalls(false);
+        }
+        gl.depthMask(true);
         const b = use(prog.bridge, mirror);
         gl.uniform4f(b.uSpan, span.x - x, span.y, span.d, span.way);
         gl.uniform2f(b.uTrain, span.centre, look.lit);
         gl.uniform2fv(b.uPortals, span.portals);
         gl.uniform1f(b.uPx, 2 * HALF_FOV / width);
-        // The hillside is in place behind the feathered roof edge.
-        if (span.passing && !mirror) {
-          gl.enable(gl.BLEND);
-          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        }
         gl.bindVertexArray(empty);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, span.passing ? 18 : 13);
+        if (feather) gl.disable(gl.BLEND);
       }
     };
     const wood = (mirror) => {
@@ -579,11 +592,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
           gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 2);
         }
       }
-      if (scenery.view.fallCorners) {
-        const u = use(prog.falls, mirror);
-        gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width)); gl.uniform1f(u.uFlow, winter ? 0 : frac(-clock / 34));
-        gl.bindVertexArray(falls.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.fallCorners);
-      }
+      if (scenery.view.fallCorners && (mirror || !fallsBehind)) waterfalls(mirror);
       const u = use(prog.cards, mirror);
       unit(1, tex.atlas); unit(2, tex.glow);
       gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uSmoke, frac(clock / 16)); gl.uniform1f(u.uRaise, above - bank);
@@ -606,7 +615,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
         first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
-      wipe(); wood(true); houses(true); backdrop(true); sky(true); standing(true);
+      wipe(); wood(true); houses(true); backdrop(true); standing(true);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, seen.fbo); // still no more than the scissors let through
       gl.blitFramebuffer(0, 0, seen.w, seen.h, 0, 0, seen.w, seen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -655,7 +664,6 @@ function createRenderer(gl, route, noise, art, winter, still) {
     }
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     backdrop(false);
-    sky(false);
     standing(false);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, raw.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flatView.fbo);
     gl.depthMask(true);

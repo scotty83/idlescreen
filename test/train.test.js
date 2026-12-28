@@ -1058,6 +1058,25 @@ describe('patterns on the land', () => {
 });
 
 describe('the far shore', () => {
+  it('keeps a shallowly seated spruce shadow but drops one whose left edge reaches water', () => {
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', noise, winter, Object.keys(growTrees()));
+      const kindsAt = (at, d) => {
+        s.update(at);
+        const { cards, cardCount } = s.view, kinds = [];
+        for (let i = 0; i < cardCount * CARD_FLOATS; i += CARD_FLOATS) {
+          if (Math.abs(cards[i + 2] - d) < 0.001) kinds.push(cards[i + 10]);
+        }
+        return kinds;
+      };
+      // The spruce sank 36 cm to meet the reflected bank. Its shadow
+      // still rests on dry ground across its full width.
+      expect(kindsAt(0, 355.912)).toEqual([2]);
+      // The distant tree stays, but the bank ends under its shadow.
+      expect(kindsAt(15750, 902.095)).toEqual([0]);
+    }
+  });
+
   it('roots the pine on the point of fjord 61 in both banks, with no shadow over open water', () => {
     const s = createScenery('norway', buildNoise(), false, Object.keys(growTrees()));
     for (const at of [122778, 122880]) {

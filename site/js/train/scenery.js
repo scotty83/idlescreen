@@ -250,16 +250,16 @@ export const LAND_GRID = [300, 125], MIRROR_GRID = [220, 80]; // columns, rows
 // On a sharp headland the triangles cut across the crest. Plant on the
 // triangle under the trunk, not on the higher point between its corners.
 // The diagonal and world-aligned rows are the ones in landGrid().
-function meshHeight(ground, x, d, [cols, rows]) {
+function meshHeight(noise, x, d, [cols, rows]) {
   const ratio = LAND_TO / LAND_FROM;
   const row = Math.floor(Math.log(d / LAND_FROM) / Math.log(ratio) * rows);
   const near = LAND_FROM * ratio ** (row / rows), far = LAND_FROM * ratio ** ((row + 1) / rows);
   const gap = landGap(far, cols);
   const left = Math.floor(x / gap) * gap;
   const u = (x - left) / gap, v = (d - near) / (far - near);
-  const right = ground(left + gap, near), back = ground(left, far);
-  if (u + v <= 1) return right * u + back * v + ground(left, near) * (1 - u - v);
-  return right * (1 - v) + back * (1 - u) + ground(left + gap, far) * (u + v - 1);
+  const right = landHeight(noise, left + gap, near), back = landHeight(noise, left, far);
+  if (u + v <= 1) return right * u + back * v + landHeight(noise, left, near) * (1 - u - v);
+  return right * (1 - v) + back * (1 - u) + landHeight(noise, left + gap, far) * (u + v - 1);
 }
 
 // ---- the cards ----
@@ -438,10 +438,10 @@ function lanes(noise, sprites, winter) {
       // reach the coarser bank in the water. Leave bare rock bare, and
       // omit a flat shadow where the ground drops away beneath it.
       const plant = (kind, x, d, y, tall, shade, shadow) => {
-        const soil = Math.min(meshHeight(ground, x, d, LAND_GRID), meshHeight(ground, x, d, MIRROR_GRID));
+        const soil = Math.min(meshHeight(noise, x, d, LAND_GRID), meshHeight(noise, x, d, MIRROR_GRID));
         if (soil < 1.8 || y - soil > tall * 0.25) return;
         const root = Math.min(y, soil - 0.4);
-        put(kind, x, d, root, tall, shade, shadow && root === y && ground(x + tall * 0.65, d) >= root - 0.5);
+        put(kind, x, d, root, tall, shade, shadow && y - root < 0.5);
       };
       const about = [-1, 0, 1].flatMap((k) => village(Math.floor(x0 / HAMLET) + k)).filter(([, x]) => x > x0 - 30 && x < x0 + 90);
       for (let i = 0; i < 58; i++) {
@@ -693,7 +693,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6 * WOOD_FLOATS), corners = new Float32Array(WOOD_ROWS.length * (WOOD_COLS + 1) * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], homes: [], islands: [], shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, runs: [], homes: [], islands: [], shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -746,7 +746,16 @@ export function createScenery(route, noise, winter = false, solid = []) {
       if (own && grounded) { // laid on the ground as it slopes: `u` and `v` are how it rises, along and out
         const y0 = woodHeight(noise, x, d);
         list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? (winter ? 0.45 : 0.8) : 1.35), shade: 1, kind: 7, hue: 0 });
-      } else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
+      } else if (grounded) {
+        // Both ends of the shadow must still have bank beneath them. It
+        // never appears in the reflection, so only the visible mesh matters.
+        const centre = x + wide * 0.28, width = (tree ? h * 0.55 : wide) * 1.5;
+        const floor = Math.max(0.1, y - 1);
+        if (meshHeight(noise, centre - width / 2, d, LAND_GRID) >= floor &&
+            meshHeight(noise, centre + width / 2, d, LAND_GRID) >= floor) {
+          list.push({ x: centre, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: width, shade: 1, kind: 2, hue: 0 });
+        }
+      }
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }
@@ -823,10 +832,12 @@ export function createScenery(route, noise, winter = false, solid = []) {
   }
   function writeFalls(x) {
     let n = 0;
+    view.nearestFall = Infinity;
     const half = 3600 * HALF_FOV + 100, from = Math.floor((x - half) / REACH), to = Math.floor((x + half) / REACH);
     for (const i of runs.keys()) if (i < from || i > to) runs.delete(i);
     for (let i = from; i <= to; i++) for (const { x: at, d, corners } of streams(i)) {
       if (Math.abs(at - x) > (d + 300) * HALF_FOV * 1.1 + 120 || n + corners.length * 6 > MAX_FALLS) continue;
+      view.nearestFall = Math.min(view.nearestFall, d);
       const put = ([px, y, pd, a, down, wide, k], side) => falls.set([px - view.base, y, pd, side, a, down, wide, k], n++ * FALL_FLOATS);
       for (let k = 0; k + 1 < corners.length; k++) {
         const a = corners[k], b = corners[k + 1];

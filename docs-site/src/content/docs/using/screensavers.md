@@ -40,9 +40,10 @@ There are three cabins, and a different one appears each time it starts.
 
 Mist drifts over the fjords, especially around sunrise and sunset. Boats
 cross the open water between headlands. Look for wet rocks and driftwood
-along the shore. As you pass the islands, you can see around the sides of
-cabins and lighthouses. Sometimes a flock of gulls takes off from the rocks
-or another train crosses a narrow inlet and disappears into a tunnel.
+along the shore and tree shadows on the opposite bank. As you pass the
+islands, you can see around the sides of cabins and lighthouses. Sometimes
+a flock of gulls takes off from the rocks. At a narrow inlet, you may see
+another train cross in front of a waterfall and disappear into a tunnel.
 
 Village windows light up one by one at dusk. At night, you may see a
 lighthouse beam sweep across the water. Lights from houses and boats
