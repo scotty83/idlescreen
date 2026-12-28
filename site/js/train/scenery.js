@@ -887,6 +887,28 @@ export function createScenery(route, noise, winter = false, solid = []) {
       }
     }
     if (gulls > 0.01) { // 0 to 1: how plainly they show
+      // Some flocks start on the lip of a skerry. Leave in a stagger,
+      // beating hard at first, then glide out over the water. Finish
+      // before the island can drop out of the scenery buffer.
+      for (const island of view.islands) {
+        const r = chance(Math.floor(island.x), 0xd5a);
+        if (island.d > 300 || r() > 0.38) continue;
+        const since = (x - island.x) / SPEED + 6 + 3 * r();
+        if (since < -1 || since >= 17) continue;
+        const flock = 4 + Math.floor(4 * r());
+        for (let k = 0; k < flock; k++) {
+          const t = Math.max(0, since - k * 0.35 - r() * 0.55);
+          const beat = 0.35 + 0.65 * (1 - smooth(2, 6, t));
+          const phase = r() * 6.28, glide = t - 1 + Math.exp(-t);
+          const across = (k - flock / 2) * 1.6 + glide * (3.2 + 2.8 * r()) * island.way;
+          const high = 1.7 * island.size + t * (1.65 + 0.8 * r()) + 0.8 * Math.sin(0.8 * t);
+          const depth = island.d - 6.4 * island.size - glide * (4 + 1.5 * r());
+          const spread = smooth(0, 0.4, t);
+          const wings = Math.sin(phase + t * (9 + 2 * r())) * beat * spread;
+          add(island.x - x + across, high - 0.38, depth, 1.08, 0, 0, 0, 0, 0.38 + 1.15 * spread,
+            gulls * smooth(-1, 0, since) * (1 - smooth(14, 17, since)), 3, wings);
+        }
+      }
       const len = 300, speed = 3.4, from = x - speed * clock;
       for (let i = Math.floor((from - 110) / len); i <= Math.floor((from + 110) / len); i++) {
         const r = rng((Math.imul(i, 0x85ebca6b) ^ 0x91) >>> 0);

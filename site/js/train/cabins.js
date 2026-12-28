@@ -133,7 +133,7 @@ export async function loadCabin(id, picture, big, on, winter) {
   const { glass, lamps, cup, loose, drink } = CABINS[id];
   const names = ['day', 'night', 'lit-wall', 'lit-table'];
   const art = Object.fromEntries(await Promise.all([
-    ...['glass', ...(winter ? ['frost'] : [])].map(async (n) => [n, await picture(`cabin-${n}`).catch(() => null)]),
+    ...['glass', 'sheen', ...(winter ? ['frost'] : [])].map(async (n) => [n, await picture(`cabin-${n}`).catch(() => null)]),
     ...names.map(async (n) => [n, await picture(`cabin-${id}-${n}${big ? '-4k' : ''}`)]),
     ...['near', 'pool', 'moon', 'cup', ...(loose ? ['loose'] : [])].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
   ]));
@@ -232,19 +232,32 @@ export async function loadCabin(id, picture, big, on, winter) {
 
     // Behind the cutout, so the trim, curtains and real lamp hide the glass.
     // These stay on the existing plates between switches, even during sway.
+    const w = p.c.width, h = p.c.height;
     if (art.glass && p.kind === 'night') {
       ctx.globalCompositeOperation = 'destination-over';
-      const w = p.c.width, h = p.c.height;
-      // One row per cabin. The virtual image is farther away, especially
-      // the table lamp, so its shade sits closer to the centre of the view.
-      const row = ORDER.indexOf(id);
+      // One row per cabin. Each tile holds the primary virtual image and its
+      // faint offset outer-pane double-glazing echo, scaled with its lamp.
+      const row = ORDER.indexOf(id), tile = (art.glass.naturalWidth || 480) / 3, span = 320, half = span / 2;
       lamps.forEach(([x, y], i) => {
         const lamp = SWITCHES[i], scale = lamp === 'table' ? 0.56 : 0.71;
-        ctx.globalAlpha = 0.07 * level[lamp];
-        if (ctx.globalAlpha > 0) ctx.drawImage(art.glass, i * 128, row * 128, 128, 128,
-          (0.5 + (x - W / 2 - 128) * scale / W) * w, (0.5 + (y - H / 2 - 128) * scale / H) * h,
-          256 * scale / W * w, 256 * scale / H * h);
+        ctx.globalAlpha = 0.075 * level[lamp];
+        if (ctx.globalAlpha > 0) ctx.drawImage(art.glass, i * tile, row * tile, tile, tile,
+          (0.5 + (x - W / 2 - half) * scale / W) * w, (0.5 + (y - H / 2 - half) * scale / H) * h,
+          span * scale / W * w, span * scale / H * h);
       });
+    }
+    if (art.sheen) {
+      ctx.globalCompositeOperation = 'destination-over';
+      const [left, top, right, bottom] = glass, sw = art.sheen.naturalWidth || 960, sh = (art.sheen.naturalHeight || 960) / 2;
+      const lit = Math.max(level.wall, level.table);
+      // Top half: almost imperceptible cleaning marks catching daylight or lamp light.
+      ctx.globalAlpha = p.kind === 'day' ? 0.048 : 0.012 + 0.026 * lit;
+      ctx.drawImage(art.sheen, 0, 0, sw, sh, left * w, top * h, (right - left) * w, (bottom - top) * h);
+      // Bottom half: delicate winter condensation hugging the upper and side seals.
+      if (winter) {
+        ctx.globalAlpha = p.kind === 'day' ? 0.30 : 0.12;
+        ctx.drawImage(art.sheen, 0, sh, sw, sh, left * w, top * h, (right - left) * w, (bottom - top) * h);
+      }
     }
     ctx.globalAlpha = 1;
   }

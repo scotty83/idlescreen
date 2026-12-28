@@ -20,6 +20,8 @@ import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS } from './homes.js';
+import { crossings, meteor } from './crossings.js';
+import { beacon, coastTraffic } from './signals.js';
 import * as S from './shaders.js';
 
 // Of the time between frames, how long the shutter is open. A board's browser
@@ -186,7 +188,7 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter) {
   const { eye, horizon } = ROUTES[route];
-  const prog = buildPrograms(gl, { sky: S.SKY, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, { sky: S.SKY, bridge: S.BRIDGE, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -241,6 +243,8 @@ function createRenderer(gl, route, noise, art, winter) {
   const models = growTrees(winter);
   // The far side's trees grow in the woods on ours too, by another name.
   const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
+  const crossing = crossings(noise);
+  const traffic = coastTraffic(noise);
   const scenery = createScenery(route, noise, winter, [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)].sort((a, b) => b.startsWith('near') - a.startsWith('near')));
   const standing3d = buffer(scenery.view.stands, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
   const trees = Object.fromEntries(Object.entries(models).map(([name, { at, index }]) => [name, { count: index.length, vao: vao(() => {
@@ -418,7 +422,11 @@ function createRenderer(gl, route, noise, art, winter) {
     look.amb[1] += 0.058 * lights; look.amb[2] += 0.024 * lights;
     if (veil) for (let i = 0; i < 3; i++) look.sun[i] *= 1 - 0.25 * veil * mood.night;
     if (winter) look.water = look.water.map((v) => v * 0.8);
+    const span = crossing(x), streak = mood.night > 0 ? meteor(x) : null;
     const fresh = scenery.update(x);
+    const car = mood.night ? traffic(x) : null;
+    const beams = look.lit ? scenery.view.islands.map((isle) =>
+      isle.name === 'beacon' ? beacon(isle, x, clock) : null) : [];
     if (fresh) {
       gl.bindBuffer(gl.ARRAY_BUFFER, cards.buf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.cards, 0, scenery.view.cardCount * CARD_FLOATS);
@@ -465,6 +473,8 @@ function createRenderer(gl, route, noise, art, winter) {
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
       if (u.uShift) gl.uniform1f(u.uShift, shift);
       if (u.uMist) gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
+      // Mist lies thickest on a winter fjord as the light comes and goes, and thinnest at noon.
+      if (u.uDawn) gl.uniform1f(u.uDawn, (winter ? 1 : 0.6) * (0.22 * mood.day + mood.gold + 0.45 * mood.night));
       if (u.uMood) gl.uniform3f(u.uMood, mood.day, mood.gold, mood.night);
       return u;
     };
@@ -483,6 +493,14 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.bindVertexArray(grid);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
       gl.bindSampler(0, null);
+      if (span) {
+        const b = use(prog.bridge, mirror);
+        gl.uniform4f(b.uSpan, span.x - x, span.y, span.d, span.way);
+        gl.uniform2f(b.uTrain, span.centre, look.lit);
+        gl.uniform2fv(b.uPortals, span.portals);
+        gl.bindVertexArray(empty);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, S.bridgeParts(span.centre));
+      }
     };
     const wood = (mirror) => {
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
@@ -522,7 +540,9 @@ function createRenderer(gl, route, noise, art, winter) {
       }
       gl.uniform1f(u.uEye, above + sway);
       gl.uniform3f(u.uRooms, look.lit, look.lit, 0.5);
-      for (const island of scenery.view.islands) {
+      for (let i = 0; i < scenery.view.islands.length; i++) {
+        const island = scenery.view.islands[i];
+        if (beams[i]) gl.uniform1f(u.uFlash, beams[i].flash);
         const { first, count } = homes.islands[island.name];
         gl.uniform4f(u.uHome, island.x - x, 0, island.d, island.size);
         gl.uniform4f(u.uTurn, island.cos, island.sin, 1, 0);
@@ -545,11 +565,27 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 900), aurora);
       gl.uniform1f(u.uVeil, drift);
       gl.uniform1f(u.uSunUp, 0.135);
+      if (streak) gl.uniform4f(u.uMeteor, streak.x, streak.y, streak.way, streak.glow);
+      else gl.uniform4f(u.uMeteor, 0, 0, 0, 0);
       gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LESS);
     };
     const standing = (mirror) => {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      // Add light without writing depth. The solid shore has already
+      // hidden what it can, and the transparent trees still go in front.
+      if (car || beams.some(Boolean)) {
+        const u = use(prog.signals, mirror);
+        gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width));
+        gl.bindVertexArray(empty);
+        const glow = (source, power, flash, count) => {
+          gl.uniform3f(u.uAt, source.x, source.y, source.d);
+          gl.uniform4f(u.uAxis, source.dx, source.dd, power, flash);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+        };
+        if (car) glow(car, car.power * mood.night, -1, 4);
+        for (const b of beams) if (b) glow(b, b.fade * look.lit, b.flash, 2);
+      }
       if (scenery.view.fallCorners) {
         const u = use(prog.falls, mirror);
         gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width)); gl.uniform1f(u.uFlow, winter ? 0 : frac(-clock / 34));

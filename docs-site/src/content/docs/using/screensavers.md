@@ -38,18 +38,24 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
-As you pass the small islands, you can see around the sides of the cabins
-and lighthouses. Boats cross stretches of open water between headlands.
+Mist drifts over the fjords, especially around sunrise and sunset. Boats
+cross the open water between headlands. Look for wet rocks and driftwood
+along the shore. As you pass the islands, you can see around the sides of
+cabins and lighthouses. Sometimes a flock of gulls takes off from the rocks
+or another train crosses a narrow inlet and disappears into a tunnel.
 
-Village windows light up at different times as evening falls. At night,
-lights from houses and boats shimmer on the water, and the cabin lamps
-reflect faintly in the glass. Clouds soften the moonlight as the northern
-lights brighten and fade.
+Village windows light up one by one at dusk. At night, you may see
+headlights on the far shore or a lighthouse beam sweeping across the
+water. Lights from houses and boats shimmer in the fjord. The cabin lamps
+cast faint double reflections in the glass. Clouds soften the moonlight
+as the northern lights brighten and fade. Occasionally a shooting star
+crosses the sky.
 
-When the landscape is snowy, frost appears in the lower corners of the
-window. Snow settles on the islands and lighthouse roofs, and patches of
-rock show through the drifts above the tree line. Light from village
-windows falls on the snow, and you may see smoke rising from a chimney.
+When the landscape is snowy, frost forms in the lower corners of the
+window, condensation gathers around the edges and snow collects along the
+sill. Snow settles on the islands and lighthouse roofs. Patches of rock
+show through the drifts above the tree line. Light from village windows
+falls on the snow, and you may see smoke rising from a chimney.
 
 - **Swipe left or right** to change cabins.
 - **Tap a lamp** to turn it on or off. The wall lights switch together.

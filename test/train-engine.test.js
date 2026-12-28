@@ -41,7 +41,15 @@ beforeEach(async () => {
   drawn = []; thrown = [];
   HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind === '2d') {
-      const c = { canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }), drawImage: (img) => { if (this.className.includes('--cast')) thrown.push(/-pool/.test(img.src) ? `pool ${c.globalAlpha}` : 'all'); return img.src && drawn.push({ night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha }); } };
+      const c = {
+        canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }),
+        drawImage: (img, sx, sy) => {
+          if (this.className.includes('--cast')) thrown.push(/-pool/.test(img.src) ? `pool ${c.globalAlpha}` : 'all');
+          if (img.src) drawn.push({
+            night: this.className.includes('--night'), name: img.src.match(/cabin-(.+)\.webp/)[1], alpha: c.globalAlpha, sy,
+          });
+        },
+      };
       return c;
     }
     const g = fakeGl(this); contexts.push(g); return g;
@@ -313,6 +321,30 @@ describe('the cabin', () => {
     summer.stop();
   });
 
+  it('catches lamplight on the glass and adds seal condensation only in winter', async () => {
+    const { CABINS, loadCabin } = await import('../site/js/train/cabins.js');
+    const picture = async (name) => Object.assign(new Image(), { src: `assets/train/${name}.webp` });
+    const sheen = (night) => drawn.filter((d) => d.name === 'sheen' && d.night === night);
+    for (const id of Object.keys(CABINS)) {
+      for (const winter of [true, false]) {
+        drawn.length = 0;
+        const switches = { wall: true, table: true };
+        const seat = await loadCabin(id, picture, false, switches, winter);
+        seat.dim(0);
+        seat.dim(1);
+        for (const night of [true, false]) {
+          // Top band is the cleaning marks, bottom band is the winter seal.
+          expect(sheen(night).map((d) => d.sy > 0), id).toEqual(winter ? [false, true] : [false]);
+        }
+        const lit = sheen(true)[0].alpha;
+        drawn.length = 0;
+        switches.wall = switches.table = false;
+        seat.step(Infinity);
+        expect(sheen(true)[0].alpha).toBeLessThan(lit);
+      }
+    }
+  });
+
   it('dims one layer of frost smoothly through dusk and dawn', async () => {
     const { loadCabin } = await import('../site/js/train/cabins.js');
     const picture = async (name) => Object.assign(new Image(), { src: `assets/train/${name}.webp` });
@@ -328,12 +360,12 @@ describe('the cabin', () => {
 
   it('can still show the view if the optional glass pictures fail', async () => {
     HTMLImageElement.prototype.decode = async function () {
-      if (/cabin-(glass|frost)/.test(this.src)) throw new Error('missing');
+      if (/cabin-(glass|frost|sheen)/.test(this.src)) throw new Error('missing');
     };
     const view = await engine.createTrain(host(), { route: 'norway', winter: true, light: 'night' });
     expect(view.cabin).toBe('oak');
     expect(view.el.querySelector('.trainwin__frost')).toBeNull();
-    expect(drawn.some((d) => d.name === 'glass')).toBe(false);
+    expect(drawn.some((d) => d.name === 'glass' || d.name === 'sheen')).toBe(false);
     view.stop();
   });
 

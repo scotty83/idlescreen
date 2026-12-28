@@ -1,0 +1,39 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { LAND, SPIRES, CARDS, HOUSES, WATER } from '../site/js/train/shaders.js';
+
+const engine = readFileSync('site/js/train/engine.js', 'utf8');
+
+describe('the mist on the fjord', () => {
+  it('is the same on the water as on the shore it runs up', () => {
+    for (const { vert, frag } of [LAND, SPIRES, CARDS, HOUSES, WATER]) {
+      expect([vert, frag].filter((s) => s.includes('float ribbon(float x, float d)'))).not.toHaveLength(0);
+    }
+    expect(WATER.frag).toMatch(/mix\(c, uHaze, [\d.]+ \* ribbon\(x, d\)\)/);
+    expect(LAND.frag).toMatch(/thick = max\(thick, [^;]* \* ribbon\(x, d\)\)/);
+  });
+
+  it('does not jump when its drift wraps: every read of it goes round whole tiles', () => {
+    const [ribbon] = WATER.frag.match(/float ribbon\([\s\S]*?\n\}/);
+    const turns = [...ribbon.matchAll(/vec2\(([\d.]+) \* s/g)].map((m) => Number(m[1]));
+    expect(turns.length).toBeGreaterThan(1);
+    for (const n of turns) expect(Number.isInteger(n)).toBe(true);
+  });
+
+  it('is thickest in a winter dawn, thinner by night and thinnest at noon', () => {
+    const [, winter, summer, day, night] = engine.match(/u\.uDawn, \(winter \? ([\d.]+) : ([\d.]+)\) \* \(([\d.]+) \* mood\.day \+ mood\.gold \+ ([\d.]+) \* mood\.night\)/).map(Number);
+    expect(winter).toBeGreaterThan(summer);
+    expect(day).toBeLessThan(night);
+    expect(night).toBeLessThan(1);
+  });
+});
+
+describe('the wood washed up on the shore', () => {
+  it('lies where it is as the train goes by: whole places to a tile', () => {
+    const [, places, round] = LAND.frag.match(/place = ([\d.]+) \* grainX, cell = mod\(floor\(place\), ([\d.]+)\)/).map(Number);
+    expect(Number.isInteger(places)).toBe(true);
+    expect(round).toBe(places);
+    const [, metres] = LAND.frag.match(/\(fract\(place\) - 0\.5\) \* ([\d.]+)/).map(Number);
+    expect(metres * places).toBeCloseTo(290, 6);
+  });
+});

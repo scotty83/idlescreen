@@ -5,6 +5,8 @@
 // in a wall that the camera never moves behind, so there is no rotation, and
 // the horizon sits where the plate's perspective wants it rather than mid-glass.
 
+import { HALF_SPAN } from './crossings.js';
+
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
@@ -54,12 +56,24 @@ vec3 oct(int i, vec2 p) {
 
 // Scarves of mist lying along the walls: how thick one is at a point. The land and
 // whatever stands on it ask alike, or dark trees would stand out of a pale wood.
+// `ribbon` is the thinner kind that lies on the fjord itself, in long torn strips
+// with clear water between. They narrow with distance as they are seen, not as they
+// lie. It runs on a little way up whatever stands in the water, so that the far
+// shore's foot is lost where the strip in front of it is thick.
 const MIST = `
-uniform float uMist;
+uniform float uMist, uDawn; // how far it has drifted; how much of it the hour brings
+float ribbon(float x, float d) {
+  float s = x / 36000.0 + uMist, row = log(d);
+  float pocket = textureLod(uNoise, vec2(2.0 * s, 0.07 * row), 0.0).x; // most of it gathers in a few places
+  float torn = textureLod(uNoise, vec2(6.0 * s + 0.004 * row, 0.075 * row), 0.0).x + 0.40 * textureLod(uNoise, vec2(15.0 * s, 0.21 * row), 0.0).x;
+  return uDawn * smoothstep(-0.02, 0.60, torn + 0.55 * pocket + 0.10) * smoothstep(330.0, 1100.0, d);
+}
 float scarf(float x, float d, float y, float broad) {
-  float bank = (y - 0.055 * d - 25.0 * broad) / (0.030 * d);
-  if (d < 700.0 || abs(bank) > 2.2) return 0.0;
-  return 0.34 * exp(-bank * bank) * smoothstep(-0.20, 0.40, textureLod(uNoise, vec2(x / 36000.0 + uMist, d / 90000.0), 0.0).x) * smoothstep(700.0, 1700.0, d);
+  if (d < 700.0 || y > 0.121 * d + 25.0 * broad) return 0.0;
+  float bank = (y - 0.055 * d - 25.0 * broad) / (0.030 * d), low = max(y, 0.0) / (0.016 * d), thick = 0.0;
+  if (abs(bank) < 2.2) thick = 0.34 * (0.45 + 0.75 * uDawn) * exp(-bank * bank) * smoothstep(-0.20, 0.40, textureLod(uNoise, vec2(x / 36000.0 + uMist, d / 90000.0), 0.0).x);
+  if (low < 3.0) thick = max(thick, 0.50 * exp(-low * low) * ribbon(x, d));
+  return thick * smoothstep(700.0, 1700.0, d);
 }`;
 
 // Low down and near by, trees cling to steeper ground: a small bare scar at the
@@ -81,12 +95,14 @@ vec4 open(vec2 p, float y, vec3 n, float steep, vec3 px, vec3 py) { // the last 
   float up = y + 7.0 * n.y + 8.0 * n.z - 1.7 - 8.0 * steep + (2.2 + 5.0 * steep) * (grown.a - 0.35);
   vec3 c = mix(vec3(0.23, 0.30, 0.14), vec3(0.40, 0.42, 0.23), clamp(0.5 + 0.9 * n.x + 0.8 * n.z + 0.9 * n.y, 0.0, 1.0)) * (0.25 + 2.6 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)));
   c = mix(c, vec3(dot(c, vec3(0.35, 0.45, 0.20))) * vec3(1.02, 0.95, 0.88), 0.7 * uSnow); // withered in winter, as in the woods
+  up -= 3.4 * uSnow; // what grows so low is under the snow, or was never there: it thins onto stones
   float out_ = 0.45 - 0.5 * (grown.a - 0.35);
   if (up < 1.0) {
     // Upright, or it streaks where the shore is steep, and its beds aslant, or they lie along the water like the grain of a plank.
     float s = p.x / 640.0 + uGrain.x, h = y + 0.05 * p.y + 9.0 * n.y + 5.0 * n.x; vec2 hx = vec2(px.x, px.z + 0.05 * px.y), hy = vec2(py.x, py.z + 0.05 * py.y);
     vec3 bare = textureGrad(uRock, vec2(14.0 * s + h / 60.0, 4.0 * s - h / 34.0), vec2(hx.x * 14.0 / 640.0 + hx.y / 60.0, hx.x * 4.0 / 640.0 - hx.y / 34.0), vec2(hy.x * 14.0 / 640.0 + hy.y / 60.0, hy.x * 4.0 / 640.0 - hy.y / 34.0)).rgb;
     bare *= 0.62 + 1.9 * dot(grown.rgb, vec3(0.35, 0.45, 0.20)); // and broken into stones
+    bare = mix(bare, vec3(dot(bare, vec3(0.35, 0.45, 0.20))) * vec3(0.72, 0.76, 0.81), 0.85 * uSnow); // cold and damp in winter
     c = mix(bare * vec3(0.76, 0.75, 0.70) * mix(0.45, 1.0, smoothstep(0.1, 1.0, y)), c, smoothstep(-0.35, 0.35, up + 2.0 * (0.36 - bare.g))); out_ = mix(bare.g, out_, smoothstep(0.0, 1.0, up)); // dark where it is wet, and grass in its clefts
   }
   return vec4(c, out_);
@@ -171,6 +187,7 @@ in vec2 vN; out vec4 o;
 uniform sampler2D uDay, uGold;
 uniform vec3 uMood; uniform float uSunUp; uniform vec4 uSkyAt; // drift, aspect scale, aurora clock, aurora strength
 uniform float uFalling, uVeil;
+uniform vec4 uMeteor;
 // One hanging curtain of the northern lights: a sharp folded hem, rays rising
 // from it, green below and violet where it thins out.
 vec3 curtain(float x, float s, float seed, float hem, float tall) {
@@ -216,6 +233,14 @@ void main() {
     vec3 n = mix(vec3(0.085, 0.15, 0.27), vec3(0.012, 0.027, 0.075), pow(up, 0.75));
     vec2 sp = vec2(x, s) * 95.0;
     n += (star(sp) + 0.6 * star(sp * 1.9 + 31.0)) * smoothstep(0.02, 0.16, s) * (1.0 - cloud * 0.9) * vec3(0.85, 0.92, 1.0);
+    if (uMeteor.w > 0.0) {
+      vec2 delta = uMeteor.xy - vec2(x, s);
+      vec2 path = normalize(vec2(0.18 * uMeteor.z, -0.079));
+      float back = dot(delta, path), width = length(delta - max(back, 0.0) * path);
+      float trail = exp(-max(back, 0.0) * 69.0 - width * 1900.0);
+      float head = exp(-length(delta) * 550.0);
+      n += vec3(0.76, 0.88, 1.0) * (head + trail) * uMeteor.w * (1.0 - cloud);
+    }
     n = mix(n, vec3(0.13, 0.19, 0.31), cloud * 0.55);
     vec2 mo = vec2(x + 0.31, s - 0.232);
     if (uSkyAt.w > 0.0) {
@@ -274,7 +299,12 @@ void main() {
     if (i == 3) { dr3 = dr; amp *= 1.0 + relief; }
     vec3 n = i == 0 ? vA.xyz : i == 1 ? vB.xyz : i == 2 ? vC.xyz : i == 3 ? n3 : i == 4 ? n4 : n5;
     float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : i < 4 ? 0.0004 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side);
-    r += amp * k * k; dr -= amp * 2.0 * k * 1.7 * n.x / side * n.yz; amp *= 0.36;
+    // Keep the small ridges sharp in silhouette. For lighting only,
+    // soften the sudden reversal of their normals across the crest,
+    // or a fold running straight at the window draws a vertical seam.
+    r += amp * k * k;
+    dr -= amp * 2.0 * k * 1.7 * n.x / (i >= 4 ? max(side, 0.035) : side) * n.yz;
+    amp *= 0.36;
   }
   vec3 t = vec3(y, vD.xy + vA.w * dr + vD.zw * (0.02 + 0.195 * r + vC.w));
   // Toward the viewer is -d. Far slopes are lit more softly: at full strength
@@ -344,11 +374,18 @@ void main() {
     vec4 shore = open(vP.xy, y, here, 1.0 - smoothstep(0.62, 0.95, flatness), vec3(px, hx), vec3(py, hy));
     float k = bank_ * (1.0 - forest); c = mix(c, shore.rgb * (1.0 - 0.45 * stand * smoothstep(-3.0, 0.2, up)), k); rough = mix(rough, shore.a, k); ledge -= 0.24 * k;
   }
+  // The waterline: a broken belt the waves and tide keep black, then stones they only
+  // splash. It is ragged by the metre, and where the ground is level it runs further in.
+  float reach = clamp(1.4 + 2.4 * n4.x + 3.0 * fine + 1.1 * g1 + 0.9 * g2, 0.5, 2.6), belt = 0.0;
+  if (y < 6.0) {
+    belt = 1.0 - smoothstep(-0.25, 0.25, y - 0.7 * reach + 2.6 * (rough - 0.42));
+    c *= mix(vec3(1.0), vec3(0.36, 0.38, 0.40) + 0.10 * uSnow, belt);
+  }
   // A little blue ice at the very edge of gently shelving winter coves.
   // Keep the broken rim on the bank, clear of wakes and moored boats.
   if (uSnow > 0.0 && y < 1.0) {
     float ice = smoothstep(0.83, 0.98, flatness) * smoothstep(0.08, 0.29, broad + 0.6 * n4.x);
-    c = mix(c, vec3(0.44, 0.60, 0.69) * (0.90 + 0.35 * grain), ice * (1.0 - smoothstep(0.10, 0.65, y + fine)));
+    c = mix(c, vec3(0.44, 0.60, 0.69) * (0.90 + 0.35 * grain), 0.6 * ice * (1.0 - smoothstep(0.10, 0.50, y + fine)));
   }
   // Bare ribs on the windward side, drifts on the lee. Break the
   // snow line with the same grain and rock that show through it.
@@ -378,7 +415,15 @@ void main() {
     vec3 drifts = vec3(0.68, 0.74, 0.84) * light;
     powder = mix(powder, mix(drifts, rock, 0.90 * cut), field);
   }
-  c = mix(c, powder, cover * uSnow * smoothstep(0.55, 1.05, y + 1.2 * g1 + 4.0 * fine + 2.0 * n4.x - 2.2 * (rough - 0.45)));
+  c = mix(c, powder, cover * uSnow * smoothstep(0.15, 0.75, (y - reach) / 1.7 + 1.1 * (0.45 - rough) + 0.5 * g2));
+  // Here and there a log the sea has left above it, bleached grey, none of them alike.
+  if (y > 0.5 && y < 4.5 && d < 650.0 && uMirror < 0.5) {
+    float place = 8.0 * grainX, cell = mod(floor(place), 8.0), kind = fract(sin(cell * 12.9898 + 1.7) * 43758.5453);
+    float along = (fract(place) - 0.5) * 36.25 + 14.0 * (kind - 0.5), half_ = 2.0 + 2.6 * kind;
+    float off = abs(y - 0.45 - 0.95 * reach - (kind - 0.84) * 0.7 * along), girth = 0.26 * (1.0 - 0.45 * smoothstep(-half_, half_, along));
+    float log_ = step(0.70, kind) * smoothstep(0.02, 0.10, vB.w + 0.5 * broad) * (1.0 - smoothstep(girth, girth + max(abs(hy), 0.08), off)) * (1.0 - smoothstep(half_ - 0.3, half_, abs(along)));
+    c = mix(c, vec3(0.36, 0.32, 0.28) * (0.60 + 0.9 * rough), 0.85 * log_);
+  }
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
@@ -462,7 +507,7 @@ void main() {
 
 export const WATER = {
   vert: GROUND.vert,
-  frag: `${HEAD}${NOISE}${AIR}
+  frag: `${HEAD}${NOISE}${AIR}${MIST}
 in vec3 vP; out vec4 o;
 uniform sampler2D uSeen; uniform vec2 uPixel; uniform vec4 uWave; uniform vec3 uWater; uniform vec3 uMood;
 uniform vec4 uLights; // strength, left, right, bottom of the refreshed reflection
@@ -510,7 +555,8 @@ void main() {
   float ps = (x / d + 0.40) * 5.5, pm = (x / d + 0.31) * 9.0;
   float path = exp(-ps * ps) * uMood.y + 0.6 * exp(-pm * pm) * uMood.z;
   c += uSun * glint * (0.04 + 0.75 * path);
-  o = vec4(mix(c, uHaze, 0.22 * smoothstep(180.0, 600.0, d) + 0.34 * smoothstep(600.0, 5000.0, d)), 1.0);
+  c = mix(c, uHaze, 0.22 * smoothstep(180.0, 600.0, d) + 0.34 * smoothstep(600.0, 5000.0, d));
+  o = vec4(d > 330.0 ? mix(c, uHaze, 0.50 * ribbon(x, d)) : c, 1.0);
 }`,
 };
 
@@ -628,11 +674,11 @@ void main() {
 
 // The buildings and the boats: flat faces wearing what was rendered on them, light and all.
 export const HOUSES = {
-  vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
+  vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}${MIST}
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
 uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, whether it is on our side
 uniform vec3 uRide; // facing, pitch and roll
-out vec3 vN; out vec2 vUv, vLean; out vec3 vP, vLocal; out float vOver, vCloud; // how far over the slope its bank is, and how that slope leans
+out vec3 vN; out vec2 vUv, vLean; out vec3 vP, vLocal; out float vOver, vCloud, vMist; // how far over the slope its bank is, and how that slope leans
 vec3 turned(vec3 v) { return vec3(uTurn.x * v.x - uTurn.y * v.z, v.y, uTurn.y * v.x + uTurn.x * v.z); }
 void main() {
   vec3 way = vec3(uRide.x, 1.0, 1.0), p = turned(aAt * way) * uHome.w;
@@ -645,12 +691,15 @@ void main() {
     vP.y = mix(vP.y, slope.x, out1);
     vOver = vP.y - slope.x; vLean = slope.yz * 0.187; // as softly as LAND lights it by the water
   }
+  // An island out in the fjord sits in the same mist as the bank.
+  vMist = vP.z < 700.0 ? 0.0 : scarf(vP.x, vP.z, vP.y, oct(3, vP.xz).x);
   gl_Position = place(vP.x, vP.y, vP.z);
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
-in vec3 vN; in vec2 vUv, vLean; in vec3 vP, vLocal; in float vOver, vCloud; out vec4 o;
+in vec3 vN; in vec2 vUv, vLean; in vec3 vP, vLocal; in float vOver, vCloud, vMist; out vec4 o;
 uniform sampler2D uArt, uGlow; uniform float uHard; uniform vec4 uTurn; uniform vec3 uWall;
 uniform vec3 uRooms; // light on each side, colour temperature
+uniform float uFlash; // the lighthouse lens turning toward the train
 uniform vec2 uFront; // centres of the front windows on houses with two rooms
 void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
@@ -669,7 +718,7 @@ void main() {
     t += vec3(0.17, 0.22, 0.23) * glass;
     // The red cap has no painted winter texture. Light its snow as
     // fresh snow, independently of the paint beneath it.
-    g = vec2(glass, smoothstep(0.45, 0.85, n.y));
+    g = vec2(glass * (0.56 + 0.44 * uFlash), smoothstep(0.45, 0.85, n.y));
   } else if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
     bool island = vUv.x < -1.5;
     float broad = oct(3, vP.xz).x, fine = oct(5, vP.xz).x, mid = oct(4, vP.xz).x;
@@ -689,7 +738,7 @@ void main() {
       vec2 pools = exp(-0.26 * dx * dx - 0.12 * (vLocal.z + 5.6) * (vLocal.z + 5.6));
       c += lamp * vec3(0.52, 0.41, 0.16) * dot(pools, uRooms.xy);
     }
-    o = vec4(air(c, vP.z, vP.y), island ? 1.0 : smoothstep(0.05, 0.6 + 1.2 * clamp(vUv.y, 0.0, 1.0), vOver)); // and it is lost in the slope
+    o = vec4(mix(air(c, vP.z, vP.y), uHaze, vMist), island ? 1.0 : smoothstep(0.05, 0.6 + 1.2 * clamp(vUv.y, 0.0, 1.0), vOver)); // and it is lost in the slope
     // On the water nothing blends it: there it thins out in grains, which the ripples hide.
     if (o.a < (uHard > 0.5 ? grain : 0.02)) discard;
     return;
@@ -702,7 +751,69 @@ void main() {
   c = air(c, vP.z, vP.y);
   float room = vLocal.x < 0.0 ? uRooms.x : uRooms.y;
   if (vLocal.y > 3.15) room = max(uRooms.x, uRooms.y); // upstairs, including central gables
-  o = vec4(mix(c, lamp, g.x * room), 1.0);
+  o = vec4(mix(mix(c, lamp, g.x * room), uHaze, vMist), 1.0);
+}`,
+};
+
+// The lantern and the narrow volume of damp air it lights, or four small
+// lamps on the road. Draw into the depth-tested view and its mirror alike.
+export const SIGNALS = {
+  vert: `${HEAD}${PLACE}
+uniform vec3 uAt;
+uniform vec4 uAxis; // direction along and out, brightness, flash (-1 for a car)
+uniform float uPx;
+out vec2 vOffset; flat out vec3 vLight; flat out int vKind;
+void main() {
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  vec3 p = uAt;
+  vec2 axis = uAxis.xy;
+  vOffset = q * 2.0 - 1.0;
+  if (uAxis.w < 0.0) {
+    vKind = 0;
+    float end = gl_InstanceID < 2 ? 1.0 : -1.0;
+    float side = (gl_InstanceID & 1) == 0 ? 0.77 : -0.77;
+    p.xz += axis * (end * 1.95) + vec2(-axis.y, axis.x) * side;
+    p.xy += vOffset * max(1.45, 5.0 * uPx * p.z);
+    float facing = -end * dot(axis, normalize(uAt.xz));
+    vLight = (end > 0.0 ? vec3(1.0, 0.96, 0.84) : vec3(0.80, 0.082, 0.032))
+      * smoothstep(-0.17, 0.71, facing);
+  } else if (gl_InstanceID == 0) {
+    vKind = 1;
+    p.z -= 1.6;
+    p.x *= p.z / uAt.z;
+    p.xy += vOffset * 8.0;
+    vLight = vec3(1.0, 0.85, 0.57) * (0.12 + 0.88 * uAxis.w);
+  } else {
+    vKind = 2;
+    float along = q.x * 112.0;
+    p.xz += axis * along;
+    vOffset.y *= 1.8 + 0.092 * along;
+    p.y += vOffset.y;
+    vOffset.x = q.x;
+    vLight = vec3(1.0, 0.89, 0.67) * (0.10 + 0.08 * uAxis.w);
+  }
+  vLight *= uAxis.z * exp(-uThick * uAt.z);
+  gl_Position = place(p.x, p.y, p.z);
+}`,
+  frag: `${HEAD}
+in vec2 vOffset; flat in vec3 vLight; flat in int vKind; out vec4 o;
+uniform sampler2D uNoise;
+uniform vec2 uGrain;
+uniform vec3 uAt;
+uniform vec4 uAxis;
+void main() {
+  float r = dot(vOffset, vOffset), light;
+  if (vKind == 0) light = exp(-36.0 * r) + 0.12 * exp(-5.0 * r);
+  else if (vKind == 1) light = 0.74 * exp(-35.0 * r) + 0.22 * exp(-5.0 * r);
+  else {
+    float spread = vOffset.y / (0.66 + 4.1 * vOffset.x);
+    // Fixed in the air as the beam passes through it.
+    vec2 mist = (uAt.xz + uAxis.xy * (112.0 * vOffset.x)) / 640.0 + vec2(uGrain.x, 0.0);
+    light = exp(-spread * spread) * (1.0 - smoothstep(0.0, 1.0, vOffset.x))
+      * (1.0 + 0.38 * textureLod(uNoise, mist, 0.0).x);
+  }
+  vec3 glow = vLight * light;
+  o = vec4(glow, vKind == 0 ? 0.48 * glow.r : 0.0);
 }`,
 };
 
@@ -923,6 +1034,92 @@ void main() {
   c *= mix(vec3(1.0), mix(vec3(0.93, 0.97, 1.07), vec3(1.05, 1.0, 0.92), near), uMood.y);
   float g = dot(c, vec3(0.3, 0.55, 0.15));
   c = mix(vec3(g), c, 1.0 + 0.10 * (uMood.x + uMood.y));
+  o = vec4(c, 1.0);
+}`,
+};
+
+// A single batch of boxes for the deck, ten tapered piers, two tunnel mouths and five
+// carriages. Draw the same geometry in the reflection. The mountains
+// themselves mask the cars as they enter the rock at either end.
+export const bridgeParts = (centre) => Math.abs(centre) < HALF_SPAN + 60 ? 18 : 13;
+export const BRIDGE = {
+  vert: `${HEAD}${PLACE}
+uniform vec4 uSpan; // midspan x, rail height, depth and direction of travel
+uniform vec2 uPortals;
+uniform vec2 uTrain; // position along the bridge, lamp level
+out vec3 vLocal; flat out int vPart; flat out float vFace;
+void main() {
+  int side = gl_VertexID / 6, id = gl_VertexID % 6;
+  vec2 uv = vec2(id == 1 || id == 4 || id == 5 ? 1.0 : -1.0, id == 2 || id == 3 || id == 5 ? 1.0 : -1.0);
+  vec3 q = vec3(uv, side % 2 == 0 ? -1.0 : 1.0);
+  if (side >= 4) q = q.xzy;
+  else if (side >= 2) q = q.zyx;
+  vFace = float(side);
+  vPart = gl_InstanceID;
+  vec3 p;
+  if (vPart == 0) {
+    p = vec3(q.x * ${HALF_SPAN}.0, (q.y - 1.0) * 1.55, q.z * 2.9);
+  } else if (vPart <= 10) {
+    float up = 0.5 + 0.5 * q.y;
+    float halfWidth = mix(2.1, 1.4, up);
+    p = vec3((float(vPart) - 5.5) * 48.0 + q.x * halfWidth, mix(0.0, uSpan.y - 3.0, up) - uSpan.y, 2.55 * q.z);
+  } else if (vPart < 13) {
+    // The concrete tunnel liners continue back into the mountain.
+    float sideOfValley = vPart == 11 ? -1.0 : 1.0;
+    float portal = vPart == 11 ? uPortals.x : uPortals.y;
+    p = vec3(portal + 16.0 * (q.x + sideOfValley), 1.0 + 6.2 * q.y, q.z * 4.1);
+  } else {
+    // Taper the cab windscreen at the head and tail.
+    float end = float(vPart - 15);
+    float cab = step(1.5, q.x * end);
+    float along = end * 24.0 + q.x * (11.82 - cab * (q.y + 1.0) * 1.25);
+    p = vec3(uTrain.x + uSpan.w * along, 2.2 + 2.2 * q.y, 1.54 * q.z);
+    p.x = clamp(p.x, uPortals.x - 12.0, uPortals.y + 12.0);
+  }
+  vLocal = p;
+  gl_Position = place(uSpan.x + p.x, uSpan.y + p.y, uSpan.z + p.z);
+}`,
+  frag: `${HEAD}${AIR}
+uniform vec4 uSpan; uniform vec2 uTrain, uPortals;
+in vec3 vLocal; flat in int vPart; flat in float vFace; out vec4 o;
+void main() {
+  float y = vLocal.y;
+  vec3 c = vec3(0.38, 0.37, 0.35);
+  vec3 lamp = vec3(0.0);
+  if (vPart == 0) {
+    c *= y > -0.45 ? 0.37 : y > -0.85 ? 1.45 : y > -2.7 ? 0.68 : 0.44;
+    if (y > -0.48) c = mix(c, vec3(0.80, 0.84, 0.90), uSnow);
+  } else if (vPart <= 10) {
+    c *= (0.63 + 0.37 * smoothstep(0.0, 6.0, uSpan.y + y)) * (1.0 - 0.5 * smoothstep(-8.0, -3.0, y));
+  } else if (vPart < 13) {
+    float arch = length(vec2(vLocal.z, max(0.0, y - 3.4)));
+    if (vFace > 1.5 && vFace < 3.5 && y > -0.1 && arch < 3.0) {
+      // The cars remain visible in the opening as they pass through.
+      discard;
+    }
+    c *= y > 6.75 ? 1.1 + uSnow : 0.81 + 0.10 * sin(vLocal.x * 2.3);
+  } else {
+    float car = float(vPart - 15);
+    float x = (vLocal.x - uTrain.x) * uSpan.w - car * 24.0;
+    float end = step(1.5, abs(car)) * step(8.1, x * sign(car));
+    float pane = 1.0 - smoothstep(0.59, 0.86, abs(y - 2.63));
+    float glass = (1.0 - smoothstep(0.63, 0.96, abs(mod(x, 2.25) - 1.125))) * (1.0 - smoothstep(8.5, 9.0, abs(x)));
+    c = y < 0.62 ? vec3(0.10, 0.12, 0.13) : y < 1.75 || end > 0.5 ? vec3(0.72, 0.12, 0.07) : vec3(0.81, 0.81, 0.76);
+    c = mix(c, vec3(0.08, 0.13, 0.17), pane);
+    c += vec3(0.14, 0.22, 0.27) * pane * glass * (1.0 - uTrain.y);
+    if (abs(x) > 9.25 && abs(x) < 10.7 && end < 0.5) c *= 0.58;
+    lamp = vec3(1.0, 0.79, 0.43) * (0.85 + 0.12 * sin(car + floor(x / 2.25))) * pane * glass;
+    if (end > 0.5 && (vFace > 1.5 || abs(x) > 10.1)) {
+      lamp = (car > 0.0 ? vec3(1.0, 0.98, 0.84) : vec3(1.0, 0.04, 0.015)) * (1.0 - smoothstep(0.25, 0.63, abs(y - 1.42)));
+    }
+  }
+  c *= (uAmb + uSun * 0.40) * (vFace == 0.0 ? 1.0 : vFace == 5.0 ? 1.18 : 0.54);
+  if (vPart >= 13) {
+    float inside = max(uPortals.x - vLocal.x, vLocal.x - uPortals.y);
+    float light = 1.0 - smoothstep(0.0, 7.0, inside);
+    c *= light; lamp *= light;
+  }
+  c = air(c, uSpan.z, uSpan.y + y) + lamp * uTrain.y * exp(-0.65 * uSpan.z * uThick);
   o = vec4(c, 1.0);
 }`,
 };
