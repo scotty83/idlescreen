@@ -8,6 +8,7 @@
 
 import { ATLAS } from './atlas.js';
 import { HOUSES } from './houses.js';
+import { BOATS } from './boats.js';
 import { BANK } from './homes.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 
@@ -96,6 +97,9 @@ export const armMiddle = (a, d) => a.x + 0.10 * d * Math.sin(d / 1100 + a.turn);
 export const armsNear = (x) => [-3, -2, -1, 0, 1, 2, 3].map((k) => arm(Math.floor(x / ARM) + k));
 // The line climbs along the mountainside to pass one, and the water opens out
 // below: how far above its usual height the train is.
+// Our own bank climbs with it by this much of the way: any more, and what grows there
+// would hide the boats below; none, and it would drop out of the window.
+export const KEEPS = 0.09;
 export const lift = (x) => 22 * (1 - armsNear(x).reduce((p, a) => p * (1 - a.rise / 22 * (1 - smooth(250, 1000, Math.abs(x - a.x)))), 1));
 
 // ---- the woods ----
@@ -406,7 +410,7 @@ function lanes(noise, sprites, winter) {
     // Islands, none of them past the end of its own stretch, where it could meet the next.
     { len: 760, reach: 270, fill(x0, r, put, i) {
       let x = x0 + r() * 460;
-      const d = 208 + r() * 8, home = Math.floor(x / HAMLET);
+      const d = 224 + r() * 8, home = Math.floor(x / HAMLET);
       if (settled(home)) x = (home + 1) * HAMLET + r() * 30;
       if (x > x0 + 695) return;
       const name = turns(NEAR_ISLES, i, 0x91b);
@@ -520,7 +524,7 @@ function lanes(noise, sprites, winter) {
       for (let i = 0; i < 5; i++) {
         const d = 16 + r() * 7, h = 1.6 + r() * 1.2, x = x0 + r() * 20;
         // Up with the bank where the line runs high, or they would sink below the sill.
-        put(r() < 0.6 ? 'nearsprig' : 'nearbush', x, d, 9 + 0.05 * lift(x) - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
+        put(r() < 0.6 ? 'nearsprig' : 'nearbush', x, d, 9 + KEEPS * lift(x) - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
       }
     } },
   ];
@@ -530,20 +534,21 @@ function lanes(noise, sprites, winter) {
 }
 
 const MAX_MOVERS = 64;
-// Boats by height, metres, and how they keep company: ships going our
+// Boats by height, metres, how much the water moves them, in radians, and how white
+// they leave it. Then how they keep company: ships going our
 // way, slowly enough to be passed, ones that meet us, and small craft going about their day. No boat
 // is in two of these lines, and each line takes turns, so none meets its double.
-const CRAFT = { ship: 15, ferry: 12, trawler: 10, sjark: 6.2, yacht: 13.5, rowboat: 1.9 };
+const CRAFT = { ship: [15.5, 0.003, 1], ferry: [12.5, 0.003, 1], trawler: [10.4, 0.012, 1], sjark: [6.4, 0.025, 0.8], yacht: [14, 0.014, 0.55], rowboat: [1.95, 0.03, 0.22] };
 const FLEET = {
   summer: [
-    { len: 1100, speed: 1.3, d: 199, crafts: ['ship', 'ferry'], seed: 11 },
-    { len: 900, speed: -2.6, d: 177, crafts: ['trawler', 'yacht'], seed: 23 },
-    { len: 430, speed: 0.7, d: 155, crafts: ['rowboat', 'sjark'], seed: 37 },
+    { len: 1100, speed: 1.3, d: 212, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 900, speed: -2.6, d: 190, crafts: ['trawler', 'yacht'], seed: 23 },
+    { len: 430, speed: 0.7, d: 168, crafts: ['rowboat', 'sjark'], seed: 37 },
   ],
   winter: [
-    { len: 1100, speed: 1.3, d: 199, crafts: ['ship', 'ferry'], seed: 11 },
-    { len: 900, speed: -2.6, d: 177, crafts: ['trawler'], seed: 23 },
-    { len: 640, speed: 0.7, d: 155, crafts: ['sjark'], seed: 37 },
+    { len: 1100, speed: 1.3, d: 212, crafts: ['ship', 'ferry'], seed: 11 },
+    { len: 900, speed: -2.6, d: 190, crafts: ['trawler'], seed: 23 },
+    { len: 640, speed: 0.7, d: 168, crafts: ['sjark'], seed: 37 },
   ],
 };
 const APART = 300; // metres between two of a line that has only one boat: wider than the view
@@ -775,24 +780,26 @@ export function createScenery(route, noise, winter = false, solid = []) {
   // one speed, so a line of them can be worked out from the clock alone, and
   // nothing has to be remembered. Written afresh every frame.
   const movers = new Float32Array(MAX_MOVERS * CARD_FLOATS);
-  view.movers = movers; view.moverCount = 0;
+  view.movers = movers; view.moverCount = 0; view.boats = [];
   function move(x, clock, gulls) {
     let n = 0;
+    view.boats.length = 0;
     const add = (...v) => { if (n < MAX_MOVERS) movers.set(v, n++ * CARD_FLOATS); };
     for (const { len, speed, d, crafts, seed: s } of winter ? FLEET.winter : FLEET.summer) {
       const half = d * HALF_FOV * 1.1 + 40, from = x - speed * clock;
       for (let i = Math.floor((from - half) / len); i <= Math.floor((from + half) / len); i++) {
         const r = rng((Math.imul(i, 0x9e3779b1) ^ s) >>> 0);
         if (r() < 0.2) continue;
-        const name = crafts[mod(i, crafts.length)], [u, v, w, th] = sprites[name], h = CRAFT[name], wide = h * w / th;
-        const at = i * len + r() * (len - (crafts.length > 1 ? 60 : APART)) + speed * clock - x, bob = 0.05 * Math.sin(clock * 1.1 + i * 2);
+        const name = crafts[mod(i, crafts.length)], [tall, rock, foam] = CRAFT[name], size = tall / BOATS.models[name].top, wide = 2 * BOATS.models[name].wide * size;
+        const at = i * len + r() * (len - (crafts.length > 1 ? 60 : APART)) + speed * clock - x;
         // Where the brow of a wood hides the water no funnel shows above it: she
         // fades as the ground comes up, and her wake with her.
         const under = Math.min(...[-0.5, 0, 0.5].map((k) => smooth(7.5, 9.6, woodHeight(noise, x + (at + k * wide) * 98 / d, 98))));
         if (under === 1) continue;
-        const right = speed > 0; // they are painted heading left
-        add(at - Math.sign(speed) * wide * 0.75, 0, d, 0.55 + Math.abs(speed) * 0.06, 0, 0, 0, 0, wide * 2.3, right ? 1 : -1, 4, under);
-        add(at, -0.18 + bob, d, h, right ? u + w : u, v, right ? -w : w, th, wide, 1, 0, under ? -1 - under : 0); // under -1 is no tint: how far she has faded
+        const way = speed > 0 ? -1 : 1, veer = (r() - 0.5) * 0.28; // they are modelled heading left, and none keeps quite to the line
+        view.boats.push({ name, x: at, y: 0.05 * Math.sin(clock * 1.1 + i * 2), d, size, wide, way, cos: Math.cos(veer), sin: Math.sin(veer), shows: 1 - under, pitch: 0.4 * rock * Math.sin(clock * 0.9 + i * 3), roll: rock * Math.sin(clock * 1.3 + i * 5) });
+        const front = BOATS.models[name].front * size;
+        add(at + way * wide * 1.05, 0.02, d, front * (4 + Math.abs(speed)), 0, 0, 0, 0, wide * 3, -way, 4, foam * (1 - under)); // so long and so broad, lying on the water
       }
     }
     if (gulls > 0.01) { // 0 to 1: how plainly they show

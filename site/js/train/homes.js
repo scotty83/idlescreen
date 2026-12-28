@@ -1,5 +1,6 @@
-// The buildings as triangles, unpacked from what houses.js holds.
+// The buildings and the boats as triangles, unpacked from what houses.js and boats.js hold.
 import { HOUSES } from './houses.js';
+import { BOATS } from './boats.js';
 
 export const HOME_FLOATS = 8; // position (out from the window is +z), normal, place on the sheet
 
@@ -24,10 +25,12 @@ function bank({ wide, front }) {
   return out;
 }
 
-// Every building of a season in one run of corners: `at`, and for each name
+// Every model of a kind in one run of corners: `at`, and for each name
 // where its triangles start, how many corners they have, and how many more its bank.
-export function raiseHomes(set) {
-  const { size: [w, h], models } = HOUSES[set], out = [], runs = {};
+export const raiseHomes = (set) => raise(HOUSES[set], bank);
+export const raiseBoats = () => raise(BOATS, () => []);
+function raise({ size: [w, h], models }, under) {
+  const out = [], runs = {};
   for (const [name, model] of Object.entries(models)) {
     const bytes = Uint8Array.from(atob(model.faces), (c) => c.charCodeAt(0)), n = new Int16Array(bytes.buffer), first = out.length / HOME_FLOATS;
     for (let i = 0; i < n.length;) {
@@ -39,7 +42,7 @@ export function raiseHomes(set) {
       i += 1 + ring.length * 5;
     }
     runs[name] = { first, count: out.length / HOME_FLOATS - first };
-    out.push(...bank(model));
+    out.push(...under(model));
     runs[name].bank = out.length / HOME_FLOATS - first - runs[name].count;
   }
   return { at: new Float32Array(out), runs };

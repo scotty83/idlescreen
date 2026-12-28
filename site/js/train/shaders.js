@@ -554,16 +554,18 @@ void main() {
 }`,
 };
 
-// The buildings: flat faces wearing what was rendered on them, light and all.
+// The buildings and the boats: flat faces wearing what was rendered on them, light and all.
 export const HOUSES = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
 uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, whether it is on our side
+uniform vec4 uRide; // a boat: 1, or -1 to head the other way; how much of her shows; her pitch and roll
 out vec3 vN; out vec2 vUv, vLean; out vec3 vP; out float vUp, vOver, vCloud; // how far over the slope its bank is, and how that slope leans
 vec3 turned(vec3 v) { return vec3(uTurn.x * v.x - uTurn.y * v.z, v.y, uTurn.y * v.x + uTurn.x * v.z); }
 void main() {
-  vec3 p = turned(aAt) * uHome.w;
-  vN = turned(aNormal); vUv = aUv; vUp = aAt.y;
+  vec3 way = vec3(uRide.x, 1.0, 1.0), p = turned(aAt * way) * uHome.w;
+  p += vec3(-uRide.z * p.y, uRide.z * p.x + uRide.w * p.z, -uRide.w * p.y);
+  vN = turned(aNormal * way); vUv = aUv; vUp = aAt.y;
   vP = uHome.xyz + p; // out from the window is away from the viewer
   vOver = 0.0; vLean = vec2(0.0); vCloud = oct(9, uHome.xz).x;
   if (aUv.x < 0.0) {
@@ -575,9 +577,11 @@ void main() {
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
 in vec3 vN; in vec2 vUv, vLean; in vec3 vP; in float vUp, vOver, vCloud; out vec4 o;
-uniform sampler2D uArt, uGlow; uniform float uLit, uHard; uniform vec4 uTurn; uniform vec3 uWall;
+uniform sampler2D uArt, uGlow; uniform float uLit, uHard; uniform vec4 uTurn, uRide; uniform vec3 uWall;
 void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
+  float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058))));
+  if (uHard > 0.5 && uRide.y <= grain) discard; // fading behind a wood
   vec3 t = texture(uArt, vUv).rgb; vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
   vec3 n = vec3(vN.xy, -vN.z);
   if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
@@ -590,7 +594,7 @@ void main() {
     c *= mix(mix(0.62, 0.80, uSnow), 1.0, smoothstep(-0.10, -0.01, vUv.y)); // dim against the walls
     o = vec4(air(c, vP.z, vP.y), smoothstep(0.05, 0.6 + 1.2 * clamp(vUv.y, 0.0, 1.0), vOver)); // and it is lost in the slope
     // On the water nothing blends it: there it thins out in grains, which the ripples hide.
-    if (o.a < (uHard > 0.5 ? fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058)))) : 0.02)) discard;
+    if (o.a < (uHard > 0.5 ? grain : 0.02)) discard;
     return;
   }
   vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vUp));
@@ -598,11 +602,11 @@ void main() {
   vec3 white = uTurn.w < 0.5 ? snowy(t, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
   c = mix(c, white, g.y * uSnow);
   c = air(c, vP.z, vP.y);
-  o = vec4(mix(c, vec3(1.0, 0.78, 0.42), g.x * uLit), 1.0);
+  o = vec4(mix(c, vec3(1.0, 0.78, 0.42), g.x * uLit), uRide.y);
 }`,
 };
 
-// Trees and boats: painted cards standing square to the window.
+// Islands and the like: painted cards standing square to the window.
 export const CARDS = {
   vert: `${HEAD}${NOISE}${MIST}${PLACE}
 layout(location=0) in vec2 aCorner;
@@ -622,6 +626,9 @@ void main() {
     vec2 off = (aCorner - 0.5) * vec2(aMore.x, aAt.w);
     gl_Position = place(x, aAt.y + dot(off, aCut.xy) + uRaise, aAt.z + off.y);
     gl_Position.z -= 0.35;
+  } else if (aMore.z == 4.0) { // a wake, flat on the water
+    gl_Position = place(x, aAt.y, aAt.z + (aCorner.y - 0.5) * aAt.w); gl_Position.z -= 0.5;
+    if (uMirror > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   } else gl_Position = place(x, y, aAt.z);
   if (own * uMirror > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`,
@@ -632,9 +639,13 @@ uniform sampler2D uArt, uGlow; uniform float uLit;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
   if (vW.z > 3.5) { // the water a boat leaves white
-    float along = vM.z > 0.0 ? 1.0 - vW.x : vW.x; // 0 at the bow
-    float a = 0.60 * smoothstep(0.0, 0.10, along) * (1.0 - smoothstep(0.25, 1.0, along)) * (1.0 - smoothstep(0.1, 1.0, vW.y));
-    a *= 1.0 - vHue;
+    float along = vM.z > 0.0 ? 1.0 - vW.x : vW.x, across = abs(vW.y - 0.5) * 2.0; // 0 at the bow
+    // Two crests spreading from the bow, and the churned water she leaves astern.
+    float arm = 0.10 + 0.86 * along, soft = 0.05 + 0.10 * along;
+    float a = 0.42 * exp(-pow((across - arm) / soft, 2.0)) * (1.0 - smoothstep(0.15, 0.95, along));
+    a += 0.55 * (1.0 - smoothstep(0.10, 0.24 + 0.16 * along, across)) * smoothstep(0.26, 0.34, along) * (1.0 - smoothstep(0.36, 0.95, along));
+    a *= smoothstep(0.0, 0.06, along);
+    a *= vHue;
     o = vec4(min(uAmb + uSun * 0.5, 1.0) * a, a);
     return;
   }
@@ -656,10 +667,9 @@ void main() {
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
   vec4 t = textureGrad(uArt, vUv, gx * 0.76, gy * 0.76);
   if (t.a < 0.01) discard;
-  float gone = max(0.0, -1.0 - vHue), hue = gone > 0.0 ? 0.0 : vHue; // below -1: a boat fading behind a wood
-  float foot = hue == 0.0 ? 1.0 - gone : smoothstep(0.0, 0.05, vM.w); // the ground laps at it; a hull stays sharp
+  float foot = smoothstep(0.0, 0.05, vM.w); // the ground laps at it
   vec3 c = t.rgb / t.a * uCard * vM.z * (0.72 + 0.28 * smoothstep(0.0, 0.16, vM.w));
-  c *= 1.0 + vec3(0.11, 0.05, -0.05) * hue * (1.0 - uSnow);
+  c *= 1.0 + vec3(0.11, 0.05, -0.05) * vHue * (1.0 - uSnow);
   vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
   c = mix(c, snowy(t.rgb / t.a, vec3(0.0, 1.0, 0.05), clouds(vCloud)), g.y * uSnow);
   c = mix(air(c, vM.x, vM.y), uHaze, vMist);

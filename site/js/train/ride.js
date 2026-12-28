@@ -5,6 +5,7 @@
 // The push belongs to the place, not the moment, so what stands farther along
 // the carriage feels it a little later.
 
+export const SPEED = 7.4; // metres a second
 const TAU = 2 * Math.PI;
 const WAVES = [[4.3, 0.42, 0], [6.9, 0.5, 1.7], [10.7, 0.5, 3.1], [17.3, 0.45, 5.2], [31, 0.5, 2.4]]; // metres long, how strong, where it starts
 const POINTS = 270; // metres of line that hold one set of points

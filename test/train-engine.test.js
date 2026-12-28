@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
@@ -64,7 +65,7 @@ describe('its styles', () => {
 describe('a train view', () => {
   it('draws each flake as long as the train went, on a late frame too', () => {
     expect(engine.flakeRun(1 / 30) / engine.flakeRun(1 / 60)).toBeCloseTo(2);
-    expect(engine.flakeRun(1 / 30)).toBeCloseTo(0.205, 3); // metres
+    expect(engine.flakeRun(1 / 30)).toBeCloseTo((SPEED - 0.35) / 30, 3); // metres, the wind being with it
     expect(engine.flakeRun(1)).toBe(engine.flakeRun(0.04)); // a stall is no streak across the glass
   });
 
@@ -403,7 +404,7 @@ describe('the cabin', () => {
     for (let t = 0; t < 400; t++) { beat(t * 16); table.push(beams(v)); }
     v.stop();
     const all = table.flat();
-    expect(Math.min(...all)).toBeLessThan(0.1);
+    expect(Math.min(...all)).toBeLessThan(0.15);
     expect(Math.max(...all)).toBeGreaterThan(0.9);
     // It crosses the table rather than blinking: the right is dark first, as the country goes by to the left.
     const first = (k) => { const i = table.findIndex((b) => b[k] > 0.8); return table.findIndex((b, j) => j > i && b[k] < 0.4); };

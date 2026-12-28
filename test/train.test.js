@@ -8,17 +8,18 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
-import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
+import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
 import { HOUSES } from '../site/js/train/houses.js';
-import { raiseHomes, HOME_FLOATS } from '../site/js/train/homes.js';
+import { BOATS } from '../site/js/train/boats.js';
+import { raiseHomes, raiseBoats, HOME_FLOATS } from '../site/js/train/homes.js';
 import { CABINS, nextCabin } from '../site/js/train/cabins.js';
 import { SPIRES } from '../site/js/train/shaders.js';
-import { FARTHEST, ride, rough, spring } from '../site/js/train/ride.js';
+import { SPEED, FARTHEST, ride, rough, spring } from '../site/js/train/ride.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
 import { initScreensaver, setMode, shownSource } from '../site/js/screensaver.js';
 
@@ -133,13 +134,13 @@ describe('the scenery', () => {
   it('keeps its boats on the water and lets them travel without a jump', () => {
     const noise = buildNoise();
     for (const winter of [false, true]) {
-      const s = createScenery('norway', noise, winter), at = (x, clock) => { s.move(x, clock, true); return Array.from({ length: s.view.moverCount }, (_, i) => [...s.view.movers.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS)]); };
+      const s = createScenery('norway', noise, winter), at = (x, clock) => { s.move(x, clock, true); return [...s.view.boats]; };
       for (let t = 0; t < 4000; t += 7) {
-        const x = 5e5 + t * 6.5, now = at(x, 9e4 + t), next = at(x, 9e4 + t + 0.02);
-        expect(now.length).toBeLessThan(64);
-        for (const m of now.filter((c) => c[10] === 0)) {
-          expect(landHeight(noise, x + m[0], m[2])).toBeLessThan(0);
-          if (Math.abs(m[0]) < 100) expect(next.some((c) => c[10] === 0 && Math.abs(c[0] - m[0]) < 0.2 && c[2] === m[2])).toBe(true);
+        const x = 5e5 + t * SPEED, now = at(x, 9e4 + t), next = at(x, 9e4 + t + 0.02);
+        expect(s.view.moverCount).toBeLessThan(64);
+        for (const m of now) {
+          for (const k of [-0.5, 0, 0.5]) expect(landHeight(noise, x + m.x + k * m.wide, m.d + 8)).toBeLessThan(0);
+          if (Math.abs(m.x) < 100) expect(next.some((c) => c.name === m.name && Math.abs(c.x - m.x) < 0.2 && c.d === m.d)).toBe(true);
         }
       }
     }
@@ -337,8 +338,8 @@ describe('what comes by', () => {
       expect(share).toBeGreaterThan(0.18); expect(share).toBeLessThan(0.55);
     }
     const grand = there.filter((a) => a.wide > 330);
-    for (let i = 1; i < grand.length; i++) expect((grand[i].x - grand[i - 1].x) / 6.5 / 60).toBeLessThan(45);
-    const apart = there.slice(1).map((a, i) => (a.x - there[i].x) / 6.5 / 60).sort((a, b) => a - b); // minutes
+    for (let i = 1; i < grand.length; i++) expect((grand[i].x - grand[i - 1].x) / SPEED / 60).toBeLessThan(45);
+    const apart = there.slice(1).map((a, i) => (a.x - there[i].x) / SPEED / 60).sort((a, b) => a - b); // minutes
     expect(apart[Math.floor(apart.length * 0.9)] - apart[Math.floor(apart.length * 0.1)]).toBeGreaterThan(4);
     expect(apart.at(-1)).toBeLessThan(14);
   });
@@ -675,7 +676,7 @@ describe('the hamlets', () => {
     expect(seen.filter((h) => !h.bank).length).toBeGreaterThan(80);
     // The ground turns some hamlets away, and still there is a house by the shore every twenty minutes.
     const along = seen.map((h) => h.x).filter((x) => x < 225000).sort((a, b) => a - b);
-    for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1], `after ${along[i - 1]}`).toBeLessThan(20 * 60 * 6.5);
+    for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1], `after ${along[i - 1]}`).toBeLessThan(20 * 60 * SPEED);
   }, 30000);
 
   it('stand with the shore behind them and to either side, those on the water', () => {
@@ -843,17 +844,68 @@ describe('the boats', () => {
     const s = createScenery('norway', buildNoise(), winter);
     let most = 0;
     for (let clock = 0; clock < 40000; clock += 5) {
-      s.move(clock * 6.5, clock, 0);
-      const boats = [];
-      for (let i = 0; i < s.view.moverCount; i++) {
-        const c = s.view.movers.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
-        // In the glass at all, whichever way it is heading.
-        if (c[10] === 0 && Math.abs(c[0]) < c[2] * 0.53 + c[8] / 2) boats.push(`${Math.min(c[4], c[4] + c[6]).toFixed(4)},${c[5].toFixed(4)}`);
-      }
+      s.move(clock * SPEED, clock, 0);
+      const boats = s.view.boats.filter((b) => Math.abs(b.x) < b.d * 0.53 + b.wide / 2).map((b) => b.name); // in the glass at all
       expect(new Set(boats).size).toBe(boats.length);
       most = Math.max(most, boats.length);
     }
     expect(most).toBeGreaterThan(1); // there was company to compare
+  });
+
+  // Where the line climbs, our own bank climbs a little with it, and the water sinks
+  // away below: what grows on the bank must not come up over the boats.
+  it('float clear above what grows along the line, however high it runs', () => {
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', buildNoise(), winter), met = new Set();
+      let high = 0, low = 1;
+      for (let clock = 0; clock < 40000; clock += 20) {
+        const x = 20000 + clock * SPEED, up = lift(x), above = 9 + up, bank = 9.4 + KEEPS * up; // the eye over the water, and over our bank (engine.js)
+        s.update(x); s.move(x, clock, 0);
+        let grass = -1;
+        for (let i = 0; i < s.view.stripCount; i++) { const [, , d, y, h] = s.view.strips.subarray(i * STRIP_FLOATS, (i + 1) * STRIP_FLOATS); grass = Math.max(grass, (y + 0.75 * h - bank) / d); }
+        for (const b of s.view.boats) {
+          expect(-above / (b.d - BOATS.models[b.name].front * b.size), `${b.name} at ${Math.round(x)}`).toBeGreaterThan(grass);
+          met.add(b.name); high = Math.max(high, up);
+          low = Math.min(low, grass + 0.262); // the sill, from the eye
+        }
+      }
+      expect(met.size).toBe(winter ? 4 : 6); expect(high).toBeGreaterThan(21);
+      expect(low).toBeGreaterThan(0.03); // and yet it never drops out of the window
+    }
+  }, 30000);
+
+  it('keep out of one another, and off the islands', () => {
+    const s = createScenery('norway', buildNoise(), false), reach = (b) => (BOATS.models[b.name].front * b.cos + BOATS.models[b.name].wide * Math.abs(b.sin)) * b.size;
+    let pairs = 0;
+    for (let clock = 0; clock < 40000; clock += 5) {
+      s.move(clock * SPEED, clock, 0);
+      const { boats } = s.view;
+      for (const a of boats) {
+        expect(a.d + reach(a), a.name).toBeLessThan(224); // the nearest an island stands
+        for (const b of boats) if (a.d < b.d) { pairs++; expect(b.d - a.d - reach(a) - reach(b), `${a.name} and ${b.name}`).toBeGreaterThan(5); }
+      }
+    }
+    expect(pairs).toBeGreaterThan(1000);
+  });
+
+  it('have faces that stand the right way out, on their own sheet, and float at the water line', () => {
+    const { at, runs } = raiseBoats();
+    expect(at.every(Number.isFinite)).toBe(true);
+    for (const n of ['boats', 'boats-lit']) expect(existsSync(`site/assets/train/${n}.webp`)).toBe(true);
+    for (const [name, { first, count, bank }] of Object.entries(runs)) {
+      const { top, wide } = BOATS.models[name];
+      let toward = 0, low = 9;
+      expect(count % 3).toBe(0); expect(bank).toBe(0);
+      for (let i = first; i < first + count; i++) {
+        const [x, y, , , , out, u, v] = at.subarray(i * HOME_FLOATS, (i + 1) * HOME_FLOATS);
+        expect(Math.abs(x)).toBeLessThan(wide + 0.02); expect(y).toBeLessThan(top + 0.02);
+        expect(Math.min(u, v)).toBeGreaterThanOrEqual(0); expect(Math.max(u, v)).toBeLessThanOrEqual(1);
+        if (out < -0.5) toward++;
+        low = Math.min(low, y);
+      }
+      expect(toward, name).toBeGreaterThan(count / 6);
+      expect(low, name).toBeLessThan(-0.15); // her bottom goes under, or a swell would show beneath her
+    }
   });
 });
 
@@ -1040,14 +1092,11 @@ describe('the ships', () => {
       for (let clock = 0; clock < 900; clock += 15) {
         const x = m.x - m.half - 80 + (2 * m.half + 160) * clock / 900;
         s.move(x, clock, 0);
-        for (let i = 0; i < s.view.moverCount; i++) {
-          const [at, y, d, h] = s.view.movers.slice(i * CARD_FLOATS, i * CARD_FLOATS + 4), [wide, , kind, hue] = s.view.movers.slice(i * CARD_FLOATS + 8);
-          if (kind !== 0) continue;
-          expect(h).toBeGreaterThan(1.5);
-          expect(Math.abs(y + 0.18)).toBeLessThan(0.06); // she fades where she floats, never sinks
+        for (const { x: at, y, d, wide, shows } of s.view.boats) {
+          expect(Math.abs(y)).toBeLessThan(0.06); // she fades where she floats, never sinks
           const brow = Math.min(...[-0.5, 0, 0.5].map((o) => woodHeight(noise, x + (at + o * wide) * 98 / d, 98)));
           expect(brow).toBeLessThan(9.6);
-          if (brow > 7.6) { fading++; expect(hue).toBeLessThan(-1); } else if (brow < 7.5) expect(hue).toBe(0);
+          if (brow > 7.6) { fading++; expect(shows).toBeLessThan(1); } else if (brow < 7.5) expect(shows).toBe(1);
         }
       }
     }
@@ -1059,12 +1108,11 @@ describe('the ships', () => {
       const s = createScenery('norway', buildNoise(), winter), since = new Map();
       let longest = 0;
       for (let clock = 0; clock < 6000; clock += 1) {
-        s.move(clock * 6.5, clock, 0);
+        s.move(clock * SPEED, clock, 0);
         const now = new Set();
-        for (let i = 0; i < s.view.moverCount; i++) {
-          const c = s.view.movers.slice(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
-          if (c[10] !== 0 || Math.abs(c[0]) > c[2] * 0.53 + c[8] / 2) continue;
-          const who = `${c[4].toFixed(4)},${c[5].toFixed(4)}`;
+        for (const b of s.view.boats) {
+          if (Math.abs(b.x) > b.d * 0.53 + b.wide / 2) continue;
+          const who = b.name;
           now.add(who);
           since.set(who, (since.get(who) ?? 0) + 1);
           longest = Math.max(longest, since.get(who));
@@ -1139,7 +1187,7 @@ describe('the snow setting', () => {
 describe('the ride', () => {
   it('rocks gently for hours, with a jolt now and then, and never wildly', () => {
     const body = spring(0.95, 0.24), seen = [];
-    for (let t = 0; t < 3600; t += 1 / 30) seen.push(Math.abs(body(1 / 30, rough(300000 + t * 6.5))));
+    for (let t = 0; t < 3600; t += 1 / 30) seen.push(Math.abs(body(1 / 30, rough(300000 + t * SPEED))));
     seen.sort((a, b) => a - b);
     expect(seen[seen.length >> 1]).toBeGreaterThan(0.2);
     expect(seen[Math.floor(seen.length * 0.95)]).toBeLessThan(1.6);
@@ -1148,7 +1196,7 @@ describe('the ride', () => {
   });
 
   it('swings alike at any frame rate, comes to rest, and stands still when no time goes by', () => {
-    const run = (dt) => { const s = spring(1.25, 0.07); let at; for (let t = 0; t < 4 - 1e-9; t += dt) at = s(dt, rough(1000 + t * 6.5)); return at; };
+    const run = (dt) => { const s = spring(1.25, 0.07); let at; for (let t = 0; t < 4 - 1e-9; t += dt) at = s(dt, rough(1000 + t * SPEED)); return at; };
     expect(run(1 / 30)).toBeCloseTo(run(1 / 60), 0.7);
     const s = spring(1.25, 0.07);
     for (let i = 0; i < 60; i++) s(1 / 60, 1);
@@ -1159,7 +1207,7 @@ describe('the ride', () => {
 
   it('moves the room a moment after the carriage, not just as the carriage does, and never past the room to spare', () => {
     const rides = ride(), seen = [];
-    for (let t = 0; t < 7200; t += 1 / 30) seen.push(rides(1 / 30, 300000 + t * 6.5, true));
+    for (let t = 0; t < 7200; t += 1 / 30) seen.push(rides(1 / 30, 300000 + t * SPEED, true));
     for (const [k, i] of [['across', 0], ['down', 1]]) {
       const far = seen.reduce((most, p) => Math.max(most, Math.abs(p[k])), 0);
       expect(far, k).toBeLessThan(FARTHEST[i]); // short of where it would be held
@@ -1181,10 +1229,10 @@ describe('the ride', () => {
 
   it('comes to rest when it may not rock, and never stirs without having rocked', () => {
     const rides = ride(), calm = ride();
-    for (let t = 0; t < 60; t += 1 / 60) rides(1 / 60, 1000 + t * 6.5, true);
-    let at; for (let t = 60; t < 80; t += 1 / 60) at = rides(1 / 60, 1000 + t * 6.5, false);
+    for (let t = 0; t < 60; t += 1 / 60) rides(1 / 60, 1000 + t * SPEED, true);
+    let at; for (let t = 60; t < 80; t += 1 / 60) at = rides(1 / 60, 1000 + t * SPEED, false);
     for (const [k, v] of Object.entries(at)) expect(Math.abs(v), k).toBeLessThan(1e-6);
-    for (let t = 0; t < 5; t += 1 / 60) at = calm(1 / 60, 1000 + t * 6.5, false);
+    for (let t = 0; t < 5; t += 1 / 60) at = calm(1 / 60, 1000 + t * SPEED, false);
     for (const [k, v] of Object.entries(at)) expect(Math.abs(v), k).toBe(0);
   });
 });

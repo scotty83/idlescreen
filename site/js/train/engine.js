@@ -13,16 +13,15 @@
 import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, landHeight } from './scenery.js';
-import { FARTHEST, ride } from './ride.js';
+import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, KEEPS, landHeight } from './scenery.js';
+import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, snowLies, lookFor } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
-import { raiseHomes, HOME_FLOATS } from './homes.js';
+import { raiseHomes, raiseBoats, HOME_FLOATS } from './homes.js';
 import * as S from './shaders.js';
 
-const SPEED = 6.5; // metres a second. Faster, and the near bank strobes.
 // Of the time between frames, how long the shutter is open. A board's browser
 // drops a few frames every eight seconds (its clock and the panel's differ a
 // little), and a longer smear on the frame after each gap hides the step.
@@ -41,7 +40,7 @@ const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen 
 const FLAKES = [[9, 1.7], [14, 1.7], [21, 1.9], [31, 2.3], [46, 3.0], [70, 4.2]];
 const MOON = [-0.31, 0.232], MOON_SIZE = 0.012; // where the sky hangs it (shaders.js): across and up, a metre off
 const LAND_FROM = 170, LAND_TO = 9500, ROWS_OUT = 240;
-const SINK = 0.8, WIND = -0.35; // metres a second
+const SINK = 0.92, WIND = -0.35; // metres a second
 // How far a flake goes by in a frame: all of it, whatever the shutter does, and
 // no more, or every flake would flash long whenever a frame came late.
 export const flakeRun = (dt) => (SPEED + WIND) * Math.min(dt, 0.04);
@@ -212,11 +211,11 @@ function createRenderer(gl, route, noise, art, winter) {
     foliage: imageTexture(gl, art.foliage), canopy: imageTexture(gl, art.canopy, { repeat: true, both: true }),
     rock: imageTexture(gl, art.rock, { repeat: true, both: true }),
     berry: imageTexture(gl, art.berry, { repeat: true, both: true }), heath: imageTexture(gl, art.heath, { repeat: true, both: true }),
-    walls: imageTexture(gl, art.walls), panes: imageTexture(gl, art.panes),
+    walls: imageTexture(gl, art.walls), panes: imageTexture(gl, art.panes), hulls: imageTexture(gl, art.hulls), ports: imageTexture(gl, art.ports),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const [t, most] of [...[tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes].map((t) => [t, 4]), ...(winter ? [] : [[tex.berry, 2], [tex.heath, 2]])]) {
+  if (aniso) for (const [t, most] of [...[tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes, tex.hulls].map((t) => [t, 4]), ...(winter ? [] : [[tex.berry, 2], [tex.heath, 2]])]) {
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, most);
   }
@@ -268,9 +267,9 @@ function createRenderer(gl, route, noise, art, winter) {
     for (const i of [4, 5]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   }) }]));
   for (const k of FOREST) trees[`near-${k}`] = trees[k];
-  const homes = raiseHomes(winter ? `${route}-winter` : route);
-  homes.vao = vao(() => {
-    buffer(homes.at);
+  const homes = raiseHomes(winter ? `${route}-winter` : route), fleet = raiseBoats();
+  for (const built of [homes, fleet]) built.vao = vao(() => {
+    buffer(built.at);
     [[3, 0], [3, 3], [2, 6]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, HOME_FLOATS * 4, from * 4); });
   });
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
@@ -452,7 +451,7 @@ function createRenderer(gl, route, noise, art, winter) {
     armsNear(x).forEach((a, i) => arms.set([a.x - x, a.wide, a.long, a.turn], i * 4));
     // Our own bank climbs with the train, but not quite as far, so that it falls
     // away enough to show the boats below.
-    const up = lift(x), above = eye + up, bank = eye + 0.4 + 0.05 * up;
+    const up = lift(x), above = eye + up, bank = eye + 0.4 + KEEPS * up;
     const shift = scenery.view.base - x;
     // Travel reaches the shaders only as a position within a repeating tile,
     // worked out here in double precision, so week two is as sharp as minute one.
@@ -514,19 +513,25 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
     const houses = (mirror) => {
-      if (!scenery.view.homes.length) return;
+      if (!scenery.view.homes.length && !scenery.view.boats.length) return;
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       const u = use(prog.houses, mirror);
       unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
       unit(3, tex.berry); gl.uniform1i(u.uBerry, 3); unit(4, tex.rock); gl.uniform1i(u.uRock, 4);
       gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uHard, smoothed ? 0 : 1); gl.uniform3fv(u.uWall, look.wall);
       if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-      gl.bindVertexArray(homes.vao);
+      gl.bindVertexArray(homes.vao); gl.uniform4f(u.uRide, 1, 1, 0, 0);
       for (const h of scenery.view.homes) {
         if (mirror && h.own) continue;
         gl.uniform1f(u.uEye, (h.own ? bank : above) + sway);
         gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, h.own ? 1 : 0);
         gl.drawArrays(gl.TRIANGLES, homes.runs[h.name].first, homes.runs[h.name].count + (h.bank ? homes.runs[h.name].bank : 0));
+      }
+      // And the boats, which are built the same way.
+      unit(1, tex.hulls); unit(2, tex.ports); gl.bindVertexArray(fleet.vao); gl.uniform1f(u.uEye, above + sway);
+      for (const b of scenery.view.boats) {
+        gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform4f(u.uRide, b.way, b.shows, b.pitch, b.roll);
+        gl.drawArrays(gl.TRIANGLES, fleet.runs[b.name].first, fleet.runs[b.name].count);
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
@@ -559,7 +564,7 @@ function createRenderer(gl, route, noise, art, winter) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.raw); gl.viewport(0, 0, seen.w, seen.h);
       // Only as much as the water can show: from the near bank up to the far shore.
       const row = (slope) => Math.round((slope * aim[1] - aim[2] + 1) / 2 * seen.h);
-      const low = Math.max(0, row(-0.21));
+      const low = Math.max(0, row((2.2 - bank) / 40 - 0.03)); // where our bank breaks off (`ground`)
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
       wipe(); wood(true); houses(true); backdrop(true); sky(true); standing(true);
@@ -816,7 +821,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, hulls: 'boats', ports: 'boats-lit', grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
     const [first, ...pictures] = await Promise.all([
       loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on),
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
