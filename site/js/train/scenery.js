@@ -213,8 +213,12 @@ export function landHeight(noise, x, d, ridges = 6) {
   const a = Math.min((d - 320 - 150 * n(6) - 60 * n(2)) * (1 + 1.5 * by), ARM_STEEP * e);
   const low = clamp(a * 0.15, -8, 48) - clamp(a * 0.15 - 20, 0, 28) ** 2 / 56;
   if (a < 40) return low;
-  let ridge = 0;
-  for (let i = 0, amp = 0.5; i < ridges; i++, amp *= 0.36) ridge += amp * Math.max(0, 1 - 1.7 * Math.hypot(n(i), BLUNT[i])) ** 2;
+  const relief = 0.85 * smooth(1200, 2800, d);
+  let ridge = -0.016 * relief;
+  for (let i = 0, amp = 0.5; i < ridges; i++, amp *= 0.36) {
+    if (i === 3) amp *= 1 + relief;
+    ridge += amp * Math.max(0, 1 - 1.7 * Math.hypot(n(i), BLUNT[i])) ** 2;
+  }
   const open = clamp(0.78 + 1.75 * n(7), 0.10, 1.5), valley = open + (Math.max(open, 1) - open) * by;
   const t = clamp((a - 40) / 1660, 0, 1), even = t * t * (3 - 2 * t), rise = even + 0.4 * by * (1 - (1 - t) ** 3 - even);
   const h = low + rise * Math.min(d, 6500) * (0.02 + 0.195 * ridge + ARM_TALL * by) * valley, over = h / d - 0.175;
@@ -228,6 +232,15 @@ export function landHeight(noise, x, d, ridges = 6) {
 // The buildings of a Norwegian hamlet (their sizes are with their shapes, in
 // houses.js), and those that belong on the water.
 const HOMES = HOUSES.norway.models, AFLOAT = ['boathouse', 'rorbuer', 'sauna', 'wharf'];
+// Houses with separate rooms either side of the front door. Centres of
+// their windows and, where present, a chimney along the ridge in model metres.
+const ROOMS = {
+  whitehouse: [-4.3, 4.3, -3.2], yellowhouse: [-3.5, 3.5, 2.8],
+  redhouse: [-3.35, 2.5, -1.6], ochrehouse: [-2.95, 4.1, -0.8],
+  greenhouse: [-3.3, 3.3, 2.6], bluecabin: [-3.2, 3.3, -2.4],
+  greybarn: [-4.6, 4.6], redbarn: [-5.4, 4.5],
+};
+
 // Who stands in hamlet `i`: nobody twice, and nobody the stretches on either side
 // have. Every one has a red house, as they do. The even ones have just the one,
 // which leaves some for the odd ones between them. A church is a rare sight.
@@ -587,7 +600,7 @@ const COVER = 0.45; // the most of the view one 30 m stretch's trees may fill, a
 const WOOD_COLS = 48; // 5 m each
 const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
 
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
 const GIRTH = { nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
@@ -630,7 +643,20 @@ export function createScenery(route, noise, winter = false, solid = []) {
         const { top, wide, front } = HOMES[name], face = d - Math.min(front, 4.4) * h;
         if (own) list.push({ x: x + wide * 0.3, d: face, y: woodHeight(noise, x, face), h: wide * 1.5, u: (woodHeight(noise, x + 2, face) - woodHeight(noise, x, face)) / 2, v: (woodHeight(noise, x, face + 2) - woodHeight(noise, x, face)) / 2, w: 0, th: 0, wide: wide * 2.7, shade: 1, kind: 7, hue: 0 });
         else if (grounded) list.push({ x: x + wide * h * 0.12, d: face - 0.5, y: y - 1.1, h: 2, u: 0, v: 0, w: 0, th: 0, wide: wide * h * 2.7, shade: 1, kind: 2, hue: 0 });
-        list.push({ x, d, y, h: top * h, wide: 2 * wide * h, home: { name, x, y, d, size: h, cos: Math.cos(flip), sin: Math.sin(flip), shade, own: !!own, bank: grounded && !own } });
+        // Never draw from the lane's generator here: changing a light
+        // must not move the next building or change the reflected view.
+        const r = chance(Math.floor(x * 10), 0xb37), rooms = ROOMS[name];
+        const dark = r(), brightness = 0.80 + 0.20 * r();
+        const left = rooms && dark < 0.15 ? 0 : brightness;
+        const right = !rooms ? left : dark > 0.85 ? 0 : 0.80 + 0.20 * r();
+        const lights = { left, right, tint: r(), dusk: 0.07 + 0.49 * r(), rooms };
+        const cos = Math.cos(flip), sin = Math.sin(flip);
+        if (winter && rooms?.[2] != null && !own && r() < 0.36) {
+          const chimney = rooms[2] * h;
+          list.push({ x: x + cos * chimney, d: d + sin * chimney, y: y + top * h, h: 8 * h, wide: 10 * h,
+            u: 0, v: 0, w: 0, th: 0, shade: 1, kind: 1, hue: r() });
+        }
+        list.push({ x, d, y, h: top * h, wide: 2 * wide * h, home: { name, x, y, d, size: h, cos, sin, shade, own: !!own, bank: grounded && !own, lights } });
         return;
       }
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;

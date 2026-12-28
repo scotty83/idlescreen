@@ -562,6 +562,7 @@ describe('the cabin', () => {
   });
 
   it('is touched by what passes outside: tree shadows by day, the northern lights by night', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(63 / 600); // a bright spell of the aurora
     const pieces = (v) => [...v.el.querySelectorAll('.trainwin__cabin--cast')];
     for (const light of ['real', 'night']) {
       // Noon by the board's own sun, in the middle of a wood.
@@ -580,6 +581,7 @@ describe('the cabin', () => {
   });
 
   it('lies in moonlight that a passing tree crosses, and only by night', async () => {
+    const weather = vi.spyOn(Math, 'random').mockReturnValue(63 / 600); // clear sky for the birches
     const beams = (v) => [...v.el.querySelectorAll('.trainwin__cabin--moon')].map((c) => (c.style.visibility === 'visible' ? Number(c.style.opacity) : 0));
     const v = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'night', from: 15888 }); // three birches by the line
     const table = [];
@@ -601,6 +603,13 @@ describe('the cabin', () => {
       expect(beams(held).some((b) => b > 0.5), `at ${from}`).toBe(lit);
       held.stop();
     }
+    weather.mockReturnValue(9 / 600); // same view, high cloud across the moon
+    const cloudy = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'night', from: 15888 });
+    const dim = Math.max(...beams(cloudy));
+    expect(dim).toBeGreaterThan(0);
+    expect(dim).toBeLessThan(0.5);
+    cloudy.stop();
+    weather.mockReturnValue(63 / 600);
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const midday = { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 };
     // So does one on the move that night comes to there.

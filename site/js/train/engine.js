@@ -15,7 +15,7 @@ import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, KEEPS, landHeight } from './scenery.js';
 import { SPEED, FARTHEST, ride } from './ride.js';
-import { moodNow, moodName, lampsDue, snowLies, lookFor } from './light.js';
+import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
@@ -362,9 +362,9 @@ function createRenderer(gl, route, noise, art, winter) {
     const d = LAND_FROM * (LAND_TO / LAND_FROM) ** (row / (ROWS_OUT - 1));
     return (landHeight(noise, x + MOON[0] * d, d) - above) / d;
   };
-  function moonlight(x, above, bank, shift, mood, fall, passed) {
+  function moonlight(x, above, bank, shift, mood, fall, passed, veil) {
     const lit = Array(MOON_COLUMNS).fill(0);
-    const much = Math.max(0, mood.night * 2 - 1) * (1 - 0.8 * fall);
+    const much = Math.max(0, mood.night * 2 - 1) * (1 - 0.8 * fall) * (1 - 0.55 * veil);
     // How much of it a mountain leaves: a few rows of the land a frame, all of
     // them within half a second, or at once as the moon comes out
     // and in a view that stands still.
@@ -409,8 +409,14 @@ function createRenderer(gl, route, noise, art, winter) {
   function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip } = { lift: 0, tip: 0 }) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
-    const lights = mood.night * (1 - fall); // the lights overhead catch the snow a little
-    look.amb[1] += 0.045 * lights; look.amb[2] += 0.02 * lights;
+    const aurora = auroraAt(clock);
+    // A veil of high cloud moves over the disc. Sample the same field at
+    // its centre for the light falling through the window and on the fjord.
+    const drift = frac(clock / 370);
+    const veil = mood.night ? Math.min(1, Math.max(0, 2.5 * sampleNoise(noise, drift, 0.31) + 0.14)) : 0;
+    const lights = mood.night * (1 - fall) * aurora; // the lights overhead catch the snow a little
+    look.amb[1] += 0.058 * lights; look.amb[2] += 0.024 * lights;
+    if (veil) for (let i = 0; i < 3; i++) look.sun[i] *= 1 - 0.25 * veil * mood.night;
     if (winter) look.water = look.water.map((v) => v * 0.8);
     const fresh = scenery.update(x);
     if (fresh) {
@@ -501,17 +507,22 @@ function createRenderer(gl, route, noise, art, winter) {
       const u = use(prog.houses, mirror);
       unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
       unit(3, tex.berry); gl.uniform1i(u.uBerry, 3); unit(4, tex.rock); gl.uniform1i(u.uRock, 4);
-      gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uHard, smoothed ? 0 : 1); gl.uniform3fv(u.uWall, look.wall);
+      gl.uniform1f(u.uHard, smoothed ? 0 : 1); gl.uniform3fv(u.uWall, look.wall);
       if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       gl.bindVertexArray(homes.vao); gl.uniform4f(u.uRide, 1, 1, 0, 0);
       for (const h of scenery.view.homes) {
         if (mirror && h.own) continue;
         gl.uniform1f(u.uEye, (h.own ? bank : above) + sway);
         gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, h.own ? 1 : 0);
+        const { left, right, tint, dusk, rooms } = h.lights;
+        const on = plain((look.lit - dusk) / 0.24);
+        gl.uniform3f(u.uRooms, left * on, right * on, tint);
+        if (h.bank) gl.uniform2f(u.uFront, rooms ? rooms[0] : 0, rooms ? rooms[1] : 0);
         gl.drawArrays(gl.TRIANGLES, homes.runs[h.name].first, homes.runs[h.name].count + (h.bank ? homes.runs[h.name].bank : 0));
       }
       // And the boats, which are built the same way.
       unit(1, tex.hulls); unit(2, tex.ports); gl.bindVertexArray(fleet.vao); gl.uniform1f(u.uEye, above + sway);
+      gl.uniform3f(u.uRooms, look.lit, look.lit, 0.5);
       for (const b of scenery.view.boats) {
         gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform4f(u.uRide, b.way, b.shows, b.pitch, b.roll);
         gl.drawArrays(gl.TRIANGLES, fleet.runs[b.name].first, fleet.runs[b.name].count);
@@ -523,7 +534,8 @@ function createRenderer(gl, route, noise, art, winter) {
       const u = use(prog.sky, mirror);
       unit(1, tex.day); unit(2, tex.gold);
       gl.uniform1i(u.uDay, 1); gl.uniform1i(u.uGold, 2);
-      gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 900), 1);
+      gl.uniform4f(u.uSkyAt, frac(x / 90000 + clock / 5200), 1.06 / (0.42 * 2048 / 768), frac(clock / 900), aurora);
+      gl.uniform1f(u.uVeil, drift);
       gl.uniform1f(u.uSunUp, 0.135);
       gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LESS);
@@ -537,7 +549,7 @@ function createRenderer(gl, route, noise, art, winter) {
       }
       const u = use(prog.cards, mirror);
       unit(1, tex.atlas); unit(2, tex.glow);
-      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uRaise, above - bank);
+      gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uSmoke, frac(clock / 16)); gl.uniform1f(u.uRaise, above - bank);
       drawRun(cards, CARD_FLOATS, 3, 0, scenery.view.cardCount);
       gl.uniform1f(u.uShift, 0); // these are placed from the train itself
       drawRun(movers, CARD_FLOATS, 3, 0, scenery.view.moverCount);
@@ -639,18 +651,18 @@ function createRenderer(gl, route, noise, art, winter) {
       });
     }
     gl.bindVertexArray(null);
-    return { ...cast(shift, clock, mood, fall), moon: moonlight(x, above, bank, shift, mood, fall, passed) };
+    return { ...cast(shift, clock, mood, fall, aurora), moon: moonlight(x, above, bank, shift, mood, fall, passed, veil) };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow
   // of whatever tree is passing, at golden hour the sun between them, by night
   // the northern lights. One look at a time, each gone before the next comes.
-  function cast(shift, clock, mood, fall) {
+  function cast(shift, clock, mood, fall, aurora) {
     const look = mood.night >= 0.5 ? 'night' : mood.gold >= 0.5 ? 'gold' : 'day';
     const much = Math.max(0, mood[look] * 2 - 1) * (1 - 0.8 * fall);
     if (look === 'night') {
       const slow = (phase) => 0.5 + 0.3 * Math.sin(clock * 0.31 + phase) + 0.2 * Math.sin(clock * 0.83 + phase * 2.3);
-      return { look, sides: [slow(0), slow(1.9)].map((v) => much * (0.005 + 0.035 * v)) };
+      return { look, sides: [slow(0), slow(1.9)].map((v) => much * aurora * (0.005 + 0.035 * v)) };
     }
     const shade = [0, 0], { stands, runs } = scenery.view;
     for (const { name, from, count } of runs) {

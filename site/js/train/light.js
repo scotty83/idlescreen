@@ -87,3 +87,10 @@ export function lookFor(route, mood) {
     dir: dir.map((v) => v / len), lit: Math.min(1, mood.night + mood.gold * 0.35),
   };
 }
+
+// Long quiet intervals between displays, with smaller surges within one.
+// The same strength lights the sky, snow and carriage.
+export function auroraAt(clock) {
+  const wave = Math.sin(clock / 47) + 0.55 * Math.sin(clock / 19);
+  return 0.12 + 1.12 * ease(-1.35, 0.45, wave);
+}

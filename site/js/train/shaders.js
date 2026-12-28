@@ -128,9 +128,12 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float knee = clamp(raw - 20.0, 0.0, 28.0); // eases to level: a hard stop shows as a crease
   float low = clamp(raw, -8.0, 48.0) - knee * knee / 56.0;
   vec2 dlow = raw > -8.0 ? 0.15 * da * (1.0 - knee / 28.0) : vec2(0.0);
-  float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0), dr3 = vec2(0.0);
+  // Lift the smaller ridges beyond the inhabited shore. Remove their
+  // average rise so the extra relief leaves the same room for sky.
+  float relief = 0.85 * smoothstep(1200.0, 2800.0, p.y);
+  float r = -0.016 * relief, amp = 0.5; vec2 dr = vec2(0.0), dr3 = vec2(0.0);
   for (int i = 0; i < 6; i++) {
-    if (i == 3) dr3 = dr;
+    if (i == 3) { dr3 = dr; amp *= 1.0 + relief; }
     vec3 n = i == 2 ? b : oct(i, p);
     if (i < 3) gOct[i] = n;
     float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : i < 4 ? 0.0004 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side); // the great ridges are blunt: a sharp one turns from snow to rock in a line
@@ -167,7 +170,7 @@ void main() { vN = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : 
 in vec2 vN; out vec4 o;
 uniform sampler2D uDay, uGold;
 uniform vec3 uMood; uniform float uSunUp; uniform vec4 uSkyAt; // drift, aspect scale, aurora clock, aurora strength
-uniform float uFalling;
+uniform float uFalling, uVeil;
 // One hanging curtain of the northern lights: a sharp folded hem, rays rising
 // from it, green below and violet where it thins out.
 vec3 curtain(float x, float s, float seed, float hem, float tall) {
@@ -215,11 +218,22 @@ void main() {
     n += (star(sp) + 0.6 * star(sp * 1.9 + 31.0)) * smoothstep(0.02, 0.16, s) * (1.0 - cloud * 0.9) * vec3(0.85, 0.92, 1.0);
     n = mix(n, vec3(0.13, 0.19, 0.31), cloud * 0.55);
     vec2 mo = vec2(x + 0.31, s - 0.232);
-    n += vec3(0.30, 0.38, 0.52) * exp(-length(mo) * 15.0) * 0.6;
-    n = mix(n, vec3(0.93, 0.95, 0.90), 1.0 - smoothstep(0.0112, 0.0125, length(mo)));
     if (uSkyAt.w > 0.0) {
       vec3 lights = curtain(x, s, 0.0, 0.130, 0.17) + 0.80 * curtain(x, s, 0.29, 0.165, 0.15) + 0.50 * curtain(x, s, 0.57, 0.095, 0.12);
       n += (lights * 0.90 + vec3(0.015, 0.065, 0.045)) * uSkyAt.w * (1.0 - 0.6 * cloud);
+    }
+    // The halo widens through cirrus. Keep the maria fixed to the moon,
+    // even as the window rocks and the veil crosses its face.
+    float radius = length(mo);
+    if (radius < 0.30) {
+      float veil = clamp(2.5 * textureLod(uNoise, vec2(uVeil, 0.31) + mo * vec2(0.13, 0.48), 0.0).r + 0.14, 0.0, 1.0);
+      float halo = exp(-radius * 18.0) * (1.0 - smoothstep(0.16, 0.30, radius));
+      n += vec3(0.30, 0.38, 0.52) * halo * (0.52 + 0.62 * veil);
+      if (radius < 0.0125) {
+        float mare = textureLod(uNoise, mo * 2.8 + 0.27, 0.0).r + 0.48 * textureLod(uNoise, mo * 8.0, 0.0).r;
+        vec3 disc = vec3(1.0, 0.985, 0.91) * (1.0 - 0.20 * smoothstep(-0.07, 0.32, mare) - 0.10 * smoothstep(0.008, 0.0125, radius));
+        n = mix(n, disc, (1.0 - 0.60 * veil) * (1.0 - smoothstep(0.0112, 0.0125, radius)));
+      }
     }
     c += n * uMood.z;
   }
@@ -252,9 +266,10 @@ void main() {
   float y = vP.z, d = vP.y;
   if (y < 0.0 && uMirror > 0.5) discard; // seen from above, the water itself hides it, and cuts it cleaner
   vec3 n3 = oct(3, vP.xy), n4 = oct(4, vP.xy), n5 = oct(5, vP.xy);
-  float r = 0.0, amp = 0.5; vec2 dr = vec2(0.0), dr3 = vec2(0.0);
+  float relief = 0.85 * smoothstep(1200.0, 2800.0, d);
+  float r = -0.016 * relief, amp = 0.5; vec2 dr = vec2(0.0), dr3 = vec2(0.0);
   for (int i = 0; i < 6; i++) { // as in terrain()
-    if (i == 3) dr3 = dr;
+    if (i == 3) { dr3 = dr; amp *= 1.0 + relief; }
     vec3 n = i == 0 ? vA.xyz : i == 1 ? vB.xyz : i == 2 ? vC.xyz : i == 3 ? n3 : i == 4 ? n4 : n5;
     float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : i < 4 ? 0.0004 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side);
     r += amp * k * k; dr -= amp * 2.0 * k * 1.7 * n.x / side * n.yz; amp *= 0.36;
@@ -324,18 +339,30 @@ void main() {
     vec4 shore = open(vP.xy, y, here, 1.0 - smoothstep(0.62, 0.95, flatness), vec3(px, hx), vec3(py, hy));
     float k = bank_ * (1.0 - forest); c = mix(c, shore.rgb * (1.0 - 0.45 * stand * smoothstep(-3.0, 0.2, up)), k); rough = mix(rough, shore.a, k); ledge -= 0.24 * k;
   }
-  float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.62, 0.80, flatness + 0.30 * fine + 0.12 * broad);
+  // A little blue ice at the very edge of gently shelving winter coves.
+  // Keep the broken rim on the bank, clear of wakes and moored boats.
+  if (uSnow > 0.0 && y < 1.0) {
+    float ice = smoothstep(0.83, 0.98, flatness) * smoothstep(0.08, 0.29, broad + 0.6 * n4.x);
+    c = mix(c, vec3(0.44, 0.60, 0.69) * (0.90 + 0.35 * grain), ice * (1.0 - smoothstep(0.10, 0.65, y + fine)));
+  }
+  // Bare ribs on the windward side, drifts on the lee. Break the
+  // snow line with the same grain and rock that show through it.
+  float alpine = smoothstep(180.0, 390.0, y) * (1.0 - stand);
+  float drift = alpine * (0.12 * n.x + 0.15 * n4.x + 0.15 * g1 + 0.11 * g2 - 0.055);
+  float snow = smoothstep(360.0, 620.0, y + 330.0 * broad + 170.0 * fine) * smoothstep(0.62, 0.80, flatness + drift + 0.30 * fine + 0.12 * broad);
   snow = smoothstep(0.30, 0.70, snow + 0.85 * (rough - 0.45));
   c = mix(c, vec3(0.74, 0.79, 0.87), snow * 0.94);
   // Winter: open ground white, the forest dark under a broken cover.
-  float cover = smoothstep(0.56, 0.68, flatness + 0.10 * fine + ledge * (rough - 0.45));
+  float cover = smoothstep(0.56, 0.68, flatness + drift + 0.10 * fine + ledge * (rough - 0.45));
   cover *= 1.0 - 0.75 * among * (1.0 - stand) * smoothstep(0.0, 6.0, up); // in a gap in the forest it is in their shade, and lies in scraps
   cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), stand * forest);
   c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine + 0.10 * g1), cover * uSnow * smoothstep(0.55, 1.05, y + 1.2 * g1 + 4.0 * fine + 2.0 * n4.x - 2.2 * (rough - 0.45)));
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
+  c *= 1.0 + alpine * (0.38 * (lit - 0.68) + 0.24 * (rough - 0.45) + 0.14 * g1);
   c = air(c, d, y);
+  c = mix(c, uHaze, 0.17 * alpine * smoothstep(2400.0, 6300.0, d));
   o = vec4(mix(c, uHaze, scarf(vP.x, d, y, n3.x)), 1.0);
 }`,
 };
@@ -423,15 +450,15 @@ void main() {
   // Two sets of ripples crossing, plus wide calm and ruffled lanes.
   float a = texture(uNoise, vec2(p.x / 260.0, p.y / 96.0) + uWave.xy).x;
   float b = texture(uNoise, vec2(p.x / 700.0, p.y / 210.0) + uWave.zw).x;
-  float lane = smoothstep(-0.12, 0.30, oct(6, p * vec2(1.0, 2.2)).x);
+  float lane = smoothstep(-0.16, 0.28, oct(6, p * vec2(1.0, 2.2)).x);
   float near = 1.0 - smoothstep(60.0, 420.0, d);
-  float amp = mix(0.0035, 0.012, lane) * (0.45 + 0.9 * near);
+  float amp = mix(0.0010, 0.012, lane) * (0.45 + 0.9 * near);
   vec2 uv = gl_FragCoord.xy * uPixel;
   // Always toward the viewer: a sample taken past the waterline finds no
   // reflection there, only sky, and shows as a bright thread along the shore.
   uv += vec2(0.28 * (a - b), -abs(a + 0.7 * b)) * amp - vec2(0.0, 3.0 * uPixel.y);
   vec3 seen = texture(uSeen, uv).rgb;
-  seen = mix(seen, texture(uSeen, uv - vec2(0.0, 0.004 + 0.008 * lane)).rgb, 0.42);
+  seen = mix(seen, texture(uSeen, uv - vec2(0.0, 0.0012 + 0.011 * lane)).rgb, 0.42);
   float graze = clamp(uEye / d, 0.0, 1.0);
   float mirror = mix(0.90, 0.58, smoothstep(0.02, 0.17, graze)) - 0.10 * lane;
   vec3 c = mix(uWater, seen * 0.95, mirror);
@@ -440,16 +467,20 @@ void main() {
   // below the horizon: the reflection above it isn't drawn on this frame.
   if (uLights.x > 0.0 && d > 55.0) {
     float top = 0.5 - 0.5 * uProj.z;
-    float shimmer = clamp(0.55 + 1.9 * a - 0.8 * b, 0.08, 1.0);
-    float across = clamp(uv.x + (a - b) * 0.002, uLights.y, uLights.z);
-    float reach = 0.041 + 0.013 * lane;
+    // Warp the spacing with the moving wave faces so a tiny porthole
+    // does not repeat at regular intervals. Distant paths are slimmer.
+    float ripple = a - 0.7 * b;
+    float shimmer = clamp(0.61 + 1.55 * ripple, 0.10, 1.0);
+    float across = clamp(uv.x + ripple * (0.0006 + 0.0016 * near), uLights.y, uLights.z);
+    float reach = (0.036 + 0.027 * lane) * (1.0 + 0.32 * b);
     float trail = 0.0;
     for (int i = 0; i < 10; ++i) {
       float t = (float(i) + 0.5) / 10.0;
-      float y = clamp(uv.y + a * 0.004 + t * reach, uLights.w, top);
+      float y = clamp(uv.y + ripple * 0.005 + t * reach, uLights.w, top);
       vec3 light = textureLod(uSeen, vec2(across, y), 0.0).rgb;
       float amber = min(light.r - light.b, 1.8 * (light.g - light.b));
-      trail += max(0.0, amber - 0.035) * (1.0 - t);
+      // Toward the tail only the brightest windows still show.
+      trail += max(0.0, amber - 0.026 - 0.12 * t * t) * (1.0 - 0.82 * t);
     }
     c += vec3(1.0, 0.73, 0.36) * min(0.55, trail * 0.88) * shimmer * uLights.x;
   }
@@ -579,12 +610,12 @@ export const HOUSES = {
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
 uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, whether it is on our side
 uniform vec4 uRide; // a boat: 1, or -1 to head the other way; how much of her shows; her pitch and roll
-out vec3 vN; out vec2 vUv, vLean; out vec3 vP; out float vUp, vOver, vCloud; // how far over the slope its bank is, and how that slope leans
+out vec3 vN; out vec2 vUv, vLean; out vec3 vP, vLocal; out float vOver, vCloud; // how far over the slope its bank is, and how that slope leans
 vec3 turned(vec3 v) { return vec3(uTurn.x * v.x - uTurn.y * v.z, v.y, uTurn.y * v.x + uTurn.x * v.z); }
 void main() {
   vec3 way = vec3(uRide.x, 1.0, 1.0), p = turned(aAt * way) * uHome.w;
   p += vec3(-uRide.z * p.y, uRide.z * p.x + uRide.w * p.z, -uRide.w * p.y);
-  vN = turned(aNormal * way); vUv = aUv; vUp = aAt.y;
+  vN = turned(aNormal * way); vUv = aUv; vLocal = aAt;
   vP = uHome.xyz + p; // out from the window is away from the viewer
   vOver = 0.0; vLean = vec2(0.0); vCloud = oct(9, uHome.xz).x;
   if (aUv.x < 0.0) {
@@ -595,14 +626,17 @@ void main() {
   gl_Position = place(vP.x, vP.y, vP.z);
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
-in vec3 vN; in vec2 vUv, vLean; in vec3 vP; in float vUp, vOver, vCloud; out vec4 o;
-uniform sampler2D uArt, uGlow; uniform float uLit, uHard; uniform vec4 uTurn, uRide; uniform vec3 uWall;
+in vec3 vN; in vec2 vUv, vLean; in vec3 vP, vLocal; in float vOver, vCloud; out vec4 o;
+uniform sampler2D uArt, uGlow; uniform float uHard; uniform vec4 uTurn, uRide; uniform vec3 uWall;
+uniform vec3 uRooms; // light on each side, colour temperature
+uniform vec2 uFront; // centres of the front windows on houses with two rooms
 void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
   float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058))));
   if (uHard > 0.5 && uRide.y <= grain) discard; // fading behind a wood
   vec3 t = texture(uArt, vUv).rgb; vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
   vec3 n = vec3(vN.xy, -vN.z);
+  vec3 lamp = mix(vec3(1.0, 0.67, 0.28), vec3(1.0, 0.89, 0.56), uRooms.z);
   if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
     float broad = oct(3, vP.xz).x, fine = oct(5, vP.xz).x, mid = oct(4, vP.xz).x;
     vec3 n3 = vec3(broad, mid, fine); vec4 shore = open(vP.xz, vP.y, n3, 0.0, dFdx(vP.xzy), dFdy(vP.xzy)); vec3 c = shore.rgb * mix(1.0, 0.55, smoothstep(-3.0, 0.2, wild(vP.y, n3)) * smoothstep(0.3, 1.0, vUv.y)); // a lawn, though it be in a forest
@@ -611,17 +645,26 @@ void main() {
     float shade = clouds(oct(9, vP.xz).x);
     c *= uAmb * (0.72 + 0.28 * n.y) + uSun * (0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir))) * shade * 0.80;
     c *= mix(mix(0.62, 0.80, uSnow), 1.0, smoothstep(-0.10, -0.01, vUv.y)); // dim against the walls
+    // Light falls on the snow in front of the same rooms that are lit.
+    // Local coordinates keep it on the bank as the house turns away.
+    if (uSnow > 0.0 && uFront.x < 0.0) {
+      vec2 dx = vLocal.x - uFront;
+      vec2 pools = exp(-0.26 * dx * dx - 0.12 * (vLocal.z + 5.6) * (vLocal.z + 5.6));
+      c += lamp * vec3(0.54, 0.36, 0.20) * dot(pools, uRooms.xy);
+    }
     o = vec4(air(c, vP.z, vP.y), smoothstep(0.05, 0.6 + 1.2 * clamp(vUv.y, 0.0, 1.0), vOver)); // and it is lost in the slope
     // On the water nothing blends it: there it thins out in grains, which the ripples hide.
     if (o.a < (uHard > 0.5 ? grain : 0.02)) discard;
     return;
   }
-  vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vUp));
+  vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vLocal.y));
   // In our own woods the snow is a little bluer, as on their floor (WOODS).
   vec3 white = uTurn.w < 0.5 ? snowy(t, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
   c = mix(c, white, g.y * uSnow);
   c = air(c, vP.z, vP.y);
-  o = vec4(mix(c, vec3(1.0, 0.78, 0.42), g.x * uLit), uRide.y);
+  float room = vLocal.x < 0.0 ? uRooms.x : uRooms.y;
+  if (vLocal.y > 3.15) room = max(uRooms.x, uRooms.y); // upstairs, including central gables
+  o = vec4(mix(c, lamp, g.x * room), uRide.y);
 }`,
 };
 
@@ -654,7 +697,7 @@ void main() {
   frag: `${HEAD}${AIR}${SNOW}
 in vec2 vUv; in vec4 vM; in vec3 vW; out vec4 o;
 flat in float vHue; in float vCloud, vMist;
-uniform sampler2D uArt, uGlow; uniform float uLit;
+uniform sampler2D uArt, uGlow; uniform float uLit, uSmoke;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
   if (vW.z > 3.5) { // the water a boat leaves white
@@ -681,6 +724,14 @@ void main() {
     vec2 q = (vW.xy - 0.5) * 2.0;
     float a = mix(0.42, 0.24, uSnow) * (1.0 - smoothstep(0.0, 1.0, dot(q, q))) * clamp(uSun.x, 0.55, 1.0);
     o = vec4(vec3(0.05, 0.08, 0.11) * a, a);
+    return;
+  }
+  if (vW.z > 0.5) { // a thin wisp rising from a winter chimney
+    float up = vW.y, phase = 6.2831853 * (vHue - uSmoke) + 5.0 * up;
+    float drift = up * (0.25 * up + 0.06 * sin(phase * 2.0) + 0.04 * sin(phase * 3.0));
+    float across = (vW.x - 0.5 - drift) / (0.021 + 0.12 * up);
+    float a = exp(-across * across) * (1.0 - smoothstep(0.0, 0.94, up)) * (0.30 + 0.09 * sin(phase * 4.0));
+    o = vec4((uAmb + 0.45 * uSun) * a, a);
     return;
   }
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);

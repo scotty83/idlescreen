@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
 import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
-import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor } from '../site/js/train/light.js';
+import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -210,6 +210,14 @@ describe('the scenery', () => {
 });
 
 describe('the light', () => {
+  it('has quiet and bright spells of northern lights without abrupt changes', () => {
+    const levels = Array.from({ length: 1200 }, (_, second) => auroraAt(second));
+    expect(Math.min(...levels)).toBeGreaterThanOrEqual(0);
+    expect(Math.min(...levels)).toBeLessThan(0.2);
+    expect(Math.max(...levels)).toBeGreaterThan(1);
+    expect(Math.max(...levels.slice(1).map((v, i) => Math.abs(v - levels[i])))).toBeLessThan(0.06);
+  });
+
   it('knows where the sun is', () => {
     // New York: solar noon in midsummer is 90 - 40.7 + 23.4; midwinter, minus.
     expect(sunAltitude(new Date('2026-06-21T16:58:00Z'), 40.7, -74)).toBeCloseTo(72.7, 0);
@@ -675,6 +683,42 @@ describe('the hamlets', () => {
     return [...seen.values()].sort((a, b) => a.x - b.x);
   };
 
+  it('keeps the same rooms lit when a village is rebuilt or snow arrives', () => {
+    const noise = buildNoise(), s = createScenery('norway', noise, true);
+    const lights = (scene) => ride(scene, 40000, 200).map((h) => [h.x, h.lights]);
+    const first = lights(s);
+    expect(lights(s)).toEqual(first);
+    expect(lights(createScenery('norway', noise))).toEqual(first);
+    const rooms = first.map(([, l]) => l).filter((l) => l.rooms);
+    expect(rooms.some((l) => !l.left || !l.right)).toBe(true);
+    expect(rooms.every((l) => Math.max(l.left, l.right) > 0 && l.dusk > 0 && l.dusk + 0.24 < 1)).toBe(true);
+    expect(new Set(rooms.map((l) => l.dusk)).size).toBeGreaterThan(5);
+  });
+
+  it('anchors winter smoke to a real chimney and clears it in summer', () => {
+    const noise = buildNoise();
+    for (const winter of [true, false]) {
+      const { update, view } = createScenery('norway', noise, winter);
+      let smoke = 0;
+      for (const x of [5800, 9200, 48600, 78600]) {
+        update(x);
+        for (let i = 0; i < view.cardCount; i++) {
+          const at = i * CARD_FLOATS;
+          if (view.cards[at + 10] !== 1) continue;
+          const [dx, y, d] = view.cards.subarray(at, at + 3);
+          const house = view.homes.find((h) => {
+            const offset = h.lights.rooms?.[2] * h.size;
+            return Math.abs(h.x + h.cos * offset - view.base - dx) < 0.001 && Math.abs(h.d + h.sin * offset - d) < 0.001;
+          });
+          expect(house).toBeDefined();
+          expect(y).toBeCloseTo(house.y + MODELS[house.name].top * house.size, 3);
+          smoke++;
+        }
+      }
+      expect(smoke > 0).toBe(winter);
+    }
+  });
+
   it('stand where the land does not cut across them', () => {
     const noise = buildNoise(), seen = ride(createScenery('norway', noise), 60000).filter((h) => !h.own);
     expect(seen.length).toBeGreaterThan(60);
@@ -998,7 +1042,7 @@ describe('the far shore', () => {
 
   it('has no tree on a slope it paints as bare rock', () => {
     const [shader, scenery] = ['shaders', 'scenery'].map((f) => readFileSync(`site/js/train/${f}.js`, 'utf8'));
-    expect(shader).toMatch(/if \(i == 3\) dr3 = dr;/); // its slope but for the ridges past the third
+    expect(shader).toMatch(/if \(i == 3\) \{ dr3 = dr;/); // its slope but for the ridges past the third
     expect(scenery).toMatch(/const cliff = .*landHeight\(noise, x, d, 3\)/);
     const [, steep, broad, none, all] = shader.match(/hold = 1\.0 \/ sqrt\(1\.0 \+ dot\(lie, lie\) \* ([\d.]+)\) \+ ([\d.]+) \* broad \+ cling\(y, d\), trees = smoothstep\(([\d.]+), ([\d.]+), hold\)/).map(Number);
     const [, slope, more, ...low] = scenery.match(/const cliff = .* > ([\d.]+) \+ ([\d.]+) \* grain\(3, x, d\) \+ \(1 - smooth\((\d+), (\d+), y\)\) \* \(1 - smooth\((\d+), (\d+), d\)\);/).map(Number);
