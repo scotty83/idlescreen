@@ -73,6 +73,71 @@ describe('its styles', () => {
   });
 });
 
+describe('the train speaker', () => {
+  function setup() {
+    const gear = document.body.appendChild(document.createElement('button'));
+    const start = vi.fn(), close = vi.fn(async () => {}), setTargetAtTime = vi.fn();
+    const load = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }));
+    vi.stubGlobal('fetch', load);
+    const opened = [];
+    vi.stubGlobal('AudioContext', class {
+      constructor() { opened.push(this); }
+      currentTime = 0;
+      close = close;
+      async resume() {}
+      async decodeAudioData() { return { duration: 270 / SPEED }; }
+      createGain() { return { connect() {}, gain: { setTargetAtTime } }; }
+      createBufferSource() { return { connect() {}, start }; }
+    });
+    return { gear, opened, start, close, load, setTargetAtTime };
+  }
+
+  it('starts silent, joins the ride on tap, follows sway and mutes for Settings and exit', async () => {
+    const { gear, opened, start, close, load, setTargetAtTime } = setup();
+    const view = await engine.createTrain(host(), { route: 'norway', gear, from: 285 });
+    const btn = gear.previousElementSibling;
+    expect(btn.getAttribute('aria-label')).toBe('Unmute train sound');
+    expect(opened).toHaveLength(0);
+    expect(load).not.toHaveBeenCalled();
+    btn.click();
+    await flush();
+    expect(start.mock.calls[0][1]).toBeCloseTo(15 / SPEED);
+    expect(btn.getAttribute('aria-label')).toBe('Mute train sound');
+    opened[0].currentTime = 1;
+    beat(100); beat(120);
+    expect(setTargetAtTime).toHaveBeenCalledTimes(2);
+    gear.click();
+    expect(close).toHaveBeenCalledOnce();
+    expect(btn.getAttribute('aria-label')).toBe('Unmute train sound');
+    btn.click();
+    await flush();
+    view.stop();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(btn.isConnected).toBe(false);
+  });
+
+  it('cannot start late after mute, page hide, a lost GPU or a failed download', async () => {
+    const { gear, start, close, load } = setup();
+    const view = await engine.createTrain(host(), { route: 'norway', gear });
+    const btn = gear.previousElementSibling;
+    load.mockRejectedValueOnce(new Error('offline'));
+    btn.click();
+    await flush();
+    expect(btn.title).toMatch(/retry/);
+    expect(view.el.isConnected).toBe(true);
+    btn.click();
+    btn.click();
+    btn.click();
+    window.dispatchEvent(new Event('pagehide'));
+    btn.click();
+    view.el.querySelector('canvas').dispatchEvent(new Event('webglcontextlost'));
+    await flush();
+    expect(start).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(4);
+    expect(btn.isConnected).toBe(false);
+  });
+});
+
 describe('a train view', () => {
   it('leaves the water dark along an unlit stretch of snowy shore', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(148.25 / 600);

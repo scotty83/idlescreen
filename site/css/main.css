@@ -1128,9 +1128,13 @@ body:has(.ss-preview .trainwin) :is(.topbar, #grid) { visibility: hidden; }
    1080px page is 4px off a 1040px glass, so a board sees the identical FAB in
    the identical place, while a Navigator stops stranding it 160px above the
    band it is supposed to sit on. The Edit-layout pencil hides: there's no
-   dashboard to arrange, so only the settings gear shows. */
+   dashboard to arrange, so the pencil stays hidden. */
 body.mode-ambient .gear { position: fixed; bottom: 4px; }
 body.mode-ambient .gear--edit { display: none; }
+/* The speaker sits just above Settings, outside the swipe surface. */
+body.mode-ambient .gear--sound { bottom: 72px; color: var(--ink); background: rgba(0, 0, 0, 0.56); }
+.gear--sound svg { width: 28px; height: 28px; pointer-events: none; }
+.gear--sound:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 
 /* ---------- settings overlay ---------- */
 .settings {
@@ -3124,7 +3128,7 @@ body.ss-backdrop .cf-dial__svg, .ss-preview.ss-backdrop .cf-dial__svg {
 }
 /* Lower-right, next to the Desk Pro's physical volume up/down keys. */
 /* Clear the RoomOS "Tap to start" bar: at bottom:28px the lower ~12px sat in
-   the overlaid 40px zone, cropping the app's only sound control and sending a
+   the overlaid 40px zone, cropping the video's sound control and sending a
    low tap to RoomOS (which exits signage). Matches the gear/ss-preview idiom. */
 .iptv__mute { bottom: calc(var(--roomos-bar) + 8px); right: 28px; }
 /* pointer-events:none so a tap always targets the button, never the glyph —

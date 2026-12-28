@@ -349,7 +349,7 @@ async function startTrain(src, cfg, stale) {
     if (stale()) return null;
     let view = null;
     view = await createTrain($('#ambient'), {
-      route: TRAIN_SOURCES[src].route, before: $('#strip'), loc: cfg.loc, light: cfg.screensaver?.light, snow: cfg.screensaver?.snow, sway: cfg.screensaver?.sway !== false, stale,
+      route: TRAIN_SOURCES[src].route, before: $('#strip'), gear: $('#gear'), loc: cfg.loc, light: cfg.screensaver?.light, snow: cfg.screensaver?.snow, sway: cfg.screensaver?.sway !== false, stale,
       cabin: nextCabin(lastCabin()), touch: true, // a different cabin each time it starts
       onFail: () => {
         if (!view || train !== view) return;

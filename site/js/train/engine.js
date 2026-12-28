@@ -21,6 +21,7 @@ import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPa
 import { growTrees, TREE_FLOATS } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS } from './homes.js';
 import { crossings, meteor } from './crossings.js';
+import { trainSound } from './sound.js';
 import { beacon } from './signals.js';
 import * as S from './shaders.js';
 
@@ -752,9 +753,10 @@ function createGpuClock(gl) {
 // `sway` is whether the carriage rocks as it goes: some feel ill at the sight.
 // `from` is where along the line to start, in metres.
 // `cabin` is which one to sit in (cabins.js); `touch` lets its lamps be tapped.
+// `gear` anchors the optional sound control on the live screensaver only.
 // `readout` adds the small performance line. `onFail` is told, once, if the view
 // has to stop on its own; the element is already gone by then.
-export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'oak', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', sway = true, winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
+export async function createTrain(host, { route, before = null, gear = null, loc, light = 'cycle', cabin = 'oak', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', sway = true, winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
   if (!front && trainFalls() >= 3) return null; // it keeps taking the page down with it
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -826,7 +828,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     fit();
   }
 
-  let gl = null, name = '';
+  let gl = null, name = '', sound = null;
   let dead = false, handed = false, raf = 0, timer = 0;
   const endRun = beginRun();
   const big = largePictures() && !trainFalls(); // asked only now: with no room for the mark, it counts as fallen
@@ -835,6 +837,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   function stop() {
     if (dead) return;
     dead = true;
+    sound?.stop();
     endRun();
     watch.disconnect();
     cancelAnimationFrame(raf); clearInterval(timer);
@@ -954,6 +957,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
     const { look, sides, moon } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock);
+    sound?.move(rock.lift);
     pose(rock);
     if (timed) gpu.end();
     seat.outside(look, sides, moon);
@@ -1006,7 +1010,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     turn(lamp, !on[lamp]);
     if (still) { last = null; show(performance.now()); }
   };
-  view.pause = () => cancelAnimationFrame(raf);
+  view.pause = () => { cancelAnimationFrame(raf); sound?.mute(); };
 
   if (!show(performance.now())) return null;
   if (gl.isContextLost()) { fail('context lost'); return null; }
@@ -1019,6 +1023,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     timer = setInterval(() => { last = null; show(performance.now()); }, 60000);
   } else if (!under) view.resume();
   requestAnimationFrame(() => root.classList.add('is-in'));
+  if (gear) sound = trainSound(gear, () => x);
   handed = true;
   return view;
 }

@@ -59,6 +59,7 @@ falls on the snow, and you may see smoke rising from a chimney.
 
 - **Swipe left or right** to change cabins.
 - **Tap a lamp** to turn it on or off. The wall lights switch together.
+- **Tap the speaker above Settings** to hear the train, then tap it again to mute. Each ride starts muted. Opening Settings or leaving the ride turns the sound off.
 
 When you select it, three settings appear below it:
 
