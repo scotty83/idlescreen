@@ -37,6 +37,9 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
+At night, lights from houses and boats shimmer on the water. The cabin
+lamps reflect faintly in the glass. When the landscape is snowy, frost
+appears in the lower corners of the window.
 
 - **Swipe left or right** to change cabins.
 - **Tap a lamp** to turn it on or off. The wall lights switch together.

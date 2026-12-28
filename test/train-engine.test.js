@@ -280,7 +280,48 @@ describe('the light setting', () => {
 
 describe('the cabin', () => {
   const lamps = (v) => [...v.el.querySelectorAll('.trainwin__lamp')];
-  const last = (night) => { const all = drawn.filter((d) => d.night === night); return all.slice(all.slice(0, -1).findLastIndex((d) => /-(day|night)$/.test(d.name)), -1); }; // the last draw only cuts the glass out again
+  const last = (night) => {
+    const all = drawn.filter((d) => d.night === night && /-(day|night|lit-wall|lit-table)$/.test(d.name));
+    return all.slice(all.slice(0, -1).findLastIndex((d) => /-(day|night)$/.test(d.name)), -1);
+  };
+
+  it('keeps frost with the snow across cabin changes, and each reflection with its lamp', async () => {
+    const view = await engine.createTrain(host(), { route: 'norway', cabin: 'oak', winter: true, light: 'night', touch: true });
+    const glass = () => drawn.filter((d) => d.name === 'glass');
+    const frost = () => drawn.filter((d) => d.name === 'frost');
+    expect(frost().length).toBeGreaterThan(0);
+    expect(glass().slice(-3).map((d) => d.night)).toEqual([true, true, true]);
+    let t = performance.now();
+    const settle = () => { for (let i = 0; i < 60; ++i) beat(t += 16); };
+    view.tap(lamps(view)[0]); settle();
+    drawn.length = 0;
+    view.sit(await view.fetchCabin('dining'));
+    expect(frost().length).toBeGreaterThan(0);
+    expect(glass()).toHaveLength(1);
+    view.tap(lamps(view)[2]); settle();
+    drawn.length = 0;
+    view.sit(await view.fetchCabin('heritage'));
+    expect(frost().length).toBeGreaterThan(0);
+    expect(glass()).toHaveLength(0);
+    view.stop();
+    drawn.length = 0;
+    const summer = await engine.createTrain(host(), { route: 'norway', winter: false, tour: 0 });
+    expect(frost()).toHaveLength(0);
+    // Both plates are painted on arrival, but the night plate is hidden.
+    expect(glass().filter((d) => !d.night)).toHaveLength(0);
+    expect(summer.el.querySelector('.trainwin__cabin--night').style.visibility).toBe('hidden');
+    summer.stop();
+  });
+
+  it('can still show the view if the optional glass pictures fail', async () => {
+    HTMLImageElement.prototype.decode = async function () {
+      if (/cabin-(glass|frost)/.test(this.src)) throw new Error('missing');
+    };
+    const view = await engine.createTrain(host(), { route: 'norway', winter: true, light: 'night' });
+    expect(view.cabin).toBe('oak');
+    expect(drawn.some((d) => d.name === 'frost' || d.name === 'glass')).toBe(false);
+    view.stop();
+  });
 
   it('puts both wall lights on one switch, and leaves the table lamp its own', async () => {
     const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night' });

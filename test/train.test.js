@@ -162,6 +162,7 @@ describe('the scenery', () => {
       for (const [x, y] of [...lamps, cup]) expect(x > 0 && x < 1920 && y > 0 && y < 1081).toBe(true);
     }
     expect(existsSync('site/assets/train/steam.webp')).toBe(true);
+    for (const name of ['glass', 'frost']) expect(existsSync(`site/assets/train/cabin-${name}.webp`)).toBe(true);
   });
 
   // The sheet is packed by the script that cuts it: its numbers and the picture go together.

@@ -129,10 +129,11 @@ export const MOON_COLUMNS = 7;
 // Loads a cabin's pictures (`picture` answers a decoded image for a name) and
 // answers it ready to sit in. `on` holds which lamps are lit; it belongs to the
 // view, so a dark cabin is followed by a dark one.
-export async function loadCabin(id, picture, big, on) {
+export async function loadCabin(id, picture, big, on, winter) {
   const { glass, lamps, cup, loose, drink } = CABINS[id];
   const names = ['day', 'night', 'lit-wall', 'lit-table'];
   const art = Object.fromEntries(await Promise.all([
+    ...['glass', ...(winter ? ['frost'] : [])].map(async (n) => [n, await picture(`cabin-${n}`).catch(() => null)]),
     ...names.map(async (n) => [n, await picture(`cabin-${id}-${n}${big ? '-4k' : ''}`)]),
     ...['near', 'pool', 'moon', 'cup', ...(loose ? ['loose'] : [])].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
   ]));
@@ -219,6 +220,29 @@ export async function loadCabin(id, picture, big, on) {
     ctx.fillRect(...all);
     ctx.globalCompositeOperation = 'destination-in';
     ctx.drawImage(art[p.kind], ...all);
+
+    // Behind the cutout, so the trim, curtains and real lamp hide the glass.
+    // These stay on the existing plates between switches, even during sway.
+    ctx.globalCompositeOperation = 'destination-over';
+    const w = p.c.width, h = p.c.height;
+    if (art.frost) {
+      const [left, , right, bottom] = glass;
+      ctx.globalAlpha = p.kind === 'night' ? 0.31 : 0.67;
+      ctx.drawImage(art.frost, left * w, (bottom - 224 / H) * h, (right - left) * w, 224 / H * h);
+    }
+    if (art.glass && p.kind === 'night') {
+      // One row per cabin. The virtual image is farther away, especially
+      // the table lamp, so its shade sits closer to the centre of the view.
+      const row = ORDER.indexOf(id);
+      lamps.forEach(([x, y], i) => {
+        const table = i === 2, scale = table ? 0.56 : 0.71;
+        ctx.globalAlpha = 0.055 * level[table ? 'table' : 'wall'];
+        if (ctx.globalAlpha > 0) ctx.drawImage(art.glass, i * 128, row * 128, 128, 128,
+          (0.5 + (x - W / 2 - 128) * scale / W) * w, (0.5 + (y - H / 2 - 128) * scale / H) * h,
+          256 * scale / W * w, 256 * scale / H * h);
+      });
+    }
+    ctx.globalAlpha = 1;
   }
 
   // The loose pieces are one picture each, day and night together, so that what

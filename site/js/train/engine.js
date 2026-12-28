@@ -543,12 +543,19 @@ function createRenderer(gl, route, noise, art, winter) {
       drawRun(movers, CARD_FLOATS, 3, 0, scenery.view.moverCount);
     };
 
+    let light = 0, first = 0, last = 0, bottom = 0;
     if (!scenery.view.dry) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.raw); gl.viewport(0, 0, seen.w, seen.h);
       // Only as much as the water can show: from the near bank up to the far shore.
       const row = (slope) => Math.round((slope * aim[1] - aim[2] + 1) / 2 * seen.h);
       const low = Math.max(0, row((2.2 - bank) / 40 - 0.03)); // where our bank breaks off (`ground`)
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
+      // Keep the linear sampler inside the part refreshed this frame. A
+      // narrow gap in the woods may have old reflections on either side.
+      if (mood.night > 0.7 && right > left && (scenery.view.boats.length || scenery.view.homes.some((h) => !h.own))) {
+        light = plain((mood.night - 0.7) / 0.3);
+        first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
+      }
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
       wipe(); wood(true); houses(true); backdrop(true); sky(true); standing(true);
       gl.depthMask(true);
@@ -579,6 +586,7 @@ function createRenderer(gl, route, noise, art, winter) {
     {
       const u = use(prog.water, false);
       unit(1, seen.tex); gl.uniform1i(u.uSeen, 1);
+      gl.uniform4f(u.uLights, light, first, last, bottom);
       gl.uniform2f(u.uPixel, 1 / width, 1 / height);
       gl.uniform4f(u.uWave, frac(x / 260 + clock / 210), frac(clock / 95), frac(x / 700 - clock / 330), frac(clock / 170));
       gl.uniform3fv(u.uWater, look.water);
@@ -811,7 +819,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
     const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, hulls: 'boats', ports: 'boats-lit', grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
     const [first, ...pictures] = await Promise.all([
-      loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on),
+      loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on, winter),
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
     ]);
     const art = Object.fromEntries(pictures);
@@ -941,7 +949,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   view.setSway = (to = true) => { sway = to; }; // what is swinging comes to rest by itself
   // Another cabin, fetched and ready, or null if its pictures would not come;
   // and the change of seat itself. Apart, so the caller can fade in between.
-  view.fetchCabin = (id) => loadCabin(id, picture, big, on).catch(() => null);
+  view.fetchCabin = (id) => loadCabin(id, picture, big, on, winter).catch(() => null);
   view.sit = (next) => { if (!dead) { sit(next); last = null; pacer.rest(); show(performance.now()); } };
   // Switch whichever lamp was tapped, if one was.
   view.tap = (target) => {

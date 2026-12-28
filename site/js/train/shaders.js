@@ -416,6 +416,7 @@ export const WATER = {
   frag: `${HEAD}${NOISE}${AIR}
 in vec3 vP; out vec4 o;
 uniform sampler2D uSeen; uniform vec2 uPixel; uniform vec4 uWave; uniform vec3 uWater; uniform vec3 uMood;
+uniform vec4 uLights; // strength, left, right, bottom of the refreshed reflection
 void main() {
   float x = vP.x, d = vP.y;
   vec2 p = vec2(x, d);
@@ -434,6 +435,24 @@ void main() {
   float graze = clamp(uEye / d, 0.0, 1.0);
   float mirror = mix(0.90, 0.58, smoothstep(0.02, 0.17, graze)) - 0.10 * lane;
   vec3 c = mix(uWater, seen * 0.95, mirror);
+  // A bright window lights many little wave faces below its mirror image.
+  // Follow just the amber light in the existing half-size reflection. Stay
+  // below the horizon: the reflection above it isn't drawn on this frame.
+  if (uLights.x > 0.0 && d > 55.0) {
+    float top = 0.5 - 0.5 * uProj.z;
+    float shimmer = clamp(0.55 + 1.9 * a - 0.8 * b, 0.08, 1.0);
+    float across = clamp(uv.x + (a - b) * 0.002, uLights.y, uLights.z);
+    float reach = 0.041 + 0.013 * lane;
+    float trail = 0.0;
+    for (int i = 0; i < 10; ++i) {
+      float t = (float(i) + 0.5) / 10.0;
+      float y = clamp(uv.y + a * 0.004 + t * reach, uLights.w, top);
+      vec3 light = textureLod(uSeen, vec2(across, y), 0.0).rgb;
+      float amber = min(light.r - light.b, 1.8 * (light.g - light.b));
+      trail += max(0.0, amber - 0.035) * (1.0 - t);
+    }
+    c += vec3(1.0, 0.73, 0.36) * min(0.55, trail * 0.88) * shimmer * uLights.x;
+  }
   float glint = smoothstep(0.30, 0.62, a + 0.5 * b + 0.25 * lane);
   float ps = (x / d + 0.40) * 5.5, pm = (x / d + 0.31) * 9.0;
   float path = exp(-ps * ps) * uMood.y + 0.6 * exp(-pm * pm) * uMood.z;
