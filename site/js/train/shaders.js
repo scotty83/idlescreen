@@ -735,7 +735,7 @@ void main() {
     float a = exp(-across * across) * (1.0 - smoothstep(0.0, 0.94, up)) * (0.46 + 0.09 * sin(phase * 4.0));
     // Silver against moonlit snow, grey against the sunlit bank.
     vec3 smoke = mix(vec3(0.66, 0.72, 0.80), vec3(0.54, 0.55, 0.57), smoothstep(0.35, 1.0, uSun.x));
-    o = vec4(smoke * a, a);
+    o = vec4(air(smoke, vM.x, vM.y) * a, a);
     return;
   }
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
