@@ -700,11 +700,9 @@ function createGpuClock(gl) {
 // has to stop on its own; the element is already gone by then.
 export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'oak', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', sway = true, winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
-  const fell = trainFalls();
-  if (!front && fell >= 3) return null; // it keeps taking the page down with it
+  if (!front && trainFalls() >= 3) return null; // it keeps taking the page down with it
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
-  const big = largePictures() && !fell;
   // One frame a minute is within any board's reach.
   const pace = still ? 0 : recallPace(sharp);
   // Too slow last time, even at the lowest. The preview does try again, there.
@@ -775,6 +773,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   let gl = null, name = '';
   let dead = false, handed = false, raf = 0, timer = 0;
   const endRun = beginRun();
+  const big = largePictures() && !trainFalls(); // asked only now: with no room for the mark, it counts as fallen
   const lost = (e) => { e.preventDefault(); fail('context lost'); };
 
   function stop() {

@@ -224,6 +224,9 @@ describe('a train view', () => {
     expect(await start(3)).toEqual([false, false]);
     expect(asked).toEqual([]);
     expect(await start(3, { front: true })).toEqual([true, false]);
+    // Storage all but full: room for an empty record, and none for the mark.
+    localStorage.setItem = (k, v) => { if (v.length > 20) throw new Error('full'); kept.set(k, v); };
+    expect(await start(0)).toEqual([true, false]);
   });
 
   it('starts as sharp as it ended, and a board too slow last time is asked again by the preview only', async () => {
