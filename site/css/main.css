@@ -1132,9 +1132,8 @@ body:has(.ss-preview .trainwin) :is(.topbar, #grid) { visibility: hidden; }
 body.mode-ambient .gear { position: fixed; bottom: 4px; }
 body.mode-ambient .gear--edit { display: none; }
 /* The speaker sits just above Settings, outside the swipe surface. */
-body.mode-ambient .gear--sound { bottom: 72px; color: var(--ink); background: rgba(0, 0, 0, 0.56); }
+body.mode-ambient .gear--sound { bottom: 72px; }
 .gear--sound svg { width: 28px; height: 28px; pointer-events: none; }
-.gear--sound:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 
 /* ---------- settings overlay ---------- */
 .settings {
