@@ -21,7 +21,7 @@ import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPa
 import { growTrees, TREE_FLOATS } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS } from './homes.js';
 import { crossings, meteor } from './crossings.js';
-import { beacon, coastTraffic } from './signals.js';
+import { beacon } from './signals.js';
 import * as S from './shaders.js';
 
 // Of the time between frames, how long the shutter is open. A board's browser
@@ -244,7 +244,6 @@ function createRenderer(gl, route, noise, art, winter, still) {
   // The far side's trees grow in the woods on ours too, by another name.
   const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
   const crossing = crossings(noise);
-  const traffic = coastTraffic(noise);
   const scenery = createScenery(route, noise, winter, [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)].sort((a, b) => b.startsWith('near') - a.startsWith('near')));
   const standing3d = buffer(scenery.view.stands, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
   const trees = Object.fromEntries(Object.entries(models).map(([name, { at, index }]) => [name, { count: index.length, vao: vao(() => {
@@ -424,7 +423,6 @@ function createRenderer(gl, route, noise, art, winter, still) {
     if (winter) look.water = look.water.map((v) => v * 0.8);
     const span = crossing(x), streak = !still && mood.night > 0 ? meteor(x) : null;
     const fresh = scenery.update(x);
-    const car = mood.night ? traffic(x) : null;
     const beams = look.lit ? scenery.view.islands.map((isle) =>
       isle.name === 'beacon' ? beacon(isle, x, clock) : null) : [];
     if (fresh) {
@@ -498,6 +496,12 @@ function createRenderer(gl, route, noise, art, winter, still) {
         gl.uniform4f(b.uSpan, span.x - x, span.y, span.d, span.way);
         gl.uniform2f(b.uTrain, span.centre, look.lit);
         gl.uniform2fv(b.uPortals, span.portals);
+        gl.uniform1f(b.uPx, 2 * HALF_FOV / width);
+        // The hillside is in place behind the feathered roof edge.
+        if (span.passing && !mirror) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
         gl.bindVertexArray(empty);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, span.passing ? 18 : 13);
       }
@@ -574,17 +578,15 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       // Add light without writing depth. The solid shore has already
       // hidden what it can, and the transparent trees still go in front.
-      if (car || beams.some(Boolean)) {
+      if (beams.some(Boolean)) {
         const u = use(prog.signals, mirror);
-        gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width));
         gl.bindVertexArray(empty);
-        const glow = (source, power, flash, count) => {
-          gl.uniform3f(u.uAt, source.x, source.y, source.d);
-          gl.uniform4f(u.uAxis, source.dx, source.dd, power, flash);
-          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
-        };
-        if (car) glow(car, car.power * mood.night, -1, 4);
-        for (const b of beams) if (b) glow(b, b.fade * look.lit, b.flash, 2);
+        for (const b of beams) {
+          if (!b) continue;
+          gl.uniform3f(u.uAt, b.x, b.y, b.d);
+          gl.uniform4f(u.uAxis, b.dx, b.dd, b.fade * look.lit, b.flash);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 2);
+        }
       }
       if (scenery.view.fallCorners) {
         const u = use(prog.falls, mirror);
@@ -608,7 +610,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       // Keep the linear sampler inside the part refreshed this frame. A
       // narrow gap in the woods may have old reflections on either side.
-      if (mood.night > 0.7 && right > left && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing || car)) {
+      if (mood.night > 0.7 && right > left && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing)) {
         light = plain((mood.night - 0.7) / 0.3);
         first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }

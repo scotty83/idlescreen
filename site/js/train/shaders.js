@@ -245,24 +245,27 @@ void main() {
     }
     n = mix(n, vec3(0.13, 0.19, 0.31), cloud * 0.55);
     vec2 mo = vec2(x + 0.31, s - 0.232);
-    if (uSkyAt.w > 0.0) {
-      vec3 lights = curtain(x, s, 0.0, 0.130, 0.17) + 0.80 * curtain(x, s, 0.29, 0.165, 0.15) + 0.50 * curtain(x, s, 0.57, 0.095, 0.12);
-      n += (lights * 0.90 + vec3(0.015, 0.065, 0.045)) * uSkyAt.w * (1.0 - 0.6 * cloud);
-    }
     // The halo widens through cirrus. Keep the maria fixed to the moon,
     // even as the window rocks and the veil crosses its face.
-    float radius = length(mo);
+    float radius = length(mo), halo = 0.0;
     if (radius < 0.30) {
       float veil = clamp(2.5 * textureLod(uNoise, vec2(uVeil, 0.31) + mo * vec2(0.13, 0.48), 0.0).r + 0.14, 0.0, 1.0);
-      float halo = exp(-radius * 18.0) * (1.0 - smoothstep(0.16, 0.30, radius));
+      halo = exp(-radius * 18.0) * (1.0 - smoothstep(0.16, 0.30, radius));
       n += vec3(0.30, 0.38, 0.52) * halo * (0.52 + 0.62 * veil);
       if (radius < 0.0125) {
         float mare = textureLod(uNoise, mo * 2.8 + 0.27, 0.0).r + 0.48 * textureLod(uNoise, mo * 8.0, 0.0).r;
         vec3 disc = vec3(1.0, 0.985, 0.91) * (1.0 - 0.20 * smoothstep(-0.07, 0.32, mare) - 0.10 * smoothstep(0.008, 0.0125, radius));
         // Cloud softens the disc without letting stars shine through it.
         disc = mix(disc, vec3(0.47, 0.55, 0.68), 0.60 * veil);
-        n = mix(n, disc, 1.0 - smoothstep(0.0112, 0.0125, radius));
+        n = mix(n, disc, 1.0 - smoothstep(0.0106, 0.0125, radius));
       }
+    }
+    // The aurora is closer than the moon. Let the same rays cross its
+    // face, losing contrast gradually in the glare of the halo.
+    if (uSkyAt.w > 0.0) {
+      vec3 lights = curtain(x, s, 0.0, 0.130, 0.17) + 0.80 * curtain(x, s, 0.29, 0.165, 0.15) + 0.50 * curtain(x, s, 0.57, 0.095, 0.12);
+      vec3 glow = (lights * 0.90 + vec3(0.015, 0.065, 0.045)) * uSkyAt.w * (1.0 - 0.6 * cloud);
+      n += glow * (1.0 - 0.50 * halo) * (1.0 - min(n, 1.0) * halo);
     }
     c += n * uMood.z;
   }
@@ -759,36 +762,24 @@ void main() {
 }`,
 };
 
-// The lantern and the narrow volume of damp air it lights, or four small
-// lamps on the road. Draw into the depth-tested view and its mirror alike.
+// The lantern and the narrow volume of damp air it lights, in the view and its reflection.
 export const SIGNALS = {
   vert: `${HEAD}${PLACE}
 uniform vec3 uAt;
-uniform vec4 uAxis; // direction along and out, brightness, flash (-1 for a car)
-uniform float uPx;
-out vec2 vOffset; flat out vec3 vLight; flat out int vKind;
+uniform vec4 uAxis; // direction along and out, brightness, flash
+out vec2 vOffset; flat out vec3 vLight; flat out int vBeam;
 void main() {
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   vec3 p = uAt;
   vec2 axis = uAxis.xy;
   vOffset = q * 2.0 - 1.0;
-  if (uAxis.w < 0.0) {
-    vKind = 0;
-    float end = gl_InstanceID < 2 ? 1.0 : -1.0;
-    float side = (gl_InstanceID & 1) == 0 ? 0.77 : -0.77;
-    p.xz += axis * (end * 1.95) + vec2(-axis.y, axis.x) * side;
-    p.xy += vOffset * max(1.45, 5.0 * uPx * p.z);
-    float facing = -end * dot(axis, normalize(uAt.xz));
-    vLight = (end > 0.0 ? vec3(1.0, 0.96, 0.84) : vec3(0.80, 0.082, 0.032))
-      * smoothstep(-0.17, 0.71, facing);
-  } else if (gl_InstanceID == 0) {
-    vKind = 1;
+  vBeam = gl_InstanceID;
+  if (vBeam == 0) {
     p.z -= 1.6;
     p.x *= p.z / uAt.z;
     p.xy += vOffset * 8.0;
     vLight = vec3(1.0, 0.85, 0.57) * (0.12 + 0.88 * uAxis.w);
   } else {
-    vKind = 2;
     float along = q.x * 112.0;
     p.xz += axis * along;
     vOffset.y *= 1.8 + 0.092 * along;
@@ -800,15 +791,14 @@ void main() {
   gl_Position = place(p.x, p.y, p.z);
 }`,
   frag: `${HEAD}
-in vec2 vOffset; flat in vec3 vLight; flat in int vKind; out vec4 o;
+in vec2 vOffset; flat in vec3 vLight; flat in int vBeam; out vec4 o;
 uniform sampler2D uNoise;
 uniform vec2 uGrain;
 uniform vec3 uAt;
 uniform vec4 uAxis;
 void main() {
   float r = dot(vOffset, vOffset), light;
-  if (vKind == 0) light = exp(-36.0 * r) + 0.12 * exp(-5.0 * r);
-  else if (vKind == 1) light = 0.74 * exp(-35.0 * r) + 0.22 * exp(-5.0 * r);
+  if (vBeam == 0) light = 0.74 * exp(-35.0 * r) + 0.22 * exp(-5.0 * r);
   else {
     float spread = vOffset.y / (0.66 + 4.1 * vOffset.x);
     // Fixed in the air as the beam passes through it.
@@ -816,8 +806,7 @@ void main() {
     light = exp(-spread * spread) * (1.0 - smoothstep(0.0, 1.0, vOffset.x))
       * (1.0 + 0.38 * textureLod(uNoise, mist, 0.0).x);
   }
-  vec3 glow = vLight * light;
-  o = vec4(glow, vKind == 0 ? 0.48 * glow.r : 0.0);
+  o = vec4(vLight * light, 0.0);
 }`,
 };
 
@@ -1050,6 +1039,7 @@ export const BRIDGE = {
 uniform vec4 uSpan; // midspan x, rail height, depth and direction of travel
 uniform vec2 uPortals;
 uniform vec2 uTrain; // position along the bridge, lamp level
+uniform float uPx;
 out vec3 vLocal; flat out int vPart; flat out float vFace;
 void main() {
   int side = gl_VertexID / 6, id = gl_VertexID % 6;
@@ -1075,8 +1065,12 @@ void main() {
     // Taper the cab windscreen at the head and tail.
     float end = float(vPart - 15);
     float cab = step(1.5, q.x * end);
-    float along = end * 24.0 + q.x * (11.82 - cab * (q.y + 1.0) * 1.25);
-    p = vec3(uTrain.x + uSpan.w * along, 2.2 + 2.2 * q.y, 1.54 * q.z);
+    float height = 2.2 * (q.y + 1.0), depth = 1.54 * q.z;
+    // The near side draws first. Extend it past the roof by the filter
+    // radius plus half a pixel so the triangle edge never clips the fade.
+    if (side == 0 && q.y > 0.0 && uMirror < 0.5) height += 1.5 * uPx * (uSpan.z + depth);
+    float along = end * 24.0 + q.x * (11.82 - cab * height * (2.5 / 4.4));
+    p = vec3(uTrain.x + uSpan.w * along, height, depth);
     p.x = clamp(p.x, uPortals.x - 12.0, uPortals.y + 12.0);
   }
   vLocal = p;
@@ -1085,8 +1079,17 @@ void main() {
   frag: `${HEAD}${AIR}${NOISE}${MIST}
 uniform vec4 uSpan; uniform vec2 uTrain, uPortals;
 in vec3 vLocal; flat in int vPart; flat in float vFace; out vec4 o;
+// A straight edge through a one-pixel tent filter. As the view rolls,
+// each row gives up just as much light as the next row gains.
+float edge(float distanceToEdge, float pixel) {
+  float t = clamp(distanceToEdge / pixel, -1.0, 1.0);
+  return 0.5 + t * (1.0 - 0.5 * abs(t));
+}
 void main() {
   float y = vLocal.y;
+  // Measure before repeating the windows. On a horizontal face y is constant.
+  vec2 px = max(fwidth(vLocal.xy), vec2(0.001));
+  float coverage = 1.0;
   vec3 c = vec3(0.38, 0.37, 0.35);
   vec3 lamp = vec3(0.0);
   if (vPart == 0) {
@@ -1097,8 +1100,10 @@ void main() {
       c *= 0.63 + 0.14 * smoothstep(-2.6, -0.3, y);
       c = mix(c, vec3(0.80, 0.84, 0.90), 0.42 * uSnow * smoothstep(-2.2, 0.0, y));
     } else {
-      c *= y > -0.45 ? 0.37 : y > -0.85 ? 1.45 : y > -2.7 ? 0.68 : 0.44;
-      if (y > -0.48) c = mix(c, vec3(0.80, 0.84, 0.90), uSnow);
+      float top = edge(y + mix(0.45, 0.48, uSnow), px.y);
+      float lip = edge(y + 0.85, px.y) - top;
+      vec3 cap = mix(c * 0.37, vec3(0.80, 0.84, 0.90), uSnow);
+      c = c * (0.44 + 0.24 * edge(y + 2.7, px.y) + 0.77 * lip - 0.68 * top) + cap * top;
     }
   } else if (vPart <= 10) {
     c *= (0.63 + 0.37 * smoothstep(0.0, 6.0, uSpan.y + y)) * (1.0 - 0.5 * smoothstep(-8.0, -3.0, y));
@@ -1123,17 +1128,28 @@ void main() {
       c = mix(vec3(0.22, 0.13, 0.12), vec3(0.75, 0.74, 0.70), smoothstep(0.7, 2.9, y));
       c.r += 0.30 * (1.0 - smoothstep(0.0, 1.16, abs(y - 1.2)));
     } else {
-      pane = 1.0 - smoothstep(0.59, 0.86, abs(y - 2.63));
-      glass = (1.0 - smoothstep(0.63, 0.96, abs(mod(x, 2.25) - 1.125))) * (1.0 - smoothstep(8.5, 9.0, abs(x)));
-      c = y < 0.62 ? vec3(0.10, 0.12, 0.13) : y < 1.75 || end > 0.5 ? vec3(0.72, 0.12, 0.07) : vec3(0.81, 0.81, 0.76);
+      if (vFace == 0.0) {
+        coverage = edge(4.4 - y, px.y);
+        if (coverage == 0.0) discard;
+      }
+      pane = edge(0.725 - abs(y - 2.63), px.y);
+      // Both sides of the post can share a pixel at lower resolutions.
+      float post = mod(x + 1.125, 2.25) - 1.125;
+      glass = (edge(post - 0.33, px.x) + edge(-post - 0.33, px.x)) * edge(8.75 - abs(x), px.x);
+      c = mix(vec3(0.10, 0.12, 0.13), vec3(0.72, 0.12, 0.07), edge(y - 0.62, px.y));
+      c = mix(c, vec3(0.81, 0.81, 0.76), edge(y - 1.75, px.y) * (1.0 - end));
       windowLight = 0.85 + 0.12 * sin(car + floor(x / 2.25));
     }
     c = mix(c, vec3(0.08, 0.13, 0.17), pane);
     c += vec3(0.14, 0.22, 0.27) * pane * glass * (1.0 - uTrain.y);
-    if (uMirror < 0.5 && abs(x) > 9.25 && abs(x) < 10.7 && end < 0.5) c *= 0.58;
+    if (uMirror < 0.5 && end < 0.5) {
+      float door = edge(abs(x) - 9.25, px.x) - edge(abs(x) - 10.7, px.x);
+      c *= 1.0 - 0.42 * door;
+    }
     lamp = vec3(1.0, 0.79, 0.43) * windowLight * pane * glass;
     if (end > 0.5 && (vFace > 1.5 || abs(x) > 10.1)) {
-      lamp = (car > 0.0 ? vec3(1.0, 0.98, 0.84) : vec3(1.0, 0.04, 0.015)) * (1.0 - smoothstep(0.25, 0.63, abs(y - 1.42)));
+      float beam = uMirror > 0.5 ? 1.0 - smoothstep(0.25, 0.63, abs(y - 1.42)) : edge(0.44 - abs(y - 1.42), px.y);
+      lamp = (car > 0.0 ? vec3(1.0, 0.98, 0.84) : vec3(1.0, 0.04, 0.015)) * beam;
     }
   }
   c *= (uAmb + uSun * 0.40) * (vFace == 0.0 ? 1.0 : vFace == 5.0 ? 1.18 : 0.54);
@@ -1146,6 +1162,6 @@ void main() {
   // All bridges are nearer than the high mist bank. Only their feet
   // reach the low strip on the water.
   if (vPart > 0 && vPart <= 10) c = mix(c, uHaze, scarf(uSpan.x + vLocal.x, uSpan.z + vLocal.z, uSpan.y + y, 0.0));
-  o = vec4(c, 1.0);
+  o = vec4(c * coverage, coverage);
 }`,
 };

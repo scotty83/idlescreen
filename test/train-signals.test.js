@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildNoise } from '../site/js/train/noise.js';
-import { landHeight } from '../site/js/train/scenery.js';
-import { SPEED } from '../site/js/train/ride.js';
-import { beacon, coastTraffic } from '../site/js/train/signals.js';
+import { beacon } from '../site/js/train/signals.js';
 
 describe('the rotating light', () => {
   it('sits in the lantern on a scaled, turned and mirrored skerry', () => {
@@ -22,43 +19,5 @@ describe('the rotating light', () => {
     const later = 100 + 250 * Math.tan(Math.PI / 8);
     expect(beacon(island, later, 0).flash).toBeLessThan(0.1);
     expect(beacon(island, later, 1).flash).toBeCloseTo(1);
-  });
-});
-
-describe('headlights on the other shore', () => {
-  const noise = buildNoise();
-  it('finds the same bends after a skip or starting partway along the line', () => {
-    const car = coastTraffic(noise);
-    const first = car(14389);
-    expect(first).not.toBeNull();
-    car(36099);
-    expect(car(14389)).toEqual(first);
-    expect(coastTraffic(noise)(14389)).toEqual(first);
-  });
-
-  it('keeps to dry land, follows gentle grades and shows both ends between quiet stretches', () => {
-    const car = coastTraffic(noise), step = SPEED / 30;
-    let last, seen = 0, front = 0, rear = 0, lowest = Infinity, steepest = 0, fastest = 0;
-    for (let train = 0; train < 20000; train += step) {
-      const c = car(train);
-      if (c) {
-        seen++;
-        const facing = -(c.x * c.dx + c.d * c.dd) / Math.hypot(c.x, c.d);
-        if (c.power > 0.7 && facing > 0.55) front++;
-        if (c.power > 0.7 && facing < -0.55) rear++;
-        lowest = Math.min(lowest, landHeight(noise, train + c.x, c.d));
-        if (last) {
-          const run = Math.hypot(step + c.x - last.x, c.d - last.d);
-          fastest = Math.max(fastest, 30 * run);
-          steepest = Math.max(steepest, Math.abs(c.y - last.y) / run);
-        }
-      }
-      last = c;
-    }
-    expect(lowest).toBeGreaterThan(3);
-    expect(steepest).toBeLessThan(0.03);
-    expect(fastest).toBeLessThan(24);
-    expect(seen * step / 20000).toBeLessThan(0.3);
-    expect(Math.min(front, rear)).toBeGreaterThan(30);
   });
 });

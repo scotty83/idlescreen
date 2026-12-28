@@ -74,9 +74,16 @@ describe('its styles', () => {
 });
 
 describe('a train view', () => {
-  it.each([['train', 198979], ['car', 13188]])('keeps %s light on the water without boats or village lights', async (_, from) => {
+  it('leaves the water dark along an unlit stretch of snowy shore', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(148.25 / 600);
-    const view = await engine.createTrain(host(), { route: 'norway', from, tour: 36, winter: false });
+    const view = await engine.createTrain(host(), { route: 'norway', from: 13188, tour: 36, winter: true });
+    expect(contexts[0].values.uLights[0]).toBe(0);
+    view.stop();
+  });
+
+  it('keeps train light on the water without boats or village lights', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(148.25 / 600);
+    const view = await engine.createTrain(host(), { route: 'norway', from: 198979, tour: 36, winter: false });
     expect(contexts[0].values.uLights[0]).toBeGreaterThan(0);
     view.stop();
   });

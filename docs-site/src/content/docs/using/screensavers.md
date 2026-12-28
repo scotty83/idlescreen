@@ -44,12 +44,12 @@ along the shore. As you pass the islands, you can see around the sides of
 cabins and lighthouses. Sometimes a flock of gulls takes off from the rocks
 or another train crosses a narrow inlet and disappears into a tunnel.
 
-Village windows light up one by one at dusk. At night, you may see
-headlights on the far shore or a lighthouse beam sweeping across the
-water. Lights from houses and boats shimmer in the fjord. The cabin lamps
-cast faint double reflections in the glass. Clouds soften the moonlight
-as the northern lights brighten and fade. Occasionally a shooting star
-crosses the sky.
+Village windows light up one by one at dusk. At night, you may see a
+lighthouse beam sweep across the water. Lights from houses and boats
+shimmer in the fjord. The cabin lamps cast faint double reflections in
+the glass. Clouds soften the moonlight. As the northern lights drift
+across the moon, their colors fade in its glow. Occasionally a shooting
+star crosses the sky.
 
 When the landscape is snowy, frost forms in the lower corners of the
 window, condensation gathers around the edges and snow collects along the
