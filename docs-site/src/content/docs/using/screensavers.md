@@ -39,7 +39,10 @@ The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
 Cloud shadows move across the hills. Look for stone walls and wooden fences
-beside the tracks. In summer, sheep and lambs graze near some cottages.
+beside the tracks. Pairs of posts mark the openings in the fences. In
+summer, the fences close where sheep and lambs graze near the cottages.
+The red log cabin has a shingled roof with small patches of moss. After
+dusk, look through the nearby cottage windows for lamps, books and plants.
 
 Mist drifts over the fjords, especially around sunrise and sunset. Boats
 leave trails of foam between the headlands. Look for wet rocks and driftwood

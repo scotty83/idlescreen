@@ -702,7 +702,7 @@ void main() {
 export const HOUSES = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}${MIST}
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
-uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, whether it is on our side
+uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, 0 across the water / 1 nearby / 2 detailed
 uniform vec3 uRide; // facing, pitch and roll
 uniform float uWind, uHoist;
 out vec3 vN; out vec2 vUv, vLean; out vec3 vP, vLocal; out float vOver, vCloud, vMist; // how far over the slope its bank is, and how that slope leans
@@ -739,16 +739,53 @@ void main() {
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
 in vec3 vN; in vec2 vUv, vLean; in vec3 vP, vLocal; in float vOver, vCloud, vMist; out vec4 o;
-uniform sampler2D uArt, uGlow; uniform float uHard; uniform vec4 uTurn; uniform vec3 uWall;
+uniform sampler2D uArt, uGlow, uCottage; uniform float uHard; uniform vec4 uTurn; uniform vec3 uWall;
+uniform vec3 uPorch; // wall lantern in local coordinates
 uniform vec3 uRooms; // light on each side, colour temperature
 uniform float uFlash; // the lighthouse lens turning toward the train
 uniform vec2 uFront; // centres of the front windows on houses with two rooms
 void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
   float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058))));
-  vec3 t = texture(uArt, vUv).rgb; vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
   vec3 n = vec3(vN.xy, -vN.z);
   vec3 lamp = mix(vec3(1.0, 0.67, 0.28), vec3(1.0, 0.89, 0.56), uRooms.z);
+  float room = vLocal.x < 0.0 ? uRooms.x : uRooms.y;
+  if (vLocal.y > 3.15) room = max(uRooms.x, uRooms.y); // upstairs, including central gables
+  float shadeAtWall = uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vLocal.y)) * mix(1.0, clouds(vCloud), 0.50);
+  vec3 spill = vec3(0.0);
+  if (uTurn.w > 1.5) {
+    vec3 d = (vLocal - uPorch) * vec3(1.6, 1.1, 2.0);
+    spill = lamp * vec3(0.29, 0.20, 0.08) * max(uRooms.x, uRooms.y) * exp(-dot(d, d));
+  }
+  if (vUv.x < -4.5) { // fittings and glazing, only in the trackside clearings
+    vec3 c;
+    if (vUv.x < -7.5) {
+      c = texture(uCottage, vUv + vec2(9.0, 0.0)).rgb * uWall * shadeAtWall;
+      c *= 0.84 + 0.20 * max(0.0, dot(n, uDir));
+    } else if (vUv.x < -6.5) {
+      c = vec3(1.0, 0.96, 0.89) * vUv.y;
+      if (vUv.y < -2.5) c = vec3(0.40, 0.28, 0.19); // wood
+      else if (vUv.y < -1.5) c = vec3(0.34, 0.38, 0.40); // unlit lantern
+      else if (vUv.y < 0.0) c = vec3(0.83, 0.64, 0.35); // brass
+      c *= uWall * shadeAtWall * (0.65 + 0.36 * max(0.0, dot(n, uDir)));
+      if (vUv.y < -1.5 && vUv.y > -2.5) c = mix(c, lamp, max(uRooms.x, uRooms.y));
+      if (vUv.y > 0.95) c = vec3(0.78, 0.84, 0.95) * (uAmb * 0.92 + uSun * 0.36);
+    } else {
+      // Slide the view into the room behind the fixed frame. Keep the
+      // offset inside the spare border of each room even at a grazing angle.
+      float across = dot(normalize(vP.xz), vec2(-vN.z, vN.x));
+      vec2 uv = vUv + vec2(6.0 + 0.032 * across, 0.0);
+      vec3 inside = texture(uCottage, uv).rgb;
+      vec3 glass = (vec3(0.10, 0.15, 0.19) + 0.14 * inside.bgr) * uWall;
+      glass += uHaze * (0.03 * vLocal.y + 0.09 * abs(across));
+      vec3 warm = (inside * 1.11 + vec3(0.14, 0.085, 0.035)) * mix(vec3(1.0), lamp, 0.43);
+      c = mix(glass * shadeAtWall, warm, room);
+    }
+    o = vec4(air(c + spill, vP.z, vP.y), 1.0);
+    return;
+  }
+  vec3 t = texture(uArt, vUv).rgb; vec2 g = texture(uGlow, vUv).rg; // windows that light, and snow
+  if (uTurn.w > 1.5) g.x = 0.0; // new panes replace the low resolution glow
   if (vUv.x < -3.5) { // weathered wood, fish boxes, floats, pole and flag
     t = vUv.y < 5.5 ? vec3(0.42, 0.34, 0.26) : vec3(0.24, 0.19, 0.15);
     if (vUv.y > 9.5) {
@@ -797,15 +834,12 @@ void main() {
     if (o.a < (uHard > 0.5 ? grain : 0.02)) discard;
     return;
   }
-  vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vLocal.y));
-  c *= 1.0 + 0.50 * (clouds(vCloud) - 1.0);
+  vec3 c = t * uWall * shadeAtWall;
   // In our own woods the snow is a little bluer, as on their floor (WOODS).
   vec3 snowBase = vUv.x < -2.5 ? vec3(0.83) : t;
   vec3 white = uTurn.w < 0.5 ? snowy(snowBase, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
   c = mix(c, white, g.y * uSnow);
-  c = air(c, vP.z, vP.y);
-  float room = vLocal.x < 0.0 ? uRooms.x : uRooms.y;
-  if (vLocal.y > 3.15) room = max(uRooms.x, uRooms.y); // upstairs, including central gables
+  c = air(c + spill, vP.z, vP.y);
   o = vec4(mix(mix(c, lamp, g.x * room), uHaze, vMist), 1.0);
 }`,
 };

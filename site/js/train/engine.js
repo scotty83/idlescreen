@@ -74,17 +74,14 @@ const running = [];
 
 // A picture that never answers must not hold the screen's search open.
 const PICTURE_MS = 20000;
-function decoded(img) {
+function picture(name, timeout = PICTURE_MS) {
+  const img = new Image();
+  img.src = `${ART}${name}.webp`;
   let timer;
   return Promise.race([
     img.decode(),
-    new Promise((_, no) => { timer = setTimeout(() => no(new Error('picture timed out')), PICTURE_MS); }),
+    new Promise((_, no) => { timer = setTimeout(() => no(new Error('picture timed out')), timeout); }),
   ]).then(() => img).finally(() => clearTimeout(timer));
-}
-function picture(name) {
-  const img = new Image();
-  img.src = `${ART}${name}.webp`;
-  return decoded(img);
 }
 
 // Compiles in parallel where the driver can: link everything first, ask after.
@@ -187,14 +184,22 @@ function createRenderer(gl, route, noise, art, winter, still) {
     foliage: imageTexture(gl, art.foliage), canopy: imageTexture(gl, art.canopy, { repeat: true, both: true }),
     rock: imageTexture(gl, art.rock, { repeat: true, both: true }),
     berry: imageTexture(gl, art.berry, { repeat: true, both: true }), heath: imageTexture(gl, art.heath, { repeat: true, both: true }),
+    cottage: art.cottage && imageTexture(gl, art.cottage),
     walls: imageTexture(gl, art.walls), panes: imageTexture(gl, art.panes), hulls: imageTexture(gl, art.hulls), ports: imageTexture(gl, art.ports),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const [t, most] of [...[tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes, tex.hulls].map((t) => [t, 4]), ...(winter ? [] : [[tex.berry, 2], [tex.heath, 2]])]) {
+  if (aniso) for (const [t, most] of [...[tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes, tex.hulls, tex.cottage].filter(Boolean).map((t) => [t, 4]), ...(winter ? [] : [[tex.berry, 2], [tex.heath, 2]])]) {
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, most);
   }
+
+  // The other passes share units 0 through 4. Leave the cottage sheet on 5.
+  gl.activeTexture(gl.TEXTURE0 + 5);
+  gl.bindTexture(gl.TEXTURE_2D, tex.cottage || tex.walls);
+  gl.useProgram(prog.houses.p);
+  gl.uniform1i(prog.houses.u.uCottage, 5);
+  gl.activeTexture(gl.TEXTURE0);
 
   const buffer = (data, kind = gl.ARRAY_BUFFER, use = gl.STATIC_DRAW) => {
     const b = gl.createBuffer(); gl.bindBuffer(kind, b); gl.bufferData(kind, data, use); return b;
@@ -558,13 +563,16 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.bindVertexArray(homes.vao); gl.uniform3f(u.uRide, 1, 0, 0);
       for (const h of scenery.view.homes) {
         if (mirror && h.own) continue;
+        const { first, count, bank: skirt, detail, porch } = homes.runs[h.name];
+        const extra = h.own && tex.cottage ? detail : 0;
         gl.uniform1f(u.uEye, (h.own ? bank : above) + sway);
-        gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, h.own ? 1 : 0);
+        gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, extra ? 2 : h.own ? 1 : 0);
         const { left, right, tint, dusk, rooms } = h.lights;
         const on = plain((look.lit - dusk) / 0.24);
         gl.uniform3f(u.uRooms, left * on, right * on, tint);
+        if (extra) gl.uniform3fv(u.uPorch, porch);
         if (h.bank) gl.uniform2f(u.uFront, rooms ? rooms[0] : 0, rooms ? rooms[1] : 0);
-        gl.drawArrays(gl.TRIANGLES, homes.runs[h.name].first, homes.runs[h.name].count + (h.bank ? homes.runs[h.name].bank : 0));
+        gl.drawArrays(gl.TRIANGLES, first - extra, count + extra + (h.bank ? skirt : 0));
       }
       gl.uniform1f(u.uEye, above + sway);
       gl.uniform3f(u.uRooms, look.lit, look.lit, 0.5);
@@ -911,11 +919,12 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
     const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, hulls: 'boats', ports: 'boats-lit', grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
-    const [first, ...pictures] = await Promise.all([
+    const [first, cottage, ...pictures] = await Promise.all([
       loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on, winter),
+      picture('cottage-rooms', 2000).catch(() => null), // the ordinary shell still has windows
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
     ]);
-    const art = Object.fromEntries(pictures);
+    const art = { ...Object.fromEntries(pictures), cottage };
     seat = first;
     // Asked again: another view may have lost its context during the wait.
     if (gone() || blocked || Date.now() < calmAt) { stop(); return null; }

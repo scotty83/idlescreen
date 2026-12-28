@@ -622,7 +622,12 @@ function lanes(noise, sprites, winter) {
       const gap = cabin && (winter || !grazing(i)) ? 2.6 : 0;
       for (let j = -count; j < count; j++) {
         const x = at + (j + 0.5) * h * 5 + (j < 0 ? -gap : gap);
-        put(cabin ? 'nearfence' : 'nearwall', x, d, y, h, 0.88 + r() * 0.12, false, 0, 0);
+        const shade = 0.88 + r() * 0.12;
+        put(cabin ? 'nearfence' : 'nearwall', x, d, y, h, shade, false, 0, 0);
+        // Finish the run at the far end and again just before an open gate.
+        if (cabin && (j === count - 1 || (gap && j === -1))) {
+          put('nearpost', x + 2.5 * h, d, y, h, shade, false, 0, 0);
+        }
       }
     } },
   ];
@@ -701,7 +706,7 @@ const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOO
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
-const GIRTH = { nearsheep: 1.45, nearwall: 5, nearfence: 5, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
+const GIRTH = { nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
 const LIES = /^near(rock|stone|stump)/;
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
 const MAX_STANDS = 1500;

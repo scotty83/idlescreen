@@ -289,7 +289,8 @@ function sheep() {
 
 // Short lengths of retaining wall and split rail fence. The same stone,
 // end grain and dead wood as the forest floor, in the near-bank batch.
-function trackside(wall) {
+function trackside(kind) {
+  const wall = kind === 'wall';
   const m = mesh(), r = rng(473);
   function block(left, right, low, high, z, depth, cell, shade) {
     const front = z + depth, back = z - depth;
@@ -319,9 +320,14 @@ function trackside(wall) {
       }
     }
   } else {
-    // Place joins midway between posts, including across repeated sections.
-    for (const x of [-5 / 3, 0, 5 / 3]) block(x - 0.05, x + 0.05, -0.14, 0.95 + 0.07 * r(), 0, 0.06, CELL.dead, 0.88);
-    for (const y of [0.39, 0.77]) block(-2.5, 2.5, y, y + 0.095, 0.08, 0.034, CELL.dead, 1.15);
+    // Each section owns its left post. Only the last needs a post to
+    // its right, so neighbouring sections never draw the same timber twice.
+    const post = (x) => block(x - 0.05, x + 0.05, -0.14, 0.95 + 0.07 * r(), 0, 0.06, CELL.dead, 0.88);
+    if (kind === 'post') post(0);
+    else {
+      for (const x of [-2.5, -5 / 6, 5 / 6]) post(x);
+      for (const y of [0.39, 0.77]) block(-2.5, 2.5, y, y + 0.095, 0.08, 0.034, CELL.dead, 1.15);
+    }
   }
   return m.done(true);
 }
@@ -346,7 +352,7 @@ export function growTrees(winter = false) {
   const near = winter ? NEAR_BARE : NEAR, far = winter ? { ...FAR, bare: true, forks: 2, size: 0.10, sheets: 1, trim: 0 } : FAR;
   return {
     ...(!winter && { nearsheep: sheep() }),
-    nearwall: trackside(true), nearfence: trackside(false),
+    nearwall: trackside('wall'), nearfence: trackside('fence'), nearpost: trackside('post'),
     spruce1: spruce(1, { ...CONIFER, wide: 0.205 }), spruce2: spruce(2, { ...CONIFER, wide: 0.29 }), spruce3: spruce(3, { ...CONIFER, wide: 0.25, boughs: 6 }),
     spruce4: spruce(4, { ...CONIFER, wide: 0.27 }), spruce5: spruce(5, { ...CONIFER, wide: 0.23 }),
     pine1: pine(11, { cushions: 13, sheets: 5 }), pine2: pine(12, { cushions: 16, sheets: 5 }), pine3: pine(13, { cushions: 14, sheets: 5 }),

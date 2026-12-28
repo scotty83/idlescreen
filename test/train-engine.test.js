@@ -10,8 +10,8 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist'];
-  const gl = { canvas, lost: false, values: {} };
+  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn'];
+  const gl = { canvas, lost: false, values: {}, nearDraws: [] };
   const special = {
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
     getParameter: () => 'Fake GPU', getProgramParameter: (p, k) => (k === 'ACTIVE_UNIFORMS' ? uniforms.length : true),
@@ -19,6 +19,10 @@ function fakeGl(canvas) {
     uniform1f: (name, v) => { if (name) gl.values[name] = v; },
     uniform2fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform4f: (name, ...v) => { if (name) gl.values[name] = v; },
+    useProgram: () => { delete gl.values.uTurn; },
+    drawArrays: (mode, first, count) => {
+      if (gl.values.uTurn?.[3] && mode === 'TRIANGLES') gl.nearDraws.push([gl.values.uTurn[3], first, count]);
+    },
     isContextLost: () => gl.lost, checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
   };
   return new Proxy(gl, {
@@ -552,6 +556,37 @@ describe('the cabin', () => {
       expect(Number(frost.style.opacity)).toBeCloseTo(0.67 - 0.36 * dark);
     }
     expect(drawn.some((d) => d.name === 'frost')).toBe(false);
+  });
+
+  it('draws a cottage in one pass and falls back to its ordinary windows if the extra texture fails', async () => {
+    const { raiseHomes } = await import('../site/js/train/homes.js');
+    const { first, count, detail } = raiseHomes('norway').runs.redhouse;
+    for (const missing of [false, true]) {
+      HTMLImageElement.prototype.decode = async function () {
+        if (missing && this.src.endsWith('/cottage-rooms.webp')) throw new Error('missing');
+      };
+      const view = await engine.createTrain(host(), { route: 'norway', from: 4060, winter: false });
+      const gl = contexts.at(-1);
+      gl.nearDraws.length = 0;
+      beat(16);
+      expect(gl.nearDraws).toEqual([missing ? [1, first, count] : [2, first - detail, count + detail]]);
+      view.stop();
+    }
+  });
+
+  it('starts with the ordinary windows within two seconds if the cottage download stalls', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      HTMLImageElement.prototype.decode = async function () {
+        if (this.src.endsWith('/cottage-rooms.webp')) return new Promise(() => {});
+      };
+      const ready = engine.createTrain(host(), { route: 'norway', from: 4060, winter: false });
+      await vi.advanceTimersByTimeAsync(2000);
+      const view = await ready;
+      beat(16);
+      expect(contexts.at(-1).nearDraws[0][0]).toBe(1);
+      view.stop();
+    } finally { vi.useRealTimers(); }
   });
 
   it('can still show the view if the optional glass pictures fail', async () => {

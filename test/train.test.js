@@ -662,6 +662,36 @@ describe('the 3D trees', () => {
     expect(growTrees().near1.at).toEqual(all[0].set.near1.at);
   });
 
+  it('supports both ends of every rail with a single post, including either side of the entrance', () => {
+    for (const { route, winter, set } of all) {
+      const s = createScenery(route, noise, winter, Object.keys(set));
+      s.update(cabinAt(15).x);
+      const { stands, runs } = s.view;
+      const posts = [], ends = new Set();
+      for (const { name, from, count } of runs) {
+        if (name !== 'nearfence' && name !== 'nearpost') continue;
+        const { at } = set[name];
+        // Front face corners at ground level identify the edges of each post.
+        const feet = [], rails = new Set();
+        for (let i = 0; i < at.length; i += TREE_FLOATS) {
+          const [x, y, , , , nz] = at.subarray(i);
+          if (nz !== 1) continue;
+          if (y < 0) feet.push(x);
+          else if (y < 0.9) rails.add(x);
+        }
+        for (let j = from; j < from + count; j++) {
+          const [origin, , , size] = stands.subarray(j * STAND_FLOATS);
+          const mm = (x) => Math.round(1000 * (origin + x * size));
+          for (let k = 0; k < feet.length; k += 2) posts.push(mm((feet[k] + feet[k + 1]) / 2));
+          for (const x of rails) ends.add(mm(x));
+        }
+      }
+      expect(ends.size).toBeGreaterThan(2);
+      expect(new Set(posts).size).toBe(posts.length);
+      for (const x of ends) expect(posts).toContain(x);
+    }
+  });
+
   it('closes the cottage fence while the flock grazes on dry ground in summer', () => {
     const cottage = cabinAt(15);
     for (const { route, winter, set } of all) {
@@ -917,6 +947,40 @@ describe('the hamlets', () => {
 });
 
 describe('the building models', () => {
+  it('packs the rooms above the shingles in the 512 by 384 cottage texture', () => {
+    const file = readFileSync('site/assets/train/cottage-rooms.webp');
+    expect(file.toString('ascii', 8, 16)).toBe('WEBPVP8 ');
+    expect([file.readUInt16LE(26) & 0x3fff, file.readUInt16LE(28) & 0x3fff]).toEqual([512, 384]);
+  });
+
+  it('keeps glazing out of the distant models and shingles under the winter snow', () => {
+    for (const set of ['norway', 'norway-winter']) {
+      const { at, runs } = raiseHomes(set);
+      const near = Object.keys(runs).filter((name) => runs[name].detail);
+      expect(near.sort()).toEqual(['darkcabin', 'ochrehouse', 'redhouse', 'turfcabin']);
+      for (const name of near) {
+        const { first, detail, porch } = runs[name];
+        expect(porch.every(Number.isFinite)).toBe(true);
+        expect(detail % 3).toBe(0);
+        let panes = 0, roof = 0;
+        for (let i = first - detail; i < first; i++) {
+          const [, , , nx, ny, nz, u, v] = at.subarray(i * HOME_FLOATS);
+          expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 3);
+          if (u === -7) continue; // solid fittings
+          if (u <= -8) {
+            expect(u >= -9 && v >= 2 / 3 && v <= 1).toBe(true);
+            roof++;
+          } else {
+            expect(u >= -6 && u <= -5 && v > 0 && v < 2 / 3).toBe(true);
+            panes++;
+          }
+        }
+        expect(panes).toBeGreaterThan(0);
+        expect(roof).toBe(name === 'turfcabin' && set === 'norway' ? 6 : 0);
+      }
+    }
+  });
+
   for (const set of ['norway', 'norway-winter']) it(`have faces that stand the right way out, on their own sheet (${set})`, () => {
     const { at, runs } = raiseHomes(set);
     expect(at.every(Number.isFinite)).toBe(true);
