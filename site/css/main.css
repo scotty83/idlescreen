@@ -1336,6 +1336,8 @@ body.mode-ambient .gear--edit { display: none; }
 .ss-opt .row--pill { flex: 1; background: none; border: 2px solid rgba(255, 255, 255, 0.3); border-radius: 999px; }
 .ss-opt .row--pill.is-selected { outline: none; background: rgba(255, 255, 255, 0.95); border-color: rgba(255, 255, 255, 0.3); color: rgba(0, 0, 0, 0.95); }
 .ss-prev { flex: none; min-height: 64px; padding: 0 26px; }
+.ss-opt :disabled { opacity: 0.45; cursor: default; } /* as a blocked toggle; what it needs is written under it */
+.pane__hint.ss-suboption { margin-block: 2px 12px; }
 .ss-suboption { margin-left: 26px; } /* nests the Hour-markers toggle under the World clocks option */
 .segmented.ss-suboption { justify-self: start; align-self: flex-start; width: max-content; }
 .ss-striprow { margin-top: 22px; } /* breathing room between the source list and the info-strip toggle */

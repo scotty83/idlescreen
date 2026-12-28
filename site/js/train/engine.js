@@ -17,7 +17,7 @@ import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_
 import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
-import { trainBarred, largePictures, recallPace, rememberPace } from './board.js';
+import { trainBarred, openContext, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS } from './homes.js';
 import * as S from './shaders.js';
@@ -68,23 +68,6 @@ export const trainBlocked = () => blocked;
 // settings preview (`front`) covers the screensaver, so it stays last even when
 // the schedule starts a screensaver underneath it.
 const running = [];
-
-const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render/i;
-
-function openContext(canvas) {
-  const gl = canvas.getContext('webgl2', {
-    // Smoothing and depth live in a target of our own.
-    alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
-  });
-  if (!gl) return { why: 'no WebGL2' };
-  const info = gl.getExtension('WEBGL_debug_renderer_info');
-  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
-  if (SOFTWARE.test(name)) {
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return { why: 'software rendering' };
-  }
-  return { gl, name };
-}
 
 // A picture that never answers must not hold the screen's search open.
 const PICTURE_MS = 20000;

@@ -4,7 +4,7 @@
  * What a board can take of the train window, and what it remembers of that.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { trainBarred, largePictures, recallPace, rememberPace } from '../site/js/train/board.js';
+import { trainBarred, trainLacks, largePictures, recallPace, rememberPace } from '../site/js/train/board.js';
 
 const DAY = 86400000;
 const board = (model, more = {}) => vi.stubGlobal('navigator', { userAgent: `Mozilla/5.0 (Linux; RoomOS; Cisco ${model}) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/6.10.3 Chrome/134.0.6998.208 Safari/537.36`, ...more });
@@ -24,6 +24,23 @@ describe('which boards', () => {
     for (const model of ['Board Pro 55', 'Board Pro 55 G2', 'Desk Pro G2', 'Desk Mini', 'Desk', 'Board Pro 75 G3']) { board(model); expect(trainBarred(), model).toBe(false); }
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Macintosh) Room Navigator' });
     expect(trainBarred()).toBe(false);
+  });
+
+  it('says what a board lacks, asking again until it lacks nothing, and holds on to no context', () => {
+    let gives = null, asked = 0, let_go = 0;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => { asked++; return gives; });
+    const gpu = (name) => ({ RENDERER: 1, getParameter: () => name, getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { let_go++; } } : null) });
+    try {
+      board('Room Navigator');
+      expect([trainLacks(), asked]).toEqual(['model', 0]);
+      board('Board Pro 55 G2');
+      expect(trainLacks()).toBe('no WebGL2');
+      gives = gpu('Google SwiftShader');
+      expect([trainLacks(), let_go]).toEqual(['software rendering', 1]);
+      gives = gpu('ANGLE (NVIDIA Tegra)');
+      expect([trainLacks(), let_go, asked]).toEqual([null, 2, 3]);
+      expect([trainLacks(), asked]).toEqual([null, 3]);
+    } finally { vi.restoreAllMocks(); }
   });
 
   it('opens the large pictures only on a dense screen with the memory for them', () => {

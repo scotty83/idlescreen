@@ -18,7 +18,7 @@ import { stepTime, fmtHM } from '../modes.js';
 import { toggleIn, applyNameKey, nameAutoCap, searchStations, canAddTicker, TICKER_MAX, foldAt, marketsRect } from './pickers.js';
 import { attachReorder, foldHeadHtml, tickerRowsHtml } from './reorder.js';
 import { itemCapacity } from '../capacity.js';
-import { trainBarred } from '../train/board.js';
+import { trainLacks } from '../train/board.js';
 import { paneHtml as whatsNewHtml, railFootHtml, loadChangelog, fitChangelog, wireChangelog } from './whatsnew.js';
 
 // The card names this surface shows come from the catalogue now, and so do
@@ -1498,10 +1498,11 @@ async function openSsPreview(source) {
 async function renderScreensaver() {
   const ss = state.cfg.screensaver;
   const CLOCK_IDS = ['clock', 'worldclocks', 'clockrow'];
+  const lacks = Object.keys(TRAIN_SOURCES).some(isLaunched) ? trainLacks() : null; // why the train cannot run here, or null
   const OPTIONS = [
     ['art', 'Art slideshow', ''],
     ...Object.entries(CURATED_SOURCES).map(([id, s]) => [id, s.label, 'curated slideshow']),
-    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, trainBarred() ? 'not available on this board' : 'animated 3D view (beta)']),
+    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, { null: 'animated 3D view (beta)', 'no WebGL2': 'needs WebGL' }[lacks] ?? 'not available on this board']),
     ['photos', 'iCloud Photos', state.cfg.photos.album ? '' : 'no album connected yet'],
     ['gdrivephotos', 'GDrive Photos', state.cfg.gdrivephotos.album ? '' : 'no folder connected yet'],
     ['clock', 'Big clock', ''],
@@ -1514,25 +1515,38 @@ async function renderScreensaver() {
     return `<div class="segmented ss-suboption" role="group" aria-label="${label}">${Object.entries(names).map(([id, name]) =>
       `<button class="seg ${now === id ? 'is-active' : ''}" data-ss-${key}="${id}" aria-pressed="${now === id}">${name}</button>`).join('')}</div>`;
   };
+  // A board that cannot run it cannot pick it: what it needs stands underneath,
+  // and what shows meanwhile where it was picked already.
+  const trainHelp = (picked) => {
+    const help = [
+      lacks === 'no WebGL2' ? 'WebGL is off on this board. To use the train window, turn it on in the device settings, under WebEngine, Features, WebGL.' : '',
+      picked ? (lacks === 'no WebGL2' ? 'Until then, the Art slideshow shows instead.' : 'The Art slideshow shows instead.') : '',
+    ].filter(Boolean).join(' ');
+    return help && `<p class="pane__hint ss-suboption" id="ss-train-help">${help}</p>`;
+  };
   pane().innerHTML = `
     <h2 class="pane__title">Screensaver</h2>
     <p class="pane__hint">The screensaver only shows when Display
       mode is <b>Always screensaver</b>, or <b>Scheduled</b> outside the dashboard windows
       (Settings → Display). To have no screensaver, set Display to <b>Always dashboard</b>.</p>
-    <div class="rows">${OPTIONS.map(([id, label, note]) => `
+    <div class="rows">${OPTIONS.map(([id, label, note]) => {
+      const off = TRAIN_SOURCES[id] && lacks ? ' disabled' : '';
+      return `
       <div class="ss-opt">
-        <button class="row row--tap row--pill ${ss.source === id ? 'is-selected' : ''}" data-ss-src="${id}" aria-pressed="${ss.source === id}">
+        <button class="row row--tap row--pill ${ss.source === id ? 'is-selected' : ''}" data-ss-src="${id}" aria-pressed="${ss.source === id}"${off}>
           <span class="row__label">${label}${note ? ` <small>· ${note}</small>` : ''}</span>
         </button>
-        <button class="btn btn--ghost ss-prev" data-ss-prev="${id}">Preview</button>
+        <button class="btn btn--ghost ss-prev" data-ss-prev="${id}"${off}>Preview</button>
       </div>
+      ${off ? trainHelp(ss.source === id) : ''}
       ${CLOCK_IDS.includes(id) && ss.source === id ? `
       ${id === 'worldclocks' ? switchRow('Hour markers', { on: ss.markers, attr: 'data-ss-markers', row: 'row row--control ss-suboption' }) : ''}
       ${switchRow('Backdrop image <small>· a daily photo behind the clock</small>', { on: ss.backdrop, attr: 'data-ss-backdrop', row: 'row row--control ss-suboption' })}` : ''}
-      ${TRAIN_SOURCES[id] && ss.source === id ? `
+      ${TRAIN_SOURCES[id] && ss.source === id && !off ? `
       ${trainChoice('light', 'Light outside the train', TRAIN_LIGHTS)}
       ${trainChoice('snow', 'Snow outside the train', TRAIN_SNOW)}
-      ${switchRow('Train sway <small>· the view rocks gently; turn it off if motion bothers you</small>', { on: ss.sway !== false, attr: 'data-ss-sway', row: 'row row--control ss-suboption' })}` : ''}`).join('')}</div>
+      ${switchRow('Train sway <small>· the view rocks gently; turn it off if motion bothers you</small>', { on: ss.sway !== false, attr: 'data-ss-sway', row: 'row row--control ss-suboption' })}` : ''}`;
+    }).join('')}</div>
     ${switchRow('Show the info strip (weather + next trains) along the bottom', { on: ss.strip, attr: 'data-ss-strip', row: 'row row--control ss-striprow' })}
     <p class="pane__hint">If a photo source loses its album, the board falls back to the Art slideshow, so the screen never goes empty. Press Save to apply.</p>`;
   pane().querySelectorAll('[data-ss-src]').forEach((row) =>

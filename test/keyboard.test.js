@@ -407,10 +407,37 @@ describe('Settings switches say what they switch', () => {
     },
   );
 
+  // Before the test below, which gives this board a GPU: a yes is kept.
+  it('does not let a board without WebGL pick the train, and says what to turn on', async () => {
+    const at = async (source) => {
+      board();
+      await openSettings(normalizeConfig({ screensaver: { source } }), { focus: 'screensaver' });
+      await settle();
+      return { row: document.querySelector('[data-ss-src="trainnorway"]'), preview: document.querySelector('[data-ss-prev="trainnorway"]'), help: document.querySelector('#ss-train-help') };
+    };
+    const { row, preview, help } = await at('art');
+    expect([row.disabled, preview.disabled]).toEqual([true, true]);
+    expect(row.textContent).toContain('needs WebGL');
+    expect(help.textContent).toMatch(/WebEngine, Features, WebGL\.$/);
+    row.click(); preview.click();
+    expect(document.querySelector('.ss-preview')).toBeNull();
+    expect(document.querySelector('[data-ss-src="art"]').getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelectorAll('.settings__pane .ss-opt :disabled')).toHaveLength(2); // and nothing else
+    // Picked already, on a board where it was turned off since: what shows instead, and no options for it.
+    const then = await at('trainnorway');
+    expect([then.row.disabled, then.row.getAttribute('aria-pressed')]).toEqual([true, 'true']);
+    expect(then.help.textContent).toMatch(/Until then, the Art slideshow shows instead\.$/);
+    expect(document.querySelector('[data-ss-light], [data-ss-snow], [data-ss-sway]')).toBeNull();
+    document.querySelector('[data-ss-src="clock"]').click();
+    expect(document.querySelector('[data-ss-src="clock"]').getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('turns the train\'s sway off and on again, and keeps nothing of it when on', async () => {
     board();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ getExtension: () => null, getParameter: () => 'a GPU' });
     await openSettings(normalizeConfig({ screensaver: { source: 'trainnorway' } }), { focus: 'screensaver' });
     await settle();
+    expect(document.querySelector('#ss-train-help, .ss-opt :disabled')).toBeNull();
     const sway = () => document.querySelector('.settings__pane [data-ss-sway]');
     const now = () => [sway().getAttribute('aria-checked'), hasUnsavedChanges()];
     expect(now()).toEqual(['true', false]);

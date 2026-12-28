@@ -8,6 +8,36 @@
 const CANNOT = /RoomOS;[^)]*Room Navigator/i;
 export const trainBarred = () => CANNOT.test(globalThis.navigator?.userAgent ?? '');
 
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+
+export function openContext(canvas) {
+  const gl = canvas.getContext('webgl2', {
+    // Smoothing and depth live in a target of our own.
+    alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
+  });
+  if (!gl) return { why: 'no WebGL2' };
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+  if (SOFTWARE.test(name)) {
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return { why: 'software rendering' };
+  }
+  return { gl, name };
+}
+
+// Why it cannot run here, for the settings to say before anyone picks it: a model
+// that cannot, no WebGL2 (RoomOS has it off until someone turns it on), or a
+// software renderer. Null where it can. A yes is kept, and a no asked afresh.
+let able = false;
+export function trainLacks() {
+  if (trainBarred()) return 'model';
+  if (able) return null;
+  const { gl, why = null } = openContext(document.createElement('canvas'));
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  able = Boolean(gl);
+  return why;
+}
+
 // The cabin's four large pictures take 33 MB each once opened, all at once. On
 // a Navigator, with its 4 GB, that closed the page. The ordinary ones are a
 // quarter of it.
