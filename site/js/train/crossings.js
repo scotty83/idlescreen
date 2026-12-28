@@ -2,7 +2,7 @@
 // so measure the time since passing a landmark in metres of travel.
 import { rng } from './noise.js';
 import { SPEED } from './ride.js';
-import { ARM, arm, armMiddle, landHeight } from './scenery.js';
+import { ARM, arm, armMiddle, HALF_FOV, landHeight } from './scenery.js';
 
 export function meteor(x) {
   const stretch = 2300, i = Math.floor(x / stretch);
@@ -17,6 +17,7 @@ export function meteor(x) {
 // Only the narrow inlets take a viaduct. Both ends must run well
 // inside the rock. Keep it in front of the distant island lane.
 export const HALF_SPAN = 308;
+export const HALF_TRAIN = 60; // five 24 m carriages
 export function bridge(noise, i) {
   const a = arm(i);
   if (a.rise !== 12) return null;
@@ -38,7 +39,15 @@ export function bridge(noise, i) {
     }
     portals.push(side * low);
   }
-  return { x, d, y, portals, way: r() < 0.5 ? -1 : 1, meet: x + (r() - 0.5) * 124, speed: 17 + 6 * r() };
+  const way = r() < 0.5 ? -1 : 1, offset = (r() - 0.5) * 124, speed = 17 + 6 * r();
+  // While the other train runs from midspan to the tunnel we travel too.
+  // Keep the portal in the glass from the first carriage to the last,
+  // allowing a little room for the window frame and sway.
+  const portal = portals[way < 0 ? 0 : 1];
+  const centre = portal - Math.abs(portal) * SPEED / speed;
+  const room = (HALF_FOV - 0.06) * d - HALF_TRAIN * SPEED / speed;
+  const meet = x + Math.max(centre - room, Math.min(offset, centre + room));
+  return { x, d, y, portals, way, meet, speed };
 }
 
 export function crossings(noise) {

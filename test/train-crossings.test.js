@@ -26,6 +26,11 @@ describe('a passing train', () => {
         expect(landHeight(noise, x + portal, d - 4)).toBeCloseTo(y - 3, -1);
       }
       const middle = near(meet);
+      const tunnel = portals[way < 0 ? 0 : 1];
+      for (const end of [-60, 60]) {
+        const viewer = meet + (Math.abs(tunnel) - end) * SPEED / speed;
+        expect(Math.abs(x + tunnel - viewer)).toBeLessThan((HALF_FOV - 0.05) * d);
+      }
       expect(middle.centre).toBeCloseTo(0);
       expect(near(meet + SPEED).centre).toBeCloseTo(way * speed);
       expect(bridgeParts(near(meet + SPEED * 30).centre)).toBe(13);
