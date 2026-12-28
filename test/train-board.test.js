@@ -97,3 +97,57 @@ describe('the pace it remembers', () => {
     expect(recallPace(1.25)).toBe(0);
   });
 });
+
+describe('a board that loses the page under the train', () => {
+  const MINUTE = 60000;
+  // What a page is told that opens now.
+  const opens = async () => {
+    const at = Date.now();
+    vi.stubGlobal('performance', { now: () => Date.now() - at });
+    vi.resetModules();
+    return import('../site/js/train/board.js');
+  };
+  const dies = async (after, away = 20000) => { // a run that ends with its page, and the page after it
+    const page = await opens();
+    page.beginRun();
+    vi.advanceTimersByTime(after);
+    const back = Date.now() + away;
+    vi.clearAllTimers(); // which turns the clock back as well
+    vi.setSystemTime(back);
+  };
+
+  it('counts what ends early and comes straight back, and gives it a day off after three', async () => {
+    expect((await opens()).trainFalls()).toBe(0);
+    for (const n of [1, 2, 3]) { await dies(40000); expect((await opens()).trainFalls()).toBe(n); }
+    vi.setSystemTime(Date.now() + DAY + MINUTE);
+    expect((await opens()).trainFalls()).toBe(0);
+  });
+
+  it('holds nothing against a run that ended in good order, a goodbye, or a page that was away', async () => {
+    const page = await opens(), end = page.beginRun(), other = page.beginRun();
+    end(); end();
+    expect(JSON.parse(kept.get('sgn.trainrun')).up).toBeGreaterThan(0); // the other is still up
+    other();
+    expect((await opens()).trainFalls()).toBe(0);
+    (await opens()).beginRun();
+    window.dispatchEvent(new Event('pagehide'));
+    expect((await opens()).trainFalls()).toBe(0);
+    await dies(40000, 3 * MINUTE);
+    expect((await opens()).trainFalls()).toBe(0);
+  });
+
+  it('forgets the falls once a run gets past its first five minutes, and stops marking', async () => {
+    await dies(40000); await dies(40000);
+    await dies(6 * MINUTE);
+    expect(JSON.parse(kept.get('sgn.trainrun'))).toEqual({ falls: [] });
+    expect((await opens()).trainFalls()).toBe(0);
+  });
+
+  it('is not put off by what it cannot read, or cannot keep', async () => {
+    for (const junk of ['{', 'null', '7', '{"up":"x","falls":"y"}', '{"falls":[null,"a"]}']) { kept.set('sgn.trainrun', junk); expect((await opens()).trainFalls(), junk).toBe(0); }
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } });
+    const page = await opens();
+    expect(() => page.beginRun()()).not.toThrow();
+    expect(page.trainFalls()).toBe(0);
+  });
+});

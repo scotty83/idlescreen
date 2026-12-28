@@ -437,23 +437,23 @@ describe('buildings', () => {
   });
 });
 
-describe('beta gating', () => {
+describe('which boards are offered it', () => {
   it('a board saved on the old Midwest route gets a screensaver that exists', () => {
     expect(SCREENSAVER_SOURCES).toContain(normalizeConfig({ v: 3, screensaver: { source: 'trainmidwest' } }).screensaver.source);
   });
 
-  it('is a known source everywhere and offered on staging only', () => {
+  it('is a known source, offered on production as on beta', () => {
     for (const id of Object.keys(TRAIN_SOURCES)) {
       expect(SCREENSAVER_SOURCES).toContain(id);
       expect(isLaunched(id, 'beta.idlescreen.app')).toBe(true);
-      expect(isLaunched(id, 'idlescreen.app')).toBe(false);
+      expect(isLaunched(id, 'idlescreen.app')).toBe(true);
       expect(normalizeConfig({ screensaver: { source: id } }).screensaver.source).toBe(id);
     }
   });
 
-  it('a beta config that reaches production shows Art', () => {
+  it('is kept by a config that reaches production from beta', () => {
     vi.stubGlobal('location', { hostname: 'idlescreen.app' });
-    expect(normalizeConfig({ screensaver: { source: 'trainnorway' } }).screensaver.source).toBe('art');
+    expect(normalizeConfig({ screensaver: { source: 'trainnorway', light: 'night' } }).screensaver).toMatchObject({ source: 'trainnorway', light: 'night' });
     vi.unstubAllGlobals();
   });
 });

@@ -680,6 +680,10 @@ ignored, the same as any other unknown fragment key.)
 
 - a **slideshow** — the Art rotation, the curated **Landscapes** folder, or
   either photo widget's album;
+- the **Train window** — a live WebGL2 view from a train through Norway, with
+  three cabins (swipe), lamps to tap, and settings for light, snow and sway. A
+  board with WebGL off, or a Room Navigator, cannot select it, and one that
+  cannot keep pace shows Art instead;
 - one of three **clock faces** — **Big clock** (a giant digital time + date),
   **World clocks** (an analog dial per World Clock city, night cities dimmed),
   or **Clock + world times** (digital hero with a city row);

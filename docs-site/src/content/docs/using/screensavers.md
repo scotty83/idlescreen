@@ -1,6 +1,6 @@
 ---
 title: Screensavers
-description: "Slideshows, three clock faces, and an info strip with your weather and next departures."
+description: "Slideshows, a live train window, three clock faces, and an info strip with your weather and next departures."
 ---
 
 ![The art screensaver: a full-screen painting with a slim clock and temperature band](../../../assets/art-screensaver.jpeg)
@@ -19,11 +19,39 @@ Choose **Always dashboard** to turn the screensaver off.
 - **Landscapes** shows a collection of landscape photographs.
 - **[iCloud Photos](/docs/widgets/images/icloud-photos/)** and **[GDrive Photos](/docs/widgets/images/gdrive-photos/)** use the album or folder you set up for that widget.
 
+**Train window**
+
+- **Train window: Norway** shows a live 3D view from a seat on a train, with fjords, forests and villages passing by. See [Train window](#train-window) for its controls, its settings and what it needs.
+
 **Clock faces**
 
 - **Big clock** shows the time and date.
 - **World clocks** shows an analog dial for each of your [World Clock cities](/docs/widgets/reference/world-clock/). Dials dim at night in each city.
 - **Clock + world times** shows the local time above a row of up to nine cities outside your time zone.
+
+## Train window
+
+![The train window screensaver: a wood-panelled cabin with green seats and a table lamp, and a fjord with boats and a village outside](../../../assets/train-window.jpeg)
+
+The board draws the ride as it goes, so it isn't a video and doesn't loop.
+There are three cabins, and a different one appears each time it starts.
+
+- **Swipe left or right** to change cabins.
+- **Tap a lamp** to turn it on or off. The wall lights switch together.
+
+When you select it, three settings appear below it:
+
+- The light outside: **A day in 20 min** runs through a whole day every 20 minutes, and the cabin's lamps go off late at night and come back on in the early morning. **Local time** follows the sun at your board's location. **Always night** keeps it dark, with northern lights.
+- The snow outside: **Snow in winter** shows snow from mid-November through March. You can also choose **Snow all year** or **No snow**.
+- **Train sway** rocks the view gently. Turn it off if motion bothers you. If your device is set to reduce motion, the view stands still and updates once a minute.
+
+### Turn on WebGL
+
+The train window needs WebGL, which is off by default on Cisco devices.
+While it's off, you can't select the train window. Ask an administrator to
+turn it on in the device settings under **WebEngine > Features > WebGL**.
+
+The train window isn't available on Room Navigator.
 
 ## Three toggles
 
@@ -32,6 +60,8 @@ Choose **Always dashboard** to turn the screensaver off.
 - **Backdrop image** adds a daily photograph behind any of the three clock faces.
 
 Swipe left or right to browse a slideshow or change the clock's backdrop.
+
+On the train window, a swipe changes the cabin.
 
 ## Fallback behavior
 
@@ -43,3 +73,6 @@ source again every five minutes.
 If a single photo fails, the previous image stays on screen. If a clock
 backdrop fails, the clock stays visible and the board tries the image
 again in five minutes.
+
+If a device can't run the train window smoothly, the picture gets a little
+softer first. If that isn't enough, the board shows **Art slideshow** instead.

@@ -20,14 +20,6 @@ export default {
       url.pathname = '/info';
       return env.ASSETS.fetch(new Request(url, request));
     }
-    // The train window's test page, by an address that can be typed or pasted
-    // into a board: its underscore comes out of some chats with a backslash
-    // before it (which a browser may send as a second slash), and the board then
-    // reports a 404.
-    if (/^\/+(%5C)?_?train-test$/i.test(url.pathname)) {
-      url.pathname = '/_train-test';
-      return env.ASSETS.fetch(new Request(url, request));
-    }
     return env.ASSETS.fetch(request);
   },
 };

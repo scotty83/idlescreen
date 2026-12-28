@@ -196,6 +196,25 @@ describe('a train view', () => {
     expect(contexts).toHaveLength(0);
   });
 
+  it('comes back lighter after a fall, and after three in a row not at all but in the preview', async () => {
+    const now = Date.now(), kept = new Map(), asked = [];
+    vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });
+    vi.stubGlobal('innerWidth', 1920); vi.stubGlobal('devicePixelRatio', 2);
+    HTMLImageElement.prototype.decode = async function () { asked.push(this.src); };
+    const start = async (falls, more) => {
+      kept.set('sgn.trainrun', JSON.stringify({ falls: Array(falls).fill(now) })); asked.length = 0;
+      vi.resetModules(); engine = await import('../site/js/train/engine.js');
+      const v = await engine.createTrain(host(), { route: 'norway', ...more }), big = asked.some((src) => /-4k/.test(src));
+      v?.stop();
+      return [Boolean(v), big];
+    };
+    expect(await start(0)).toEqual([true, true]);
+    expect(await start(1)).toEqual([true, false]);
+    expect(await start(3)).toEqual([false, false]);
+    expect(asked).toEqual([]);
+    expect(await start(3, { front: true })).toEqual([true, false]);
+  });
+
   it('starts as sharp as it ended, and a board too slow last time is asked again by the preview only', async () => {
     const kept = new Map();
     vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });

@@ -11,7 +11,7 @@ You can change several sections before saving.
 
 - **Display** controls [when the dashboard appears](/docs/using/display-modes/). Choose a 12-hour or 24-hour clock under **Time format**. Tap **Shown as** under **Greeting name** to edit your name.
 - **Weather** sets the location for Weather, Air & Sky and Surf. Search for a city or a five-digit US ZIP code. US locations default to °F and other locations to °C. You can change the units.
-- **Screensaver** lets you choose and [preview a clock or slideshow](/docs/using/screensavers/).
+- **Screensaver** lets you choose and [preview a slideshow, train window or clock](/docs/using/screensavers/).
 - **Setup code** lets you [enter a code](/docs/codes/setup-codes/), copy a dashboard to another board or [save a backup link](/docs/codes/back-up-your-board/).
 
 ## Per-widget sections

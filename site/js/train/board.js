@@ -2,6 +2,8 @@
 // how large its pictures may be, and how sharp and how fast it turned out to
 // run last time.
 
+const DAY = 86400000;
+
 // Models that were tried and cannot. A Room Navigator draws eight frames a
 // second of the plainest version there is (2026-12-27). Only a model that was
 // tried belongs here: a new one gets its chance, and the pacer judges it.
@@ -38,6 +40,45 @@ export function trainLacks() {
   return why;
 }
 
+// A board that runs out of memory loses the whole page, without a word to it, and
+// would come back to the same view only to lose it again. So a run leaves a mark
+// for its first five minutes, and takes it away when it ends in good order. A page
+// that opens within two minutes of a mark left lying counts it as a fall. After one,
+// the cabins come in their ordinary pictures; after three in a row the train has a
+// day off (the preview still tries). A run that gets past its five minutes clears them.
+const RUN = 'sgn.trainrun', SOON = 2 * 60000, SOUND = 5 * 60000;
+let views = 0, marking = 0, begun = 0, falls = null;
+const write = (mark) => { try { window.localStorage.setItem(RUN, JSON.stringify({ ...mark, falls })); } catch { /* it cannot learn, then */ } };
+export function trainFalls() {
+  if (falls === null) { // the first to ask since the page opened
+    let last = null;
+    try { last = JSON.parse(window.localStorage.getItem(RUN)); } catch { /* as above */ }
+    const opened = Date.now() - performance.now(), away = opened - last?.up;
+    falls = Array.isArray(last?.falls) ? last.falls.filter(Number.isFinite) : [];
+    if (away > -5000 && away < SOON) falls.push(opened);
+    if (last) write();
+  }
+  return falls.filter((at) => Math.abs(Date.now() - at) < DAY).length;
+}
+function mark() {
+  const up = Date.now();
+  if (up - begun < SOUND) { write({ up }); return; }
+  clearInterval(marking); falls = []; write();
+}
+// Answers what to call when the run is over. The preview may lie over another view: one run.
+export function beginRun() {
+  trainFalls();
+  if (views++ === 0) { begun = Date.now(); mark(); marking = setInterval(mark, 10000); }
+  let over = false;
+  return () => {
+    if (over) return;
+    over = true;
+    if (--views === 0) { clearInterval(marking); write(); }
+  };
+}
+// A reload of our own, or a browser that says goodbye, is no fall.
+globalThis.addEventListener?.('pagehide', () => { if (views) write(); });
+
 // The cabin's four large pictures take 33 MB each once opened, all at once. On
 // a Navigator, with its 4 GB, that closed the page. The ordinary ones are a
 // quarter of it.
@@ -47,7 +88,7 @@ export const largePictures = () => (innerWidth || 1920) * (globalThis.devicePixe
 // not stumble down the same steps in front of everyone. Kept for a day, since
 // the cause may have been something else the board was doing; and for a week
 // when, given another chance from the top, it ended up as low again.
-const KEY = 'sgn.trainpace', DAY = 86400000;
+const KEY = 'sgn.trainpace';
 function read(sharp) {
   let p = null;
   try { p = JSON.parse(window.localStorage.getItem(KEY)); } catch { /* storage blocked, or not ours to read */ }

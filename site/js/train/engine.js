@@ -17,7 +17,7 @@ import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_
 import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
-import { trainBarred, openContext, largePictures, recallPace, rememberPace } from './board.js';
+import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS } from './homes.js';
 import * as S from './shaders.js';
@@ -700,9 +700,11 @@ function createGpuClock(gl) {
 // has to stop on its own; the element is already gone by then.
 export async function createTrain(host, { route, before = null, loc, light = 'cycle', cabin = 'oak', touch = false, tour = null, readout = false, front = false, from = null, snow = 'season', sway = true, winter = route === 'norway' && snowLies(snow, new Date()), onFail = () => {}, stale = () => false } = {}) {
   if (blocked || Date.now() < calmAt) return null;
+  const fell = trainFalls();
+  if (!front && fell >= 3) return null; // it keeps taking the page down with it
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
-  const big = largePictures();
+  const big = largePictures() && !fell;
   // One frame a minute is within any board's reach.
   const pace = still ? 0 : recallPace(sharp);
   // Too slow last time, even at the lowest. The preview does try again, there.
@@ -772,11 +774,13 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
 
   let gl = null, name = '';
   let dead = false, handed = false, raf = 0, timer = 0;
+  const endRun = beginRun();
   const lost = (e) => { e.preventDefault(); fail('context lost'); };
 
   function stop() {
     if (dead) return;
     dead = true;
+    endRun();
     watch.disconnect();
     cancelAnimationFrame(raf); clearInterval(timer);
     removeEventListener('resize', fit);

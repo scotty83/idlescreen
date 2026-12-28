@@ -418,15 +418,16 @@ describe('Settings switches say what they switch', () => {
     const { row, preview, help } = await at('art');
     expect([row.disabled, preview.disabled]).toEqual([true, true]);
     expect(row.textContent).toContain('needs WebGL');
-    expect(help.textContent).toMatch(/WebEngine, Features, WebGL\.$/);
+    expect(help.textContent).toBe('WebGL is disabled on this device. To use the train window, ask an administrator to turn it on in the device settings under WebEngine > Features > WebGL.');
     row.click(); preview.click();
     expect(document.querySelector('.ss-preview')).toBeNull();
     expect(document.querySelector('[data-ss-src="art"]').getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelectorAll('.settings__pane .ss-opt :disabled')).toHaveLength(2); // and nothing else
-    // Picked already, on a board where it was turned off since: what shows instead, and no options for it.
+    // Picked already, on a board where it was turned off since: the list marks what shows, and has no options for it.
     const then = await at('trainnorway');
-    expect([then.row.disabled, then.row.getAttribute('aria-pressed')]).toEqual([true, 'true']);
-    expect(then.help.textContent).toMatch(/Until then, the Art slideshow shows instead\.$/);
+    expect([then.row.disabled, then.row.getAttribute('aria-pressed')]).toEqual([true, 'false']);
+    expect(document.querySelector('[data-ss-src="art"]').getAttribute('aria-pressed')).toBe('true');
+    expect(hasUnsavedChanges()).toBe(false); // looking changes nothing: WebGL on again, and the train is back
     expect(document.querySelector('[data-ss-light], [data-ss-snow], [data-ss-sway]')).toBeNull();
     document.querySelector('[data-ss-src="clock"]').click();
     expect(document.querySelector('[data-ss-src="clock"]').getAttribute('aria-pressed')).toBe('true');

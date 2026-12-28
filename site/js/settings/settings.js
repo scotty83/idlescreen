@@ -1423,6 +1423,8 @@ async function renderChart() {
   });
 }
 
+const NEEDS_WEBGL = 'WebGL is disabled on this device. To use the train window, ask an administrator to turn it on in the device settings under WebEngine &gt; Features &gt; WebGL.';
+
 // Full-screen preview of a screensaver source; any tap exits. Clock faces
 // render instantly (pure); art/photos show one image from their source.
 async function openSsPreview(source) {
@@ -1469,7 +1471,7 @@ async function openSsPreview(source) {
       if (view) rememberCabin(view.cabin);
       const why = {
         model: 'The train window does not run on this model.',
-        'no WebGL2': 'The train window needs WebGL, which is off. Turn it on in the device settings, under WebEngine, Features, WebGL.',
+        'no WebGL2': NEEDS_WEBGL,
       }[trainBlocked()] ?? 'This board cannot show the train window.';
       if (!view && ov.isConnected) ov.innerHTML = `<div class="ss-preview__hint">${why}<br>The screensaver will show the Art slideshow instead. Tap to close.</div>`;
     } else if (source === 'art') {
@@ -1502,7 +1504,7 @@ async function renderScreensaver() {
   const OPTIONS = [
     ['art', 'Art slideshow', ''],
     ...Object.entries(CURATED_SOURCES).map(([id, s]) => [id, s.label, 'curated slideshow']),
-    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, { null: 'animated 3D view (beta)', 'no WebGL2': 'needs WebGL' }[lacks] ?? 'not available on this device']),
+    ...Object.entries(TRAIN_SOURCES).filter(([id]) => isLaunched(id)).map(([id, s]) => [id, s.label, { null: 'animated 3D view', 'no WebGL2': 'needs WebGL' }[lacks] ?? 'not available on this device']),
     ['photos', 'iCloud Photos', state.cfg.photos.album ? '' : 'no album connected yet'],
     ['gdrivephotos', 'GDrive Photos', state.cfg.gdrivephotos.album ? '' : 'no folder connected yet'],
     ['clock', 'Big clock', ''],
@@ -1515,15 +1517,10 @@ async function renderScreensaver() {
     return `<div class="segmented ss-suboption" role="group" aria-label="${label}">${Object.entries(names).map(([id, name]) =>
       `<button class="seg ${now === id ? 'is-active' : ''}" data-ss-${key}="${id}" aria-pressed="${now === id}">${name}</button>`).join('')}</div>`;
   };
-  // A board that cannot run it cannot pick it: what it needs stands underneath,
-  // and what shows meanwhile where it was picked already.
-  const trainHelp = (picked) => {
-    const help = [
-      lacks === 'no WebGL2' ? 'WebGL is off on this device. To use the train window, turn it on in the device settings, under WebEngine, Features, WebGL.' : '',
-      picked ? (lacks === 'no WebGL2' ? 'Until then, the Art slideshow shows instead.' : 'The Art slideshow shows instead.') : '',
-    ].filter(Boolean).join(' ');
-    return help && `<p class="pane__hint ss-suboption" id="ss-train-help">${help}</p>`;
-  };
+  // A device that cannot run it cannot pick it. Picked elsewhere (a setup code), or
+  // before WebGL was turned off, it stays in the config, and the list marks what
+  // shows in its place: Art (screensaver.js, fallbackFor).
+  const picked = TRAIN_SOURCES[ss.source] && lacks ? 'art' : ss.source;
   pane().innerHTML = `
     <h2 class="pane__title">Screensaver</h2>
     <p class="pane__hint">The screensaver only shows when Display
@@ -1533,16 +1530,16 @@ async function renderScreensaver() {
       const off = TRAIN_SOURCES[id] && lacks ? ' disabled' : '';
       return `
       <div class="ss-opt">
-        <button class="row row--tap row--pill ${ss.source === id ? 'is-selected' : ''}" data-ss-src="${id}" aria-pressed="${ss.source === id}"${off}>
+        <button class="row row--tap row--pill ${picked === id ? 'is-selected' : ''}" data-ss-src="${id}" aria-pressed="${picked === id}"${off}>
           <span class="row__label">${label}${note ? ` <small>· ${note}</small>` : ''}</span>
         </button>
         <button class="btn btn--ghost ss-prev" data-ss-prev="${id}"${off}>Preview</button>
       </div>
-      ${off ? trainHelp(ss.source === id) : ''}
+      ${off && lacks === 'no WebGL2' ? `<p class="pane__hint ss-suboption" id="ss-train-help">${NEEDS_WEBGL}</p>` : ''}
       ${CLOCK_IDS.includes(id) && ss.source === id ? `
       ${id === 'worldclocks' ? switchRow('Hour markers', { on: ss.markers, attr: 'data-ss-markers', row: 'row row--control ss-suboption' }) : ''}
       ${switchRow('Backdrop image <small>· a daily photo behind the clock</small>', { on: ss.backdrop, attr: 'data-ss-backdrop', row: 'row row--control ss-suboption' })}` : ''}
-      ${TRAIN_SOURCES[id] && ss.source === id && !off ? `
+      ${TRAIN_SOURCES[id] && picked === id ? `
       ${trainChoice('light', 'Light outside the train', TRAIN_LIGHTS)}
       ${trainChoice('snow', 'Snow outside the train', TRAIN_SNOW)}
       ${switchRow('Train sway <small>· the view rocks gently; turn it off if motion bothers you</small>', { on: ss.sway !== false, attr: 'data-ss-sway', row: 'row row--control ss-suboption' })}` : ''}`;
