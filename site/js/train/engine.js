@@ -13,7 +13,7 @@
 import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, KEEPS, landHeight } from './scenery.js';
+import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, KEEPS, landHeight } from './scenery.js';
 import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
@@ -41,7 +41,7 @@ const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen 
 // metres. The near ones say how fast the train goes, the far ones how deep the air is.
 const FLAKES = [[9, 1.7], [14, 1.7], [21, 1.9], [31, 2.3], [46, 3.0], [70, 4.2]];
 const MOON = [-0.31, 0.232], MOON_SIZE = 0.012; // where the sky hangs it (shaders.js): across and up, a metre off
-const LAND_FROM = 170, LAND_TO = 9500, ROWS_OUT = 240;
+const ROWS_OUT = 240;
 const SINK = 0.92, WIND = -0.35; // metres a second
 // How far a flake goes by in a frame: all of it, whatever the shutter does, and
 // no more, or every flake would flash long whenever a frame came late.
@@ -138,22 +138,12 @@ function noiseTexture(gl, noise) {
   return t;
 }
 
-// A grid that is fine across the view and coarser with distance. Each row's
-// points sit at whole multiples of its spacing along the track, so they stay on
-// the land as the train moves (the shader slides the row back by whole steps);
-// points fixed to the window instead make every ridge line crawl. Spacings are
-// 1, 1.5, 2, 3... so that all of them divide GRID_PERIOD, the distance the
-// shader's position wraps at.
-export const GRID_PERIOD = 3072;
-export function gridSpacing(least) {
-  const two = 2 ** Math.ceil(Math.log2(least));
-  return two * 0.75 >= least ? two * 0.75 : two;
-}
+export { gridSpacing, GRID_PERIOD };
 // Neighbouring rows share columns only at one spacing, so where it widens a new
 // band starts, two rows early: the overlap is the same land and leaves no gap.
 export function landGrid(cols, rows, near, far) {
   const out = (r) => near * (far / near) ** (r / rows);
-  const gapAt = (r) => gridSpacing(2 * out(r) * HALF_FOV * 1.04 / (cols - 2));
+  const gapAt = (r) => landGap(out(r), cols);
   const at = [], index = [];
   let lines = 0;
   for (let r = 0; r <= rows;) {
@@ -236,7 +226,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
     }
     return { count: at.length / 3, vao: vao(() => { buffer(new Float32Array(at)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1); }) };
   })();
-  const land = slopes(300, 125), landSeen = slopes(220, 80); // ripples hide the difference
+  const land = slopes(...LAND_GRID), landSeen = slopes(...MIRROR_GRID); // ripples hide the difference
   const ground = flat([[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
 

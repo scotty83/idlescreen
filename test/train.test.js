@@ -1058,6 +1058,31 @@ describe('patterns on the land', () => {
 });
 
 describe('the far shore', () => {
+  it('roots the pine on the point of fjord 61 in both banks, with no shadow over open water', () => {
+    const s = createScenery('norway', buildNoise(), false, Object.keys(growTrees()));
+    for (const at of [122778, 122880]) {
+      s.update(at);
+      const { stands, runs, base, cards, cardCount } = s.view;
+      const roots = [];
+      for (const { name, from, count } of runs) {
+        if (name !== 'pine2') continue;
+        for (let i = from; i < from + count; i++) {
+          const [dx, y, d] = stands.subarray(i * STAND_FLOATS, i * STAND_FLOATS + 3);
+          if (Math.abs(base + dx - 122866.55) < 0.1 && Math.abs(d - 376.75) < 0.1) roots.push(y);
+        }
+      }
+      // At this trunk the smooth hill is 18.20 m, the visible triangle
+      // 16.29 m, and the coarser one in the reflection 15.40 m.
+      expect(roots).toHaveLength(1);
+      expect(roots[0]).toBeLessThan(15.4);
+      expect(roots[0]).toBeGreaterThan(14);
+      for (let i = 0; i < cardCount; i++) {
+        const off = i * CARD_FLOATS;
+        if (cards[off + 10] === 2) expect(Math.abs(cards[off + 2] - 376.754)).toBeGreaterThan(0.001);
+      }
+    }
+  });
+
   it('lies between the water and the trees all along: none stands with its feet wet', () => {
     const noise = buildNoise(), s = createScenery('norway', noise, false, Object.keys(growTrees()));
     let some = 0, onRock = 0;

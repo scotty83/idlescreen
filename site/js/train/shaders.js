@@ -117,6 +117,7 @@ uniform float uCell; // how far into its own stretch the train is: the middle on
 // The slope's slow parts, for the land's fragments to finish: the first three
 // octaves as read, the slope without its ridges, and what the ridges weigh.
 vec3 gOct[3]; vec2 gLow, gRise; float gWeigh, gWall, gLie; // and how level the land lies at large, 1 to 0
+float gCrease;
 vec3 terrain(vec2 p) { // height, d/dx, d/dd
   vec3 s = oct(6, p);
   vec3 b = oct(2, p);
@@ -141,6 +142,9 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   }
   float by = 1.0 - clear; vec2 dby = -dclear;
   da = da * (1.0 + 1.5 * by) + 1.5 * a * dby; a *= 1.0 + 1.5 * by;
+  // Where the two banks cross within half a grid row, their crest
+  // can stand above the drawn slope. Only the treetops need this.
+  gCrease = abs(a - 4.4 * e) - 0.016 * p.y * abs(da.y - 4.4 * de.y);
   if (4.4 * e < a) { a = 4.4 * e; da = 4.4 * de; }
   float raw = a * 0.15;
   float knee = clamp(raw - 20.0, 0.0, 28.0); // eases to level: a hard stop shows as a crease
@@ -587,6 +591,8 @@ void main() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0); vTree = vec4(0.0); vMist = 0.0;
   if (abs(p.x) > p.y / uProj.x * 1.02 + 8.0) return;
   vec3 land = terrain(p);
+  // A row can bridge this crease below the point sampled by the tree.
+  if (gCrease < 0.0) return;
   float broad = oct(3, p).x;
   // How steeply the ground meets the line of sight: 0 at the crest, more where it
   // faces the window, less where it is turned away. From one edge of the window to

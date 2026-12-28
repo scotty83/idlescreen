@@ -231,6 +231,37 @@ export function landHeight(noise, x, d, ridges = 6) {
   return d * (0.175 + room * (1 - Math.exp(-over / room)) + 0.04 * over + 0.14 * (1 - Math.exp(-over / room)) * (ridge - 0.72));
 }
 
+// A grid that is fine across the view and coarser with distance. Each row's
+// points sit at whole multiples of its spacing along the track, so they stay on
+// the land as the train moves (the shader slides the row back by whole steps);
+// points fixed to the window instead make every ridge line crawl. Spacings are
+// 1, 1.5, 2, 3... so that all of them divide GRID_PERIOD, the distance the
+// shader's position wraps at.
+export const GRID_PERIOD = 3072;
+export function gridSpacing(least) {
+  const two = 2 ** Math.ceil(Math.log2(least));
+  return two * 0.75 >= least ? two * 0.75 : two;
+}
+
+export const landGap = (d, cols) => gridSpacing(2 * d * HALF_FOV * 1.04 / (cols - 2));
+export const LAND_FROM = 170, LAND_TO = 9500;
+export const LAND_GRID = [300, 125], MIRROR_GRID = [220, 80]; // columns, rows
+
+// On a sharp headland the triangles cut across the crest. Plant on the
+// triangle under the trunk, not on the higher point between its corners.
+// The diagonal and world-aligned rows are the ones in landGrid().
+function meshHeight(ground, x, d, [cols, rows]) {
+  const ratio = LAND_TO / LAND_FROM;
+  const row = Math.floor(Math.log(d / LAND_FROM) / Math.log(ratio) * rows);
+  const near = LAND_FROM * ratio ** (row / rows), far = LAND_FROM * ratio ** ((row + 1) / rows);
+  const gap = landGap(far, cols);
+  const left = Math.floor(x / gap) * gap;
+  const u = (x - left) / gap, v = (d - near) / (far - near);
+  const right = ground(left + gap, near), back = ground(left, far);
+  if (u + v <= 1) return right * u + back * v + ground(left, near) * (1 - u - v);
+  return right * (1 - v) + back * (1 - u) + ground(left + gap, far) * (u + v - 1);
+}
+
 // ---- the cards ----
 
 // The buildings of a Norwegian hamlet (their sizes are with their shapes, in
@@ -403,6 +434,15 @@ function lanes(noise, sprites, winter) {
   const all = [
     // Forest along the far shore and up the first slopes.
     { len: 60, reach: 1300, fill(x0, r, put) {
+      // Once per tree when this cell is built. The same trunk must also
+      // reach the coarser bank in the water. Leave bare rock bare, and
+      // omit a flat shadow where the ground drops away beneath it.
+      const plant = (kind, x, d, y, tall, shade, shadow) => {
+        const soil = Math.min(meshHeight(ground, x, d, LAND_GRID), meshHeight(ground, x, d, MIRROR_GRID));
+        if (soil < 1.8 || y - soil > tall * 0.25) return;
+        const root = Math.min(y, soil - 0.4);
+        put(kind, x, d, root, tall, shade, shadow && root === y && ground(x + tall * 0.65, d) >= root - 0.5);
+      };
       const about = [-1, 0, 1].flatMap((k) => village(Math.floor(x0 / HAMLET) + k)).filter(([, x]) => x > x0 - 30 && x < x0 + 90);
       for (let i = 0; i < 58; i++) {
         const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
@@ -413,7 +453,7 @@ function lanes(noise, sprites, winter) {
         const birch = h < 14 && r() < 0.4, tall = (birch ? 9 : 12) + r() * 8;
         const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
         if (about.some((home) => against(home, kind, x, d, tall)) || bare(x, d) || rocky(x, d, h) || cliff(x, d)) continue;
-        put(kind, x, d, h - 0.6, tall, 0.66 + r() * 0.30, h < 30);
+        plant(kind, x, d, h - 0.6, tall, 0.66 + r() * 0.30, h < 30);
       }
       // And whole ones all along the edge of it, where the meadows end: what is painted
       // on the slope begins behind them.
@@ -424,7 +464,7 @@ function lanes(noise, sprites, winter) {
         d += r() ** 2 * 12;
         if (d >= SOLID_TO || bare(x, d) || rocky(x, d, ground(x, d)) || cliff(x, d)) continue;
         const birch = r() < 0.22, tall = (birch ? 7 : 8) + r() * 8, kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
-        if (!about.some((home) => against(home, kind, x, d, tall))) put(kind, x, d, ground(x, d) - 0.4, tall, 0.62 + r() * 0.30, d < 420);
+        if (!about.some((home) => against(home, kind, x, d, tall))) plant(kind, x, d, ground(x, d) - 0.4, tall, 0.62 + r() * 0.30, d < 420);
       }
     } },
     // A hamlet at the waterline every so often.
