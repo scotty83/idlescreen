@@ -3,7 +3,6 @@ import { buildNoise } from '../site/js/train/noise.js';
 import { ARM, CARD_FLOATS, HALF_FOV, createScenery, landHeight } from '../site/js/train/scenery.js';
 import { SPEED } from '../site/js/train/ride.js';
 import { bridge, crossings, meteor, HALF_SPAN } from '../site/js/train/crossings.js';
-import { bridgeParts } from '../site/js/train/shaders.js';
 
 const noise = buildNoise();
 
@@ -33,8 +32,8 @@ describe('a passing train', () => {
       }
       expect(middle.centre).toBeCloseTo(0);
       expect(near(meet + SPEED).centre).toBeCloseTo(way * speed);
-      expect(bridgeParts(near(meet + SPEED * 30).centre)).toBe(13);
-      expect(bridgeParts(near(meet).centre)).toBe(18);
+      expect(near(meet + SPEED * 30).passing).toBe(false);
+      expect(middle.passing).toBe(true);
       near(meet + ARM);
       expect(near(meet)).toEqual(middle);
     }

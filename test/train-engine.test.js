@@ -10,10 +10,13 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const gl = { canvas, lost: false };
+  const uniforms = ['uLights', 'uMeteor'];
+  const gl = { canvas, lost: false, values: {} };
   const special = {
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
-    getParameter: () => 'Fake GPU', getProgramParameter: (p, k) => (k === 'ACTIVE_UNIFORMS' ? 0 : true),
+    getParameter: () => 'Fake GPU', getProgramParameter: (p, k) => (k === 'ACTIVE_UNIFORMS' ? uniforms.length : true),
+    getActiveUniform: (p, i) => ({ name: uniforms[i] }), getUniformLocation: (p, name) => name,
+    uniform4f: (name, ...v) => { if (name) gl.values[name] = v; },
     isContextLost: () => gl.lost, checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
   };
   return new Proxy(gl, {
@@ -71,6 +74,22 @@ describe('its styles', () => {
 });
 
 describe('a train view', () => {
+  it('keeps the streaks of train light on the water after the last boat leaves', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(148.25 / 600);
+    const view = await engine.createTrain(host(), { route: 'norway', from: 198979, tour: 36, winter: false });
+    expect(contexts[0].values.uLights[0]).toBeGreaterThan(0);
+    view.stop();
+  });
+
+  it('never leaves a shooting star hanging in a reduced-motion sky', async () => {
+    for (const still of [false, true]) {
+      vi.stubGlobal('matchMedia', () => ({ matches: still }));
+      const view = await engine.createTrain(host(), { route: 'norway', from: 714, tour: 36 });
+      expect(contexts.at(-1).values.uMeteor[3]).toBe(still ? 0 : 1);
+      view.stop();
+    }
+  });
+
   it('draws each flake as long as the train went, on a late frame too', () => {
     expect(engine.flakeRun(1 / 30) / engine.flakeRun(1 / 60)).toBeCloseTo(2);
     expect(engine.flakeRun(1 / 30)).toBeCloseTo((SPEED - 0.35) / 30, 3); // metres, the wind being with it

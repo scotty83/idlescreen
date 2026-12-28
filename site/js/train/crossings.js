@@ -17,7 +17,7 @@ export function meteor(x) {
 // Only the narrow inlets take a viaduct. Both ends must run well
 // inside the rock. Keep it in front of the distant island lane.
 export const HALF_SPAN = 308;
-export const HALF_TRAIN = 60; // five 24 m carriages
+const HALF_TRAIN = 60; // five 24 m carriages
 export function bridge(noise, i) {
   const a = arm(i);
   if (a.rise !== 12) return null;
@@ -56,6 +56,7 @@ export function crossings(noise) {
     const i = Math.floor(x / ARM);
     if (index !== i) { index = i; span = bridge(noise, i); }
     if (!span || Math.abs(x - span.x) > HALF_SPAN + span.d * 0.56) return null;
-    return { ...span, centre: span.way * span.speed * (x - span.meet) / SPEED };
+    const centre = span.way * span.speed * (x - span.meet) / SPEED;
+    return { ...span, centre, passing: Math.abs(centre) < HALF_SPAN + HALF_TRAIN };
   };
 }

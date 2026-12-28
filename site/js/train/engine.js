@@ -186,7 +186,7 @@ function sheet(profile) {
 
 const frac = (v) => v - Math.floor(v);
 
-function createRenderer(gl, route, noise, art, winter) {
+function createRenderer(gl, route, noise, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
   const prog = buildPrograms(gl, { sky: S.SKY, bridge: S.BRIDGE, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
@@ -422,7 +422,7 @@ function createRenderer(gl, route, noise, art, winter) {
     look.amb[1] += 0.058 * lights; look.amb[2] += 0.024 * lights;
     if (veil) for (let i = 0; i < 3; i++) look.sun[i] *= 1 - 0.25 * veil * mood.night;
     if (winter) look.water = look.water.map((v) => v * 0.8);
-    const span = crossing(x), streak = mood.night > 0 ? meteor(x) : null;
+    const span = crossing(x), streak = !still && mood.night > 0 ? meteor(x) : null;
     const fresh = scenery.update(x);
     const car = mood.night ? traffic(x) : null;
     const beams = look.lit ? scenery.view.islands.map((isle) =>
@@ -499,7 +499,7 @@ function createRenderer(gl, route, noise, art, winter) {
         gl.uniform2f(b.uTrain, span.centre, look.lit);
         gl.uniform2fv(b.uPortals, span.portals);
         gl.bindVertexArray(empty);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, S.bridgeParts(span.centre));
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, span.passing ? 18 : 13);
       }
     };
     const wood = (mirror) => {
@@ -608,7 +608,7 @@ function createRenderer(gl, route, noise, art, winter) {
       const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       // Keep the linear sampler inside the part refreshed this frame. A
       // narrow gap in the woods may have old reflections on either side.
-      if (mood.night > 0.7 && right > left && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights)) {
+      if (mood.night > 0.7 && right > left && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing)) {
         light = plain((mood.night - 0.7) / 0.3);
         first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }
@@ -892,7 +892,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     }
     ({ gl, name } = opened);
     canvas.addEventListener('webglcontextlost', lost);
-    paint = createRenderer(gl, route, buildNoise(), art, winter);
+    paint = createRenderer(gl, route, buildNoise(), art, winter, still);
     pacer = createPacer(sharp, pace, (step) => rememberPace(sharp, step));
     gpu = createGpuClock(gl);
   } catch (err) {

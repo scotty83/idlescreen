@@ -5,7 +5,7 @@
 // in a wall that the camera never moves behind, so there is no rotation, and
 // the horizon sits where the plate's perspective wants it rather than mid-glass.
 
-import { HALF_SPAN, HALF_TRAIN } from './crossings.js';
+import { HALF_SPAN } from './crossings.js';
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -1041,7 +1041,6 @@ void main() {
 // A single batch of boxes for the deck, ten tapered piers, two tunnel mouths and five
 // carriages. Draw the same geometry in the reflection. The mountains
 // themselves mask the cars as they enter the rock at either end.
-export const bridgeParts = (centre) => Math.abs(centre) < HALF_SPAN + HALF_TRAIN ? 18 : 13;
 export const BRIDGE = {
   vert: `${HEAD}${PLACE}
 uniform vec4 uSpan; // midspan x, rail height, depth and direction of travel
@@ -1067,7 +1066,7 @@ void main() {
     // The concrete tunnel liners continue back into the mountain.
     float sideOfValley = vPart == 11 ? -1.0 : 1.0;
     float portal = vPart == 11 ? uPortals.x : uPortals.y;
-    p = vec3(portal + 16.0 * (q.x + sideOfValley), 1.0 + 6.2 * q.y, q.z * 4.1);
+    p = vec3(portal + 4.0 * (q.x + sideOfValley), 1.0 + 6.2 * q.y, q.z * 4.1);
   } else {
     // Taper the cab windscreen at the head and tail.
     float end = float(vPart - 15);
