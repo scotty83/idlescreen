@@ -117,7 +117,7 @@ const viewingArt = () => !!$('art-viewer') && !$('art-viewer').hidden;
 const savers = setupSavers(
   cfg,
   sample,
-  () => still,
+  () => still || night.inert || scroll >= 4.25,
   () => {
     paint();
     wave();
@@ -400,6 +400,7 @@ function paint() {
   layer('boardTitle', show);
   layer('console', still ? show : ease((scroll - 0.83) / 0.27) * (1 - ease((scroll - 1.58) / 0.29)));
   layer('night', still ? second : ease((scroll - 2.06) / 0.55));
+  savers.syncMotion();
   $('intro').style.transform = 'translate(-50%,-50%) scale(' + (1 - first * 0.42) + ')';
   $('progress').style.setProperty('--pct', 5 + 95 * clamp(position / 3.25) + '%');
   if (scroll > 1.35) savers.prepare();

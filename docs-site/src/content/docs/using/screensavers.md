@@ -33,6 +33,8 @@ Choose **Always dashboard** to turn the screensaver off.
 
 ![The train window screensaver: a wood-panelled cabin with green seats and a table lamp, and a fjord with boats and a village outside](../../../assets/train-window.jpeg)
 
+To see a short recording of the ride on a snowy night, open the [homepage screensaver previews](https://idlescreen.io/#screensaver) and choose **Train window: Norway**.
+
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 

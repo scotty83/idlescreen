@@ -26,7 +26,7 @@ export async function buildHome(repo, out) {
     entryNames: 'assets/home/[name]-[hash]',
     assetNames: 'assets/home/[name]-[hash]',
     publicPath: './',
-    loader: { '.webp': 'file' },
+    loader: { '.webp': 'file', '.mp4': 'file' },
     define: {
       ORBIT_FIXTURES: JSON.stringify(fixtures),
       ORBIT_ART: JSON.stringify({ title, artist, year }),

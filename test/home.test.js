@@ -201,7 +201,9 @@ describe('public interactive preview', () => {
   });
 
   it('offers five screensavers and aligns every blue arc with its hour hand', () => {
-    expect(document.querySelectorAll('#saverChoices button')).toHaveLength(5);
+    expect(Array.from(document.querySelectorAll('#saverChoices button'), (b) => b.getAttribute('aria-label'))).toEqual([
+      'World clocks', 'Clock + world times', 'Art', 'Landscapes', 'Train window: Norway',
+    ]);
     const dials = document.querySelectorAll('#cities .cf-dial');
     expect(dials).toHaveLength(5);
     for (const dial of dials) {
@@ -216,5 +218,33 @@ describe('public interactive preview', () => {
         (parseFloat(arc.getAttribute('stroke-dasharray')) / Number(arc.getAttribute('pathLength'))) * 360;
       expect(end).toBeCloseTo(angle);
     }
+  });
+
+  it('keeps a still train preview until motion is enabled and reuses the recording in full screen', () => {
+    const page = $('#experience');
+    page.scrollTop = 2.79 * page.clientHeight;
+    page.onscroll();
+    tap('#saverChoices button:nth-child(2)');
+    expect($('#legend').textContent).toContain('Local time');
+    tap('#saverChoices button:nth-child(3)');
+    expect($('#legend').textContent).toContain('Sample data');
+    tap('#saverChoices button:last-child');
+    const video = $('#saverStage video');
+    expect(video.poster).toContain('norway.webp');
+    expect(video.hasAttribute('src')).toBe(false);
+    expect(video.muted && video.loop && video.playsInline).toBe(true);
+    const play = vi.spyOn(video, 'play').mockResolvedValue();
+    const pause = vi.spyOn(video, 'pause');
+    tap('#motion');
+    expect(play).toHaveBeenCalled();
+    expect(video.src).toContain('norway.mp4');
+    tap('#saverExpand');
+    expect($('#saverBoard video')).toBe(video);
+    tap('#saverDialog button');
+    expect($('#saverStage video')).toBe(video);
+    tap('#motion');
+    expect(pause).toHaveBeenCalled();
+    tap('#saverChoices button:first-child');
+    expect(video.isConnected).toBe(false);
   });
 });

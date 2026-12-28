@@ -724,7 +724,8 @@ body:has(#expand-view:not([hidden])) #experience {
 .saverSurface .backdrop {
   animation: none;
 }
-.saverSurface > img {
+.saverSurface > img,
+.saverSurface > video {
   width: 100%;
   height: 100%;
 }

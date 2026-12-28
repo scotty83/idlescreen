@@ -191,6 +191,9 @@ describe('public homepage', () => {
     const photos = readdirSync(join(out, 'assets/home')).filter((name) => name.endsWith('.webp'));
     expect(photos).toHaveLength(6);
     for (const file of photos) expect(bundle).toContain('assets/home/' + file);
+    const clip = readdirSync(join(out, 'assets/home')).find((name) => /^norway-.*\.mp4$/.test(name));
+    expect(clip).toBeTruthy();
+    expect(bundle).toContain('assets/home/' + clip);
   });
 });
 
