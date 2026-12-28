@@ -45,30 +45,32 @@ export function trainLacks() {
 // for its first five minutes, and takes it away when it ends in good order. A page
 // that opens within two minutes of a mark left lying counts it as a fall. After one,
 // the cabins come in their ordinary pictures; after three in a row the train has a
-// day off (the preview still tries). A run that gets past its five minutes clears them.
+// day off (the preview still tries). A run that gets past its five minutes clears all
+// but the last, which may have been the large pictures' doing: they stay away for its
+// day. Where no mark can be kept, nobody would ever know: ordinary pictures there too.
 const RUN = 'sgn.trainrun', SOON = 2 * 60000, SOUND = 5 * 60000;
-let views = 0, marking = 0, begun = 0, falls = null;
-const write = (mark) => { try { window.localStorage.setItem(RUN, JSON.stringify({ ...mark, falls })); } catch { /* it cannot learn, then */ } };
+let views = 0, marking = 0, begun = 0, falls = null, keeps = false;
+const write = (mark) => { try { window.localStorage.setItem(RUN, JSON.stringify({ ...mark, falls })); keeps = true; } catch { keeps = false; } };
 export function trainFalls() {
   if (falls === null) { // the first to ask since the page opened
     let last = null;
-    try { last = JSON.parse(window.localStorage.getItem(RUN)); } catch { /* as above */ }
+    try { last = JSON.parse(window.localStorage.getItem(RUN)); } catch { /* storage blocked, or not ours to read */ }
     const opened = Date.now() - performance.now(), away = opened - last?.up;
     falls = Array.isArray(last?.falls) ? last.falls.filter(Number.isFinite) : [];
     if (away > -5000 && away < SOON) falls.push(opened);
-    if (last) write();
+    write();
   }
-  return falls.filter((at) => Math.abs(Date.now() - at) < DAY).length;
+  return Math.max(keeps ? 0 : 1, falls.filter((at) => Math.abs(Date.now() - at) < DAY).length);
 }
 function mark() {
-  const up = Date.now();
-  if (up - begun < SOUND) { write({ up }); return; }
-  clearInterval(marking); falls = []; write();
+  // Not by the clock for how long: a board may set it after it has started.
+  if (performance.now() - begun < SOUND) { write({ up: Date.now() }); return; }
+  clearInterval(marking); falls = falls.slice(-1); write();
 }
 // Answers what to call when the run is over. The preview may lie over another view: one run.
 export function beginRun() {
   trainFalls();
-  if (views++ === 0) { begun = Date.now(); mark(); marking = setInterval(mark, 10000); }
+  if (views++ === 0) { begun = performance.now(); mark(); marking = setInterval(mark, 10000); }
   let over = false;
   return () => {
     if (over) return;

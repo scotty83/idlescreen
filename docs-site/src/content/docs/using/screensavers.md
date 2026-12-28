@@ -55,7 +55,7 @@ The train window isn't available on Room Navigator.
 
 ## Three toggles
 
-- **Show the info strip** adds weather and upcoming departures along the bottom. During slideshows it also shows the time. If a source stops updating, its readings disappear until it recovers.
+- **Show the info strip** adds weather and upcoming departures along the bottom. During slideshows and on the train window, it also shows the time. If a source stops updating, its readings disappear until it recovers.
 - **Hour markers** adds tick marks to the **World clocks** dials.
 - **Backdrop image** adds a daily photograph behind any of the three clock faces.
 

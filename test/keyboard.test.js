@@ -440,6 +440,27 @@ describe('Settings switches say what they switch', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('a preview whose pictures did not come promises nothing about the screensaver', async () => {
+    let why = null;
+    vi.doMock('../site/js/train/engine.js', () => ({ createTrain: async () => null, trainBlocked: () => why }));
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = () => ({ getExtension: () => null, getParameter: () => 'a GPU' });
+    const says = async () => {
+      board();
+      await openSettings(normalizeConfig({ screensaver: { source: 'trainnorway' } }), { focus: 'screensaver' });
+      await settle();
+      document.querySelector('[data-ss-prev="trainnorway"]').click();
+      const text = await vi.waitFor(() => { const t = document.querySelector('.ss-preview').textContent; expect(t).toContain('Tap to close'); return t; });
+      document.querySelector('.ss-preview').remove();
+      return text;
+    };
+    try {
+      expect(await says()).toBe('Preview unavailable right now. Tap to close.');
+      why = 'shader';
+      expect(await says()).toContain('will show the Art slideshow instead');
+    } finally { HTMLCanvasElement.prototype.getContext = get; vi.doUnmock('../site/js/train/engine.js'); }
+  });
+
   it('turns the train\'s sway off and on again, and keeps nothing of it when on', async () => {
     board();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ getExtension: () => null, getParameter: () => 'a GPU' });

@@ -1469,6 +1469,7 @@ async function openSsPreview(source) {
         onFail: () => { ov.innerHTML = '<div class="ss-preview__hint">This board could not keep the train window running. Tap to close.</div>'; },
       });
       if (view) rememberCabin(view.cabin);
+      else if (!trainBlocked()) throw new Error('not now'); // a picture that did not come: the train itself may be fine
       const why = {
         model: 'The train window does not run on this model.',
         'no WebGL2': NEEDS_WEBGL,

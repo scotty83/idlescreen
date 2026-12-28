@@ -136,10 +136,14 @@ describe('a board that loses the page under the train', () => {
     expect((await opens()).trainFalls()).toBe(0);
   });
 
-  it('forgets the falls once a run gets past its first five minutes, and stops marking', async () => {
+  it('forgets all falls but the last once a run gets past its first five minutes, and stops marking', async () => {
     await dies(40000); await dies(40000);
     await dies(6 * MINUTE);
-    expect(JSON.parse(kept.get('sgn.trainrun'))).toEqual({ falls: [] });
+    const left = JSON.parse(kept.get('sgn.trainrun'));
+    expect([left.up, left.falls.length]).toEqual([undefined, 1]);
+    // What the large pictures took down does not get them back because the ordinary ones held.
+    for (let n = 0; n < 3; n++) { expect((await opens()).trainFalls()).toBe(1); await dies(6 * MINUTE); }
+    vi.setSystemTime(Date.now() + DAY);
     expect((await opens()).trainFalls()).toBe(0);
   });
 
@@ -148,6 +152,20 @@ describe('a board that loses the page under the train', () => {
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } });
     const page = await opens();
     expect(() => page.beginRun()()).not.toThrow();
-    expect(page.trainFalls()).toBe(0);
+    expect(page.trainFalls()).toBe(1); // no mark, no telling: as after a fall
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full'); } });
+    expect((await opens()).trainFalls()).toBe(1);
+  });
+
+  it('counts the five minutes by the page, not by a clock put right meanwhile', async () => {
+    let gone = 0;
+    vi.stubGlobal('performance', { now: () => gone });
+    vi.resetModules();
+    (await import('../site/js/train/board.js')).beginRun();
+    vi.setSystemTime(Date.now() + 60 * MINUTE); gone = 10000;
+    vi.advanceTimersByTime(10000);
+    expect(JSON.parse(kept.get('sgn.trainrun')).up).toBeGreaterThan(0); // still marking
+    gone = 5 * MINUTE; vi.advanceTimersByTime(10000);
+    expect(JSON.parse(kept.get('sgn.trainrun'))).toEqual({ falls: [] });
   });
 });

@@ -140,7 +140,9 @@ export async function loadCabin(id, picture, big, on) {
     const c = document.createElement('canvas');
     c.className = `trainwin__cabin trainwin__cabin--${kind}`;
     c.width = w; c.height = h;
-    return { c, ctx: c.getContext('2d'), kind, stale: true };
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('no room for a cabin'); // now, while there is another to stay in
+    return { c, ctx, kind, stale: true };
   };
   const plate = (kind) => layer(kind, big ? 3840 : W, big ? 2161 : H);
   const day = plate('day'), night = plate('night');

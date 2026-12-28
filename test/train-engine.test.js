@@ -154,6 +154,17 @@ describe('a train view', () => {
     expect(await engine.createTrain(host(), { route: 'norway' })).not.toBeNull();
   });
 
+  it('a cabin there is no canvas for is a cabin that did not come: nothing half made is left', async () => {
+    const good = await engine.createTrain(host(), { route: 'norway' }), get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind) { return kind === '2d' && this.className.includes('--day') ? null : get.call(this, kind); };
+    beat(0);
+    expect(await good.fetchCabin('dining')).toBeNull();
+    expect(beat(16)).toBe(1); // still seated, still going
+    const room = host(), before = contexts.length;
+    expect(await engine.createTrain(room, { route: 'norway' })).toBeNull();
+    expect([room.childElementCount, contexts.length, engine.trainBlocked()]).toEqual([0, before, null]);
+  });
+
   it('one GPU reset that takes the preview and the view under it counts once', async () => {
     const now = vi.spyOn(Date, 'now');
     for (const at of [1e9, 2e9]) {
