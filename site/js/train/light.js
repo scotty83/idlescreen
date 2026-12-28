@@ -41,6 +41,15 @@ export function moodNow(light, date, loc) {
   return moodAt(3 + 25 * Math.sin(date.getTime() / DAY_LONG * 2 * Math.PI));
 }
 
+// Whether the cabin's lamps are due to burn. In the short day they go out at ten at
+// night and come on again at five, with the first light: as there, the hour is read
+// off the clock (its sun rises at six). By the other settings they burn throughout.
+export function lampsDue(light, date) {
+  if (light === 'real' || light === 'night') return true;
+  const hour = (6 + date.getTime() / DAY_LONG * 24) % 24;
+  return hour >= 5 && hour < 22;
+}
+
 // Norway has a winter: snow lies from the middle of November to the end of March.
 export function isWinter(date) {
   const m = date.getMonth();

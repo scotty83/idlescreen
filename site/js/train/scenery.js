@@ -227,20 +227,25 @@ export function landHeight(noise, x, d, ridges = 6) {
 
 // The buildings of a Norwegian hamlet (their sizes are with their shapes, in
 // houses.js), and those that belong on the water.
-const HOMES = HOUSES.norway.models, AFLOAT = ['boathouse', 'rorbuer', 'sauna'];
+const HOMES = HOUSES.norway.models, AFLOAT = ['boathouse', 'rorbuer', 'sauna', 'wharf'];
 // Who stands in hamlet `i`: nobody twice, and nobody the stretches on either side
 // have. Every one has a red house, as they do. The even ones have just the one,
 // which leaves some for the odd ones between them. A church is a rare sight.
+// Yellow is the other colour of the fishing villages: six in ten have some, and where
+// the red one stands on the water it is the merchant's warehouse, on the quay beside it.
 const REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'];
+const YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse'];
 const CHURCHES = ['church', 'stavechurch'];
 export function hamlet(i) {
   const r = rng((Math.imul(i, 0x9e3779b1) ^ 0x51ed) >>> 0), n = pick(r, [1, 2, 2, 3, 3, 4, 5]);
-  const all = Object.keys(HOMES).filter((name) => !CHURCHES.includes(name)), odd = i % 2 !== 0, taken = odd ? [...hamlet(i - 1), ...hamlet(i + 1)] : [];
+  const all = Object.keys(HOMES).filter((name) => !CHURCHES.includes(name) && name !== 'wharf'), odd = i % 2 !== 0, taken = odd ? [...hamlet(i - 1), ...hamlet(i + 1)] : [];
   const [red] = draw(r, REDS.filter((name) => !taken.includes(name)), 1);
   const rest = draw(r, all.filter((name) => name !== red && !taken.includes(name) && (odd || !REDS.includes(name))), n - 1);
   rest.splice(Math.floor(r() * n), 0, red);
   const holy = CHURCHES[mod(i, 2)]; // the one kind on even stretches and the other on odd, so never side by side
   if (n > 1 && chance(i, 0x2c9)() < 0.13) rest[rest.findIndex((name) => name !== red)] = holy;
+  const free = YELLOWS.filter((name) => !taken.includes(name)), k = rest.indexOf(red), next = [k + 1, k - 1].find((j) => rest[j] && rest[j] !== holy);
+  if (next !== undefined && free.length && chance(i, 0x3e1)() < 0.7 && !rest.some((name) => YELLOWS.includes(name))) rest[next] = AFLOAT.includes(red) && free.includes('wharf') ? 'wharf' : pick(r, free);
   return rest;
 }
 

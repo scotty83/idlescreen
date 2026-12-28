@@ -15,7 +15,7 @@ import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { ROUTES, ARM, OCTAVES, HALF_FOV, BROW, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, armsNear, lift, KEEPS, landHeight } from './scenery.js';
 import { SPEED, FARTHEST, ride } from './ride.js';
-import { moodNow, moodName, snowLies, lookFor } from './light.js';
+import { moodNow, moodName, lampsDue, snowLies, lookFor } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, largePictures, recallPace, rememberPace } from './board.js';
 import { growTrees, TREE_FLOATS } from './trees.js';
@@ -733,7 +733,9 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   // here rather than with container units, which the oldest boards lack.
   const stage = root.querySelector('.trainwin__stage');
   let glass = [1716, 720], seat = null, broad = 0, lies = '';
-  const on = { wall: true, table: true }; // the lamps: lit each time one sits down
+  // The lamps: as the hour has them each time one sits down, and lit in the preview.
+  let due = tour !== null || lampsDue(light, new Date());
+  const on = { wall: due, table: due };
   function fit() {
     const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
     const wide = ROOMY * Math.max(w, h * PLATE_ASPECT), tall = wide / PLATE_ASPECT;
@@ -869,6 +871,13 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   sit(seat);
   addEventListener('resize', fit);
 
+  function turn(lamp, lit) {
+    if (on[lamp] === lit) return;
+    on[lamp] = lit;
+    pacer.rest(); // redrawing the cabin is no sign of a slow board
+    for (const b of stage.querySelectorAll(`[data-lamp=${lamp}]`)) b.setAttribute('aria-pressed', String(lit));
+  }
+
   function relight(now) {
     if (tour !== null && light === 'cycle') {
       // Hold each look for a while, then dissolve to the next.
@@ -877,7 +886,11 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
       mood = { day: w[0], gold: w[1], night: w[2] };
     } else if (now - moodAsOf > (light === 'real' ? 20000 : -1)) {
       moodAsOf = now;
-      mood = moodNow(light, new Date(), loc);
+      const date = new Date();
+      mood = moodNow(light, date, loc);
+      // Only as the hour comes: a lamp somebody taps stays as they left it until the next.
+      // Straight on or off, in the one frame: to fade every lamp costs a Desk Pro G2 a dozen.
+      if (tour === null && lampsDue(light, date) !== due) { due = !due; turn('wall', due); turn('table', due); seat.step(Infinity); }
     } else return;
     const dark = Math.round((mood.night + mood.gold * 0.22) * 200) / 200;
     if (dark === shaded) return;
@@ -893,7 +906,9 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
     const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     x += dt * SPEED; clock += dt; toured += dt;
-    relight(now); size(); seat.step(dt); seat.swing(dt, x, sway);
+    relight(now); size();
+    seat.step(still ? Infinity : dt); // standing still, no frame would come for a while to finish it
+    seat.swing(dt, x, sway);
     const rock = rides(dt, x, sway);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
@@ -947,10 +962,8 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
   view.tap = (target) => {
     const lamp = target?.closest?.('.trainwin__lamp')?.dataset.lamp;
     if (!lamp || dead) return;
-    on[lamp] = !on[lamp];
-    pacer.rest(); // redrawing the cabin is no sign of a slow board
-    for (const b of stage.querySelectorAll(`[data-lamp=${lamp}]`)) b.setAttribute('aria-pressed', String(on[lamp]));
-    if (still) { seat.step(Infinity); last = null; show(performance.now()); } // no frame would come for a while
+    turn(lamp, !on[lamp]);
+    if (still) { last = null; show(performance.now()); }
   };
   view.pause = () => cancelAnimationFrame(raf);
 

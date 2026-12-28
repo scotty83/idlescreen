@@ -272,6 +272,55 @@ describe('the cabin', () => {
     v.stop();
   });
 
+  it('puts the lamps out at ten in the short day and lights them at five, all together, and leaves alone one that is tapped in between', async () => {
+    const { DAY_LONG, lampsDue } = await import('../site/js/train/light.js'), start = Math.ceil(1.8e12 / DAY_LONG) * DAY_LONG;
+    const at = (hour) => new Date(start + (hour - 6) / 24 * DAY_LONG); // the short day's sun rises at six
+    expect([4.9, 5.1, 12, 21.9, 22.1, 28].map((h) => lampsDue('cycle', at(h)))).toEqual([false, true, true, true, false, false]);
+    expect(['real', 'night'].map((light) => lampsDue(light, at(0)))).toEqual([true, true]);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let t = 1e6; // later than the first frame, which goes by the real clock
+      const ride = async (more) => { const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, ...more }); beat(t += 16); return v; };
+      const lit = (v, hour) => { if (hour) vi.setSystemTime(at(hour)); for (let i = 0; i < 40; i++) beat(t += 16); return lamps(v).map((b) => b.getAttribute('aria-pressed') === 'true'); };
+      vi.setSystemTime(at(21.9));
+      const v = await ride({ light: 'cycle' });
+      expect(lit(v)).toEqual([true, true, true]);
+      vi.setSystemTime(at(22.1)); drawn.length = 0; beat(t += 16);
+      expect(last(true).map((d) => d.name)).toEqual(['dining-night']); // no dimming: out in the one frame
+      const n = drawn.length;
+      expect(lit(v)).toEqual([false, false, false]);
+      expect(drawn.length).toBe(n);
+      expect(last(true).map((d) => d.name)).toEqual(['dining-night']);
+      v.tap(lamps(v)[2]); // someone reading late
+      expect(lit(v, 23)).toEqual([false, false, true]);
+      expect(lit(v, 28.9)).toEqual([false, false, true]);
+      expect(lit(v, 29.1)).toEqual([true, true, true]);
+      v.tap(lamps(v)[0]);
+      expect(lit(v, 45.9)).toEqual([false, false, true]);
+      expect(lit(v, 46.1)).toEqual([false, false, false]);
+      // Always night: there is no hour to it, and they burn.
+      v.setLight('night');
+      expect(lit(v)).toEqual([true, true, true]);
+      v.stop();
+      // Whoever sits down in the small hours finds them out, but for the preview in the settings.
+      const late = await ride({ light: 'cycle' });
+      expect(lit(late)).toEqual([false, false, false]);
+      late.stop();
+      const shown = await ride({ light: 'cycle', tour: 0 });
+      expect(lit(shown)).toEqual([true, true, true]);
+      shown.stop();
+      // Where nothing moves, a frame a minute: the lamps are out in the very next.
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      vi.setSystemTime(at(21.9));
+      let again; vi.stubGlobal('setInterval', (f) => { again = f; return 1; });
+      const calm = await ride({ light: 'cycle' });
+      vi.setSystemTime(at(22.1)); again();
+      expect(last(true).map((d) => d.name)).toEqual(['dining-night']);
+      expect(lit(calm)).toEqual([false, false, false]);
+      calm.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('holds the light from outside back only round a lamp that burns', async () => {
     const v = await engine.createTrain(host(), { route: 'norway', winter: false, cabin: 'dining', touch: true, light: 'real', loc: { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 }, from: 51648 });
     const [wall, , table] = lamps(v);

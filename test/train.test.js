@@ -432,7 +432,7 @@ describe('buildings', () => {
       expect(new Set(pair).size).toBe(pair.length);
       pair.forEach((name) => met.add(name));
     }
-    expect(met.size).toBe(16);
+    expect(met.size).toBe(17);
     for (const name of met) for (const set of ['norway', 'norway-winter']) expect(HOUSES[set].models[name], name).toBeDefined();
   });
 });
@@ -746,6 +746,19 @@ describe('the hamlets', () => {
         const apart = [b.x - a.x - MODELS[a.name].wide * a.size - MODELS[b.name].wide * b.size, a.d < b.d ? b.d - a.d - MODELS[a.name].back * a.size - MODELS[b.name].front * b.size : a.d - b.d - MODELS[b.name].back * b.size - MODELS[a.name].front * a.size];
         expect(Math.max(...apart), `${a.name} and ${b.name} in ${cell}`).toBeGreaterThan(1);
       }
+    }
+  }, 30000);
+
+  it('have some yellow in six out of ten, the warehouse beside a red house on the water, and red the most common still', () => {
+    const cells = new Map(), YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse'], count = (names) => [...cells.values()].flat().filter((h) => names.includes(h.name)).length;
+    for (const h of ride(createScenery('norway', buildNoise()), 300000, 200)) if (!h.own) cells.set(Math.floor(h.x / 430), [...cells.get(Math.floor(h.x / 430)) ?? [], h]);
+    const share = [...cells.values()].filter((stood) => stood.some((h) => [...YELLOWS, 'rorbuer'].includes(h.name))).length / cells.size; // one cabin of the rorbuer is yellow
+    expect(share).toBeGreaterThan(0.53); expect(share).toBeLessThan(0.68);
+    expect(count(REDS)).toBeGreaterThan(1.6 * count(YELLOWS));
+    expect(count(['wharf'])).toBeGreaterThan(18);
+    for (const stood of cells.values()) for (const h of stood) if (h.name === 'wharf') {
+      expect(h.bank, `on its piles at ${h.x}`).toBeFalsy();
+      if (stood.some((o) => o.name === 'boathouse' || o.name === 'rorbuer')) expect(Math.min(...stood.filter((o) => o !== h).map((o) => Math.abs(o.x - h.x))), `alone at ${h.x}`).toBeLessThan(200);
     }
   }, 30000);
 
