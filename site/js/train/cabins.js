@@ -123,7 +123,7 @@ const CAST = { day: null, gold: '#ffb468', night: '#6fe8b4' };
 // Moonlight comes in over the sill and lies on the table and the seat on the
 // right, until a tree stands before the moon. Its picture is held as columns,
 // each fading into the next, so that a shadow can cross it.
-const MOON_BOX = [540, 850, 1380, 231]; // left, top, width, height: build-moon.py cuts it so
+export const MOON_BOX = [420, 850, 1500, 231]; // left, top, width, height: moon.py cuts it so
 export const MOON_COLUMNS = 7;
 
 // Loads a cabin's pictures (`picture` answers a decoded image for a name) and

@@ -17,7 +17,7 @@ import { ATLAS } from '../site/js/train/atlas.js';
 import { HOUSES } from '../site/js/train/houses.js';
 import { BOATS } from '../site/js/train/boats.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS } from '../site/js/train/homes.js';
-import { CABINS, nextCabin } from '../site/js/train/cabins.js';
+import { CABINS, MOON_BOX, nextCabin } from '../site/js/train/cabins.js';
 import { SPIRES } from '../site/js/train/shaders.js';
 import { SPEED, FARTHEST, ride, rough, spring } from '../site/js/train/ride.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
@@ -181,6 +181,15 @@ describe('the scenery', () => {
       });
       expect(end).toBeLessThanOrEqual(wide); expect(end).toBeGreaterThan(wide - 8);
     }
+  });
+
+  it('has each cabin\'s moonlight cut to the box it is laid in, once for the table lamp off and once lit', () => {
+    for (const id of Object.keys(CABINS)) {
+      const file = readFileSync(`site/assets/train/cabin-${id}-moon.webp`);
+      expect(file.toString('latin1', 12, 16)).toBe('VP8X');
+      expect([file.readUIntLE(24, 3) + 1, file.readUIntLE(27, 3) + 1], id).toEqual([MOON_BOX[2], MOON_BOX[3] * 2]);
+    }
+    expect([MOON_BOX[0] + MOON_BOX[2], MOON_BOX[1] + MOON_BOX[3]]).toEqual([1920, 1081]); // to the corner of the plate
   });
 
   it('keeps every drink in its cup, however the train jolts', () => {
