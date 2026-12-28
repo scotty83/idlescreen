@@ -232,7 +232,9 @@ void main() {
       if (radius < 0.0125) {
         float mare = textureLod(uNoise, mo * 2.8 + 0.27, 0.0).r + 0.48 * textureLod(uNoise, mo * 8.0, 0.0).r;
         vec3 disc = vec3(1.0, 0.985, 0.91) * (1.0 - 0.20 * smoothstep(-0.07, 0.32, mare) - 0.10 * smoothstep(0.008, 0.0125, radius));
-        n = mix(n, disc, (1.0 - 0.60 * veil) * (1.0 - smoothstep(0.0112, 0.0125, radius)));
+        // Cloud softens the disc without letting stars shine through it.
+        disc = mix(disc, vec3(0.47, 0.55, 0.68), 0.60 * veil);
+        n = mix(n, disc, 1.0 - smoothstep(0.0112, 0.0125, radius));
       }
     }
     c += n * uMood.z;
@@ -650,7 +652,7 @@ void main() {
     if (uSnow > 0.0 && uFront.x < 0.0) {
       vec2 dx = vLocal.x - uFront;
       vec2 pools = exp(-0.26 * dx * dx - 0.12 * (vLocal.z + 5.6) * (vLocal.z + 5.6));
-      c += lamp * vec3(0.54, 0.36, 0.20) * dot(pools, uRooms.xy);
+      c += lamp * vec3(0.52, 0.41, 0.16) * dot(pools, uRooms.xy);
     }
     o = vec4(air(c, vP.z, vP.y), smoothstep(0.05, 0.6 + 1.2 * clamp(vUv.y, 0.0, 1.0), vOver)); // and it is lost in the slope
     // On the water nothing blends it: there it thins out in grains, which the ripples hide.
@@ -729,9 +731,11 @@ void main() {
   if (vW.z > 0.5) { // a thin wisp rising from a winter chimney
     float up = vW.y, phase = 6.2831853 * (vHue - uSmoke) + 5.0 * up;
     float drift = up * (0.25 * up + 0.06 * sin(phase * 2.0) + 0.04 * sin(phase * 3.0));
-    float across = (vW.x - 0.5 - drift) / (0.021 + 0.12 * up);
-    float a = exp(-across * across) * (1.0 - smoothstep(0.0, 0.94, up)) * (0.30 + 0.09 * sin(phase * 4.0));
-    o = vec4((uAmb + 0.45 * uSun) * a, a);
+    float across = (vW.x - 0.5 - drift) / (0.030 + 0.13 * up);
+    float a = exp(-across * across) * (1.0 - smoothstep(0.0, 0.94, up)) * (0.46 + 0.09 * sin(phase * 4.0));
+    // Silver against moonlit snow, grey against the sunlit bank.
+    vec3 smoke = mix(vec3(0.66, 0.72, 0.80), vec3(0.54, 0.55, 0.57), smoothstep(0.35, 1.0, uSun.x));
+    o = vec4(smoke * a, a);
     return;
   }
   vec2 gx = dFdx(vUv), gy = dFdy(vUv);
