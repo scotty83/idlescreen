@@ -876,6 +876,25 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  it('smooths the snow across shared rock edges without rounding the lighthouse or summer rock', () => {
+    for (const set of ['norway', 'norway-winter']) {
+      const { at, islands } = raiseHomes(set);
+      for (const [name, { first, count }] of Object.entries(islands)) {
+        const seen = new Map(), creases = new Set();
+        for (let i = first; i < first + count; i++) {
+          const [x, y, z, nx, ny, nz, u] = at.subarray(i * HOME_FLOATS);
+          if (u !== -2 && u !== -3) continue;
+          expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 5);
+          const key = [u, x, y, z].join(), normal = [nx, ny, nz].join();
+          if (seen.has(key) && seen.get(key) !== normal) creases.add(u);
+          seen.set(key, normal);
+        }
+        expect(creases.has(-2)).toBe(set === 'norway');
+        expect(creases.has(-3)).toBe(name === 'beacon');
+      }
+    }
+  });
+
   for (const set of ['norway', 'norway-winter']) it(`give the buildings depth and keep the rocks clear of the shipping lanes (${set})`, () => {
     const { at, islands } = raiseHomes(set);
     for (const name of ['cabin', 'beacon']) {

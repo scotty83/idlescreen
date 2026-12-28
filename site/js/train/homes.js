@@ -27,9 +27,9 @@ function bank({ wide, front }) {
 
 // Every model of a kind in one run of corners: `at`, and for each name
 // where its triangles start, how many corners they have, and how many more its bank.
-export const raiseHomes = (set) => raise(HOUSES[set], bank, true);
+export const raiseHomes = (set) => raise(HOUSES[set], bank, set);
 export const raiseBoats = () => raise(BOATS, () => []);
-function raise({ size: [w, h], models }, under, withIslands = false) {
+function raise({ size: [w, h], models }, under, islandSet) {
   const out = [], runs = {};
   for (const [name, model] of Object.entries(models)) {
     const bytes = Uint8Array.from(atob(model.faces), (c) => c.charCodeAt(0)), n = new Int16Array(bytes.buffer), first = out.length / HOME_FLOATS;
@@ -45,15 +45,16 @@ function raise({ size: [w, h], models }, under, withIslands = false) {
     out.push(...under(model));
     runs[name].bank = out.length / HOME_FLOATS - first - runs[name].count;
   }
-  const islands = withIslands ? buildIslands(out, runs) : null;
+  const islands = islandSet ? buildIslands(out, runs, islandSet.endsWith('-winter')) : null;
   return { at: new Float32Array(out), runs, islands };
 }
 
 // Bake the buildings and the skerry into one draw per island, once per ride.
 // The terrace is level at y=2. Its outer rings dip below the water. Negative
 // texture coordinates identify exposed rock (-2) and lighthouse paint (-3).
-function buildIslands(out, runs) {
+function buildIslands(out, runs, winter) {
   const islands = {};
+  const snow = new Map();
   function building(name, x, z, size, turn) {
     const { first, count } = runs[name], c = Math.cos(turn), s = Math.sin(turn);
     for (let i = first * HOME_FLOATS; i < (first + count) * HOME_FLOATS; i += HOME_FLOATS) {
@@ -65,7 +66,15 @@ function buildIslands(out, runs) {
   function face(a, b, c, paint) {
     const [x, y, z] = b.map((v, i) => v - a[i]), [p, q, r] = c.map((v, i) => v - a[i]);
     const nx = y * r - z * q, ny = z * p - x * r, nz = x * q - y * p, len = Math.hypot(nx, ny, nz);
-    for (const point of [a, b, c]) out.push(...point, nx / len, ny / len, nz / len, paint ? -3 : -2, paint);
+    for (const point of [a, b, c]) {
+      // Adjacent rock triangles share ring points. Only the snow blanket
+      // rounds their edges. Keep the tower and summer rock faceted.
+      if (winter && !paint) {
+        if (!snow.has(point)) snow.set(point, []);
+        snow.get(point).push(out.length + 3);
+      }
+      out.push(...point, nx / len, ny / len, nz / len, paint ? -3 : -2, paint);
+    }
   }
   // Rings run clockwise from above. Join each pair with outward facing facets.
   function join(inner, outer, paint = 0) {
@@ -103,6 +112,12 @@ function buildIslands(out, runs) {
       }
     }
     islands[name] = { first, count: out.length / HOME_FLOATS - first };
+  }
+  for (const corners of snow.values()) {
+    let x = 0, y = 0, z = 0;
+    for (const i of corners) { x += out[i]; y += out[i + 1]; z += out[i + 2]; }
+    const length = Math.hypot(x, y, z);
+    for (const i of corners) { out[i] = x / length; out[i + 1] = y / length; out[i + 2] = z / length; }
   }
   return islands;
 }

@@ -282,7 +282,10 @@ void main() {
   float soft = mix(0.85, 0.50, smoothstep(700.0, 4200.0, d)) * mix(0.22, 1.0, smoothstep(30.0, 190.0, y));
   vec3 n = normalize(vec3(-t.y * soft, 1.0, t.z * soft));
   // Treetops, laid on the slope as it is seen rather than as it is walked.
-  float g1 = texture(uNoise, vec2(vP.x / 640.0 + uGrain.x, y / 830.0)).x, g2 = texture(uNoise, vec2(vP.x / 290.0 + uGrain.y, y / 520.0 + 0.4)).x;
+  vec3 coarse = texture(uNoise, vec2(vP.x / 640.0 + uGrain.x, y / 830.0)).xyz;
+  float grainX = vP.x / 290.0 + uGrain.y;
+  vec3 small = texture(uNoise, vec2(grainX, y / 520.0 + 0.4)).xyz;
+  float g1 = coarse.x, g2 = small.x;
   float grain = mix(g1 + 0.7 * g2, 0.0, smoothstep(1500.0, 4500.0, d)), broad = n3.x, fine = n5.x;
   // Where two slopes meet at a corner of the land, averaging them reads as level
   // ground: put back what that loses.
@@ -358,7 +361,24 @@ void main() {
   float cover = smoothstep(0.56, 0.68, flatness + drift + 0.10 * fine + ledge * (rough - 0.45));
   cover *= 1.0 - 0.75 * among * (1.0 - stand) * smoothstep(0.0, 6.0, up); // in a gap in the forest it is in their shade, and lies in scraps
   cover = mix(cover, clamp(crowns.g * 1.05 - 0.05 + 0.16 * grain, 0.04, 0.92), stand * forest);
-  c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine + 0.10 * g1), cover * uSnow * smoothstep(0.55, 1.05, y + 1.2 * g1 + 4.0 * fine + 2.0 * n4.x - 2.2 * (rough - 0.45)));
+  // Follow the folds in the hillside with a finer layer of the rock
+  // already on it. Take derivatives before branching so the streaks
+  // filter down at a distance and stay put as the train passes.
+  vec2 bed = vec2(grainX, (y + 0.09 * d + 17.0 * fine + 10.0 * n4.x + 1.1 * g1) / 182.0);
+  vec2 bedX = dFdx(bed), bedY = dFdy(bed);
+  float field = uSnow * alpine;
+  float base = 0.95 + 0.16 * fine + 0.10 * g1;
+  vec3 powder = vec3(0.68, 0.74, 0.84) * base;
+  if (field > 0.0 && cover > 0.0) {
+    float crust = textureGrad(uRock, bed, bedX, bedY).g;
+    float cut = smoothstep(0.11, 0.24, (0.44 - crust) + 0.65 * (0.43 - rough) - 0.16 * fine + 0.22 * n4.x - 0.12 * g2);
+    // Light the small drifts with the slopes stored alongside each grain sample.
+    float ripple = dot(coarse.yz + 0.5 * small.yz, vec2(-uDir.x, uDir.y));
+    float light = 0.94 + 0.12 * fine + 0.035 * g1 + 0.025 * ripple + 0.84 * (crust - 0.43);
+    vec3 drifts = vec3(0.68, 0.74, 0.84) * light;
+    powder = mix(powder, mix(drifts, rock, 0.90 * cut), field);
+  }
+  c = mix(c, powder, cover * uSnow * smoothstep(0.55, 1.05, y + 1.2 * g1 + 4.0 * fine + 2.0 * n4.x - 2.2 * (rough - 0.45)));
   float lit = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
   float shade = 0.78 + 0.44 * smoothstep(-0.18, 0.22, vB.w);
   c *= uAmb * (0.72 + 0.28 * n.y) + uSun * lit * shade * 0.80;
@@ -647,13 +667,16 @@ void main() {
     float glass = step(3.5, vUv.y) * smoothstep(0.025, 0.095, abs(fract(angle * 1.27324 + 0.5) - 0.5));
     t *= (1.0 - 0.88 * window_) * (0.64 + 0.38 * max(0.0, dot(n, uDir)));
     t += vec3(0.17, 0.22, 0.23) * glass;
-    g = vec2(glass, smoothstep(0.45, 0.95, n.y));
+    // The red cap has no painted winter texture. Light its snow as
+    // fresh snow, independently of the paint beneath it.
+    g = vec2(glass, smoothstep(0.45, 0.85, n.y));
   } else if (vUv.x < 0.0) { // its bank, as the shore about it (LAND)
     bool island = vUv.x < -1.5;
     float broad = oct(3, vP.xz).x, fine = oct(5, vP.xz).x, mid = oct(4, vP.xz).x;
     vec3 n3 = vec3(broad, mid, fine); vec4 shore = open(vP.xz, vP.y, n3, 0.0, dFdx(vP.xzy), dFdy(vP.xzy)); vec3 c = shore.rgb * mix(1.0, 0.55, smoothstep(-3.0, 0.2, wild(vP.y, n3)) * smoothstep(0.3, 1.0, vUv.y)); // a lawn, though it be in a forest
     c = mix(c, vec3(0.68, 0.74, 0.84) * (0.95 + 0.16 * fine), uSnow * smoothstep(0.55, 1.05, vP.y + 4.0 * fine + 2.0 * mid - 2.2 * (shore.a - 0.45)));
     if (island) {
+      n = normalize(n);
       c *= mix(0.52, 1.0, smoothstep(0.0, 1.8, vP.y));
     } else n = normalize(vec3(-vLean.x, 1.0, vLean.y));
     float shade = clouds(oct(9, vP.xz).x);
@@ -673,7 +696,8 @@ void main() {
   }
   vec3 c = t * uWall * uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vLocal.y));
   // In our own woods the snow is a little bluer, as on their floor (WOODS).
-  vec3 white = uTurn.w < 0.5 ? snowy(t, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
+  vec3 snowBase = vUv.x < -2.5 ? vec3(0.83) : t;
+  vec3 white = uTurn.w < 0.5 ? snowy(snowBase, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
   c = mix(c, white, g.y * uSnow);
   c = air(c, vP.z, vP.y);
   float room = vLocal.x < 0.0 ? uRooms.x : uRooms.y;

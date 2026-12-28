@@ -47,8 +47,9 @@ reflect faintly in the glass. Clouds soften the moonlight as the northern
 lights brighten and fade.
 
 When the landscape is snowy, frost appears in the lower corners of the
-window. Light from village windows falls on the snow, and you may see
-smoke rising from a chimney.
+window. Snow settles on the islands and lighthouse roofs, and patches of
+rock show through the drifts above the tree line. Light from village
+windows falls on the snow, and you may see smoke rising from a chimney.
 
 - **Swipe left or right** to change cabins.
 - **Tap a lamp** to turn it on or off. The wall lights switch together.
