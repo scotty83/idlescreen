@@ -1090,8 +1090,16 @@ void main() {
   vec3 c = vec3(0.38, 0.37, 0.35);
   vec3 lamp = vec3(0.0);
   if (vPart == 0) {
-    c *= y > -0.45 ? 0.37 : y > -0.85 ? 1.45 : y > -2.7 ? 0.68 : 0.44;
-    if (y > -0.48) c = mix(c, vec3(0.80, 0.84, 0.90), uSnow);
+    // In the half-size reflection the bright lip is narrower than a
+    // pixel. Average it into the deck so the whole span can't flash
+    // together as the carriage rolls.
+    if (uMirror > 0.5) {
+      c *= 0.63 + 0.14 * smoothstep(-2.6, -0.3, y);
+      c = mix(c, vec3(0.80, 0.84, 0.90), 0.42 * uSnow * smoothstep(-2.2, 0.0, y));
+    } else {
+      c *= y > -0.45 ? 0.37 : y > -0.85 ? 1.45 : y > -2.7 ? 0.68 : 0.44;
+      if (y > -0.48) c = mix(c, vec3(0.80, 0.84, 0.90), uSnow);
+    }
   } else if (vPart <= 10) {
     c *= (0.63 + 0.37 * smoothstep(0.0, 6.0, uSpan.y + y)) * (1.0 - 0.5 * smoothstep(-8.0, -3.0, y));
   } else if (vPart < 13) {
@@ -1105,13 +1113,25 @@ void main() {
     float car = float(vPart - 15);
     float x = (vLocal.x - uTrain.x) * uSpan.w - car * 24.0;
     float end = step(1.5, abs(car)) * step(8.1, x * sign(car));
-    float pane = 1.0 - smoothstep(0.59, 0.86, abs(y - 2.63));
-    float glass = (1.0 - smoothstep(0.63, 0.96, abs(mod(x, 2.25) - 1.125))) * (1.0 - smoothstep(8.5, 9.0, abs(x)));
-    c = y < 0.62 ? vec3(0.10, 0.12, 0.13) : y < 1.75 || end > 0.5 ? vec3(0.72, 0.12, 0.07) : vec3(0.81, 0.81, 0.76);
+    float pane, glass, windowLight;
+    if (uMirror > 0.5) {
+      // A reflected window is about two pixels wide. Spread its light
+      // over the row before the water stretches it into a trail.
+      pane = 0.87 * (1.0 - smoothstep(0.0, 1.96, abs(y - 2.63)));
+      windowLight = 0.96 + 0.06 * sin(car + x / 2.25);
+      glass = (0.75 - 0.14 * cos(x * (6.283185 / 2.25))) * (1.0 - smoothstep(7.2, 10.3, abs(x)));
+      c = mix(vec3(0.22, 0.13, 0.12), vec3(0.75, 0.74, 0.70), smoothstep(0.7, 2.9, y));
+      c.r += 0.30 * (1.0 - smoothstep(0.0, 1.16, abs(y - 1.2)));
+    } else {
+      pane = 1.0 - smoothstep(0.59, 0.86, abs(y - 2.63));
+      glass = (1.0 - smoothstep(0.63, 0.96, abs(mod(x, 2.25) - 1.125))) * (1.0 - smoothstep(8.5, 9.0, abs(x)));
+      c = y < 0.62 ? vec3(0.10, 0.12, 0.13) : y < 1.75 || end > 0.5 ? vec3(0.72, 0.12, 0.07) : vec3(0.81, 0.81, 0.76);
+      windowLight = 0.85 + 0.12 * sin(car + floor(x / 2.25));
+    }
     c = mix(c, vec3(0.08, 0.13, 0.17), pane);
     c += vec3(0.14, 0.22, 0.27) * pane * glass * (1.0 - uTrain.y);
-    if (abs(x) > 9.25 && abs(x) < 10.7 && end < 0.5) c *= 0.58;
-    lamp = vec3(1.0, 0.79, 0.43) * (0.85 + 0.12 * sin(car + floor(x / 2.25))) * pane * glass;
+    if (uMirror < 0.5 && abs(x) > 9.25 && abs(x) < 10.7 && end < 0.5) c *= 0.58;
+    lamp = vec3(1.0, 0.79, 0.43) * windowLight * pane * glass;
     if (end > 0.5 && (vFace > 1.5 || abs(x) > 10.1)) {
       lamp = (car > 0.0 ? vec3(1.0, 0.98, 0.84) : vec3(1.0, 0.04, 0.015)) * (1.0 - smoothstep(0.25, 0.63, abs(y - 1.42)));
     }
