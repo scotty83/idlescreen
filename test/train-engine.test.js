@@ -395,7 +395,7 @@ describe('the cabin', () => {
         leans.add(lean(v));
       }
       expect(most[0], cabin).toBeGreaterThan(0.03); expect(most[0], cabin).toBeLessThan(0.075);
-      expect(most[1]).toBeGreaterThan(1.8 * most[0]);
+      expect(most[1]).toBeGreaterThan(1.5 * most[0]);
       expect(leans.size).toBeGreaterThan(50); expect(Math.max(...[...leans].map(Math.abs))).toBeLessThan(10);
       v.stop();
       const calm = await engine.createTrain(host(), { route: 'norway', cabin, light: 'day', from: 47330, sway: false });
@@ -403,6 +403,23 @@ describe('the cabin', () => {
       expect(cup(calm).slice(1, 3).map((s) => Math.abs(turn(s)))).toEqual([0, 0]);
       expect(Math.abs(lean(calm))).toBe(0);
       calm.stop();
+    }
+  });
+
+  it('shows the moon in the drink while the lamps are off, and hardly at all once one burns', async () => {
+    for (const cabin of ['oak', 'heritage']) {
+      const v = await engine.createTrain(host(), { route: 'norway', cabin, light: 'night', touch: true });
+      for (let t = 1; t < 5; t++) beat(t * 16);
+      const pale = () => drawn.filter((d) => d.name === `${cabin}-cup` && Math.abs(d.alpha - 0.15) < 1e-9).length;
+      expect(pale(), cabin).toBeGreaterThan(0);
+      const [wall, , table] = v.el.querySelectorAll('.trainwin__lamp');
+      v.tap(wall); v.tap(table);
+      for (let t = 5; t < 60; t++) beat(t * 16);
+      drawn.length = 0;
+      v.tap(table); beat(60 * 16); // the first of it coming on: the moon still nearly whole
+      const now = drawn.filter((d) => d.name === `${cabin}-cup` && d.alpha > 0.5 && d.alpha < 1);
+      expect(now.length, cabin).toBeGreaterThan(0);
+      v.tap(table); v.tap(wall); v.stop();
     }
   });
 

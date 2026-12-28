@@ -190,7 +190,11 @@ describe('the scenery', () => {
       const top = drink.at[1] - up, side = drink.pin[1] - tip * drink.at[2] / 2 - up;
       expect(top, id).toBeGreaterThan(inside.at[1] + 1); // the far side of it stays under the brim
       expect(side, id).toBeGreaterThan(inside.at[1] + inside.at[3] * 0.4); // and so do its ends, where the brim curves down
-      expect(shine.give, id).toBeGreaterThan(drink.give); // light thrown by a mirror goes farther than the mirror
+      expect(shine.give, id).toBeGreaterThan(drink.give / 2); // besides the drink's own: light thrown by a mirror goes farther than the mirror
+      // Tipped as far as it goes, its lower edge stays behind the front: seen, it lay on the drink like a lens.
+      const lift = shine.most * ((drink.heave + shine.heave) + (drink.give + shine.give) * Math.PI / 180 * shine.at[2] / 2);
+      expect(front.at[1] + front.at[3], id).toBeGreaterThan(shine.at[1] + shine.at[3]);
+      expect(shine.at[1] + shine.at[3] - lift, id).toBeGreaterThan(drink.at[1] + drink.at[3] / 2);
     }
   });
 });

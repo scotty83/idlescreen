@@ -27,6 +27,7 @@ const W = 1920, H = 1081; // what the numbers below are measured in: the plate
 // seen: so the shine goes farther than the drink it lies on. Besides tipping they
 // rise and fall by `heave` pixels to a push, as the drink runs to and from us.
 // The inside and the front hold still, and hide where the drink meets the cup.
+// What is `moonlit` pales while a lamp burns, as a window does in a lit room.
 const LAPS = { hz: 2.8, drag: 0.08, most: 1.6 }; // never past `most` pushes: over the rim it may not go
 const STEAM_LEANS = 4; // degrees to a push
 
@@ -39,12 +40,12 @@ export const CABINS = {
     lamps: [[61, 378], [1859, 378], [880, 820]],
     cup: [1068, 870],
     drink: {
-      row: 40,
+      row: 52,
       pieces: [
         { at: [1040, 863, 55, 17], from: 0, pin: [1067.5, 875], still: true },
         { at: [1042, 868, 52, 15], from: 114, pin: [1067.5, 875], ...LAPS, give: 2.6, heave: 0.6, along: 0.17 },
-        { at: [1043, 869, 50, 13], from: 222, pin: [1067.5, 875], ...LAPS, on: 1, give: 3.6, heave: 1.3, along: 0.17 },
-        { at: [1032, 870, 68, 18], from: 326, pin: [1067.5, 875], still: true },
+        { at: [1044, 869, 47, 17], from: 222, pin: [1067.5, 875], ...LAPS, on: 1, moonlit: true, give: 1.8, heave: 1.3, along: 0.17 },
+        { at: [1038, 870, 59, 24], from: 320, pin: [1067.5, 875], still: true },
       ],
     },
   },
@@ -53,12 +54,12 @@ export const CABINS = {
     lamps: [[76, 161], [1848, 161], [960, 821]],
     cup: [1090, 925],
     drink: {
-      row: 44,
+      row: 56,
       pieces: [
         { at: [1052, 917, 77, 19], from: 0, pin: [1090.75, 930.5], still: true },
         { at: [1054, 923, 74, 16], from: 158, pin: [1090.75, 930.5], ...LAPS, give: 2.6, heave: 0.6, along: 0.2 },
-        { at: [1062, 927, 60, 11], from: 310, pin: [1090.75, 930.5], ...LAPS, on: 1, give: 3.6, heave: 1.3, along: 0.2 },
-        { at: [1046, 924, 90, 20], from: 434, pin: [1090.75, 930.5], still: true },
+        { at: [1063, 927, 59, 15], from: 310, pin: [1090.75, 930.5], ...LAPS, on: 1, give: 1.8, heave: 1.3, along: 0.2 },
+        { at: [1050, 924, 81, 26], from: 432, pin: [1090.75, 930.5], still: true },
       ],
     },
     // `at` is where each piece is on the plate (left, top, width, height), `from`
@@ -82,12 +83,12 @@ export const CABINS = {
     lamps: [[91, 334], [1829, 334], [948, 786]],
     cup: [1113, 878],
     drink: {
-      row: 48,
+      row: 58,
       pieces: [
         { at: [1076, 870, 74, 22], from: 0, pin: [1112.75, 886], still: true },
         { at: [1080, 877, 66, 18], from: 152, pin: [1112.75, 886], ...LAPS, give: 2.6, heave: 0.6, along: 0.23 },
-        { at: [1081, 879, 64, 15], from: 288, pin: [1112.75, 886], ...LAPS, on: 1, give: 3.6, heave: 1.3, along: 0.23 },
-        { at: [1070, 879, 86, 19], from: 420, pin: [1112.75, 886], still: true },
+        { at: [1083, 879, 60, 19], from: 288, pin: [1112.75, 886], ...LAPS, on: 1, moonlit: true, give: 1.8, heave: 1.3, along: 0.23 },
+        { at: [1074, 879, 78, 27], from: 412, pin: [1112.75, 886], still: true },
       ],
     },
   },
@@ -224,8 +225,10 @@ export async function loadCabin(id, picture, big, on) {
   function dress(fresh) {
     if (!hung.length || (!fresh && Math.abs(dusk - dressed) < 0.01)) return;
     dressed = dusk;
-    const lamp = BY_DAY + (1 - BY_DAY) * dusk, rows = [1 - dusk, dusk, level.wall * lamp, level.table * lamp];
-    for (const { c, ctx, from, sheet, row: tall } of hung) {
+    const lamp = BY_DAY + (1 - BY_DAY) * dusk;
+    for (const { c, ctx, from, sheet, row: tall, moonlit } of hung) {
+      const dark = moonlit ? 1 - 0.85 * Math.max(level.wall, level.table) : 1;
+      const rows = [1 - dusk, dusk * dark, level.wall * lamp, level.table * lamp];
       const row = (i) => ctx.drawImage(sheet, from, i * tall, c.width, c.height, 0, 0, c.width, c.height);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'copy';
