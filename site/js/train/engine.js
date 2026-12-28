@@ -889,8 +889,7 @@ export async function createTrain(host, { route, before = null, loc, light = 'cy
       const date = new Date();
       mood = moodNow(light, date, loc);
       // Only as the hour comes: a lamp somebody taps stays as they left it until the next.
-      // Straight on or off, in the one frame: to fade every lamp costs a Desk Pro G2 a dozen.
-      if (tour === null && lampsDue(light, date) !== due) { due = !due; turn('wall', due); turn('table', due); seat.step(Infinity); }
+      if (tour === null && lampsDue(light, date) !== due) { due = !due; turn('wall', due); turn('table', due); }
     } else return;
     const dark = Math.round((mood.night + mood.gold * 0.22) * 200) / 200;
     if (dark === shaded) return;

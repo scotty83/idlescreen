@@ -285,11 +285,12 @@ describe('the cabin', () => {
       vi.setSystemTime(at(21.9));
       const v = await ride({ light: 'cycle' });
       expect(lit(v)).toEqual([true, true, true]);
-      vi.setSystemTime(at(22.1)); drawn.length = 0; beat(t += 16);
-      expect(last(true).map((d) => d.name)).toEqual(['dining-night']); // no dimming: out in the one frame
-      const n = drawn.length;
+      vi.setSystemTime(at(22.1)); beat(t += 16);
+      const fading = last(true).filter((d) => /-lit-/.test(d.name)); // with the same quick fade as a tap
+      expect(fading).toHaveLength(2);
+      for (const d of fading) { expect(d.alpha).toBeGreaterThan(0.5); expect(d.alpha).toBeLessThan(1); }
       expect(lit(v)).toEqual([false, false, false]);
-      expect(drawn.length).toBe(n);
+      expect(last(true).map((d) => d.name)).toEqual(['dining-night']);
       expect(last(true).map((d) => d.name)).toEqual(['dining-night']);
       v.tap(lamps(v)[2]); // someone reading late
       expect(lit(v, 23)).toEqual([false, false, true]);
