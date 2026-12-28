@@ -837,15 +837,18 @@ describe('the islands', () => {
     const kinds = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef', 'holm'], near = new Map(), far = new Map();
     for (let x = 0; x < 120000; x += 300) {
       s.update(x);
+      let shoreLights = s.view.homes.some((h) => !h.own);
       for (let i = 0; i < s.view.cardCount; i++) {
         const c = s.view.cards.subarray(i * CARD_FLOATS, (i + 1) * CARD_FLOATS);
         if (c[10] !== 0) continue;
         const name = kinds.find((k) => Math.abs(art[k][1] - c[5]) < 1e-5 && Math.abs(Math.min(c[4], c[4] + c[6]) - art[k][0]) < 1e-5);
         if (!name) continue;
+        if (name === 'beacon' || name === 'cabin') shoreLights = true;
         const at = c[0] + s.view.base;
         (c[2] < 300 ? near : far).set(Math.round(at), name);
         for (const side of [-0.5, 0, 0.5]) expect(landHeight(noise, at + side * c[8], c[2]), `${name} at ${at}`).toBeLessThan(-0.4);
       }
+      expect(s.view.shoreLights).toBe(shoreLights);
     }
     const met = [...near].sort((a, b) => a[0] - b[0]).map(([, name]) => name);
     expect(new Set(met).size).toBe(6);

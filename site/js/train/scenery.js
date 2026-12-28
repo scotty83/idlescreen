@@ -616,7 +616,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6 * WOOD_FLOATS), corners = new Float32Array(WOOD_ROWS.length * (WOOD_COLS + 1) * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], homes: [], cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, cards, strips, stands, runs: [], homes: [], shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -642,7 +642,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
         list.push({ x: x + wide * 0.10, d: d - 0.4, y: y0, h: wide * 0.9, u: (woodHeight(noise, x + 2, d) - y0) / 2, v: (woodHeight(noise, x, d + 2) - y0) / 2, w: 0, th: 0, wide: wide * (name.includes('birch') ? (winter ? 0.45 : 0.8) : 1.35), shade: 1, kind: 7, hue: 0 });
       } else if (grounded) list.push({ x: x + wide * 0.28, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: (tree ? h * 0.55 : wide) * 1.5, shade: 1, kind: 2, hue: 0 });
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
-      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
+      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, litIsland: name === 'beacon' || name === 'cabin', hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }, i);
     cells[k].set(i, list);
     return list;
@@ -749,9 +749,13 @@ export function createScenery(route, noise, winter = false, solid = []) {
     });
     seen.sort((a, b) => b.d - a.d);
     view.homes = homes.sort((a, b) => a.d - b.d).map((c) => c.home); // `x` here is along the line, not from `base`
+    // Island cabins and beacons are cards, so they can light the water
+    // even when there are no houses on the far shore.
+    view.shoreLights = view.homes.some((h) => !h.own);
     view.cardCount = Math.min(seen.length, MAX_CARDS);
     for (let i = 0; i < view.cardCount; i++) {
       const c = seen[seen.length - view.cardCount + i], o = i * CARD_FLOATS;
+      if (c.litIsland) view.shoreLights = true;
       cards[o] = c.x - view.base; cards[o + 1] = c.y; cards[o + 2] = c.d; cards[o + 3] = c.h;
       cards[o + 4] = c.u; cards[o + 5] = c.v; cards[o + 6] = c.w; cards[o + 7] = c.th;
       cards[o + 8] = c.wide; cards[o + 9] = c.shade; cards[o + 10] = c.kind; cards[o + 11] = c.hue;

@@ -288,29 +288,42 @@ describe('the cabin', () => {
   it('keeps frost with the snow across cabin changes, and each reflection with its lamp', async () => {
     const view = await engine.createTrain(host(), { route: 'norway', cabin: 'oak', winter: true, light: 'night', touch: true });
     const glass = () => drawn.filter((d) => d.name === 'glass');
-    const frost = () => drawn.filter((d) => d.name === 'frost');
-    expect(frost().length).toBeGreaterThan(0);
+    const frost = (v) => v.el.querySelectorAll('.trainwin__frost');
+    expect(frost(view)).toHaveLength(1);
     expect(glass().slice(-3).map((d) => d.night)).toEqual([true, true, true]);
     let t = performance.now();
     const settle = () => { for (let i = 0; i < 60; ++i) beat(t += 16); };
     view.tap(lamps(view)[0]); settle();
     drawn.length = 0;
     view.sit(await view.fetchCabin('dining'));
-    expect(frost().length).toBeGreaterThan(0);
+    expect(frost(view)).toHaveLength(1);
     expect(glass()).toHaveLength(1);
     view.tap(lamps(view)[2]); settle();
     drawn.length = 0;
     view.sit(await view.fetchCabin('heritage'));
-    expect(frost().length).toBeGreaterThan(0);
+    expect(frost(view)).toHaveLength(1);
     expect(glass()).toHaveLength(0);
     view.stop();
     drawn.length = 0;
     const summer = await engine.createTrain(host(), { route: 'norway', winter: false, tour: 0 });
-    expect(frost()).toHaveLength(0);
+    expect(frost(summer)).toHaveLength(0);
     // Both plates are painted on arrival, but the night plate is hidden.
     expect(glass().filter((d) => !d.night)).toHaveLength(0);
     expect(summer.el.querySelector('.trainwin__cabin--night').style.visibility).toBe('hidden');
     summer.stop();
+  });
+
+  it('dims one layer of frost smoothly through dusk and dawn', async () => {
+    const { loadCabin } = await import('../site/js/train/cabins.js');
+    const picture = async (name) => Object.assign(new Image(), { src: `assets/train/${name}.webp` });
+    const seat = await loadCabin('oak', picture, false, { wall: true, table: true }, true);
+    const frost = seat.plates[0];
+    expect(frost.className).toBe('trainwin__frost');
+    for (const dark of [0, 0.5, 0.9, 0.95, 1, 0.95, 0.9, 0.5, 0]) {
+      seat.dim(dark);
+      expect(Number(frost.style.opacity)).toBeCloseTo(0.67 - 0.36 * dark);
+    }
+    expect(drawn.some((d) => d.name === 'frost')).toBe(false);
   });
 
   it('can still show the view if the optional glass pictures fail', async () => {
@@ -319,7 +332,8 @@ describe('the cabin', () => {
     };
     const view = await engine.createTrain(host(), { route: 'norway', winter: true, light: 'night' });
     expect(view.cabin).toBe('oak');
-    expect(drawn.some((d) => d.name === 'frost' || d.name === 'glass')).toBe(false);
+    expect(view.el.querySelector('.trainwin__frost')).toBeNull();
+    expect(drawn.some((d) => d.name === 'glass')).toBe(false);
     view.stop();
   });
 

@@ -147,6 +147,15 @@ export async function loadCabin(id, picture, big, on, winter) {
   };
   const plate = (kind) => layer(kind, big ? 3840 : W, big ? 2161 : H);
   const day = plate('day'), night = plate('night');
+  // One narrow strip behind both plates. Painting frost on each would
+  // double it while the plates overlap at dusk and dawn.
+  const frost = art.frost;
+  if (frost) {
+    const [left, , right, bottom] = glass;
+    frost.alt = '';
+    frost.className = 'trainwin__frost';
+    frost.style.cssText = `position:absolute;pointer-events:none;left:${left * 100}%;top:${(bottom - 224 / H) * 100}%;width:${(right - left) * 100}%;height:${224 / H * 100}%`;
+  }
   const hang = (set, sheet) => {
     const all = (set?.pieces ?? []).map((piece) => {
       const [x, y, w, h] = piece.at, [px, py] = piece.pin;
@@ -223,20 +232,15 @@ export async function loadCabin(id, picture, big, on, winter) {
 
     // Behind the cutout, so the trim, curtains and real lamp hide the glass.
     // These stay on the existing plates between switches, even during sway.
-    ctx.globalCompositeOperation = 'destination-over';
-    const w = p.c.width, h = p.c.height;
-    if (art.frost) {
-      const [left, , right, bottom] = glass;
-      ctx.globalAlpha = p.kind === 'night' ? 0.31 : 0.67;
-      ctx.drawImage(art.frost, left * w, (bottom - 224 / H) * h, (right - left) * w, 224 / H * h);
-    }
     if (art.glass && p.kind === 'night') {
+      ctx.globalCompositeOperation = 'destination-over';
+      const w = p.c.width, h = p.c.height;
       // One row per cabin. The virtual image is farther away, especially
       // the table lamp, so its shade sits closer to the centre of the view.
       const row = ORDER.indexOf(id);
       lamps.forEach(([x, y], i) => {
-        const table = i === 2, scale = table ? 0.56 : 0.71;
-        ctx.globalAlpha = 0.055 * level[table ? 'table' : 'wall'];
+        const lamp = SWITCHES[i], scale = lamp === 'table' ? 0.56 : 0.71;
+        ctx.globalAlpha = 0.07 * level[lamp];
         if (ctx.globalAlpha > 0) ctx.drawImage(art.glass, i * 128, row * 128, 128, 128,
           (0.5 + (x - W / 2 - 128) * scale / W) * w, (0.5 + (y - H / 2 - 128) * scale / H) * h,
           256 * scale / W * w, 256 * scale / H * h);
@@ -345,7 +349,7 @@ export async function loadCabin(id, picture, big, on, winter) {
   }
 
   return {
-    id, glass, plates: [day.c, night.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
+    id, glass, plates: [...(frost ? [frost] : []), day.c, night.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
     kept: pieces.map((p) => p.full.c), // never on the page, but as large: to be let go with the rest
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
@@ -355,6 +359,7 @@ export async function loadCabin(id, picture, big, on, winter) {
     // never one that cannot be seen.
     dim(dark) {
       dusk = dark; seen();
+      if (frost) frost.style.opacity = String(0.67 - 0.36 * dark);
       night.c.style.opacity = String(dark);
       night.c.style.visibility = dark === 0 ? 'hidden' : '';
       // Both shade the edge of the glass, so the day's goes gently at the last
