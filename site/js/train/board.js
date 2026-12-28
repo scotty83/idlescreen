@@ -49,35 +49,70 @@ export function trainLacks() {
 // but the last, which may have been the large pictures' doing: they stay away for its
 // day. Where no mark can be kept, nobody would ever know: ordinary pictures there too.
 const RUN = 'sgn.trainrun', SOON = 2 * 60000, SOUND = 5 * 60000;
-let views = 0, marking = 0, begun = 0, falls = null, keeps = false;
-const write = (mark) => { try { window.localStorage.setItem(RUN, JSON.stringify({ ...mark, falls })); keeps = true; } catch { keeps = false; } };
+let views = 0, marking = null, begun = 0, hiddenAt = null;
+let falls = null, keeps = false, recovered = false;
+function write(mark) {
+  try {
+    window.localStorage.setItem(RUN, JSON.stringify({ ...mark, falls, recovered: recovered || undefined }));
+    keeps = true;
+  } catch { keeps = false; }
+}
 export function trainFalls() {
   if (falls === null) { // the first to ask since the page opened
     let last = null;
     try { last = JSON.parse(window.localStorage.getItem(RUN)); } catch { /* storage blocked, or not ours to read */ }
     const opened = Date.now() - performance.now(), away = opened - last?.up;
     falls = Array.isArray(last?.falls) ? last.falls.filter(Number.isFinite) : [];
-    if (away > -5000 && away < SOON) falls.push(opened);
+    recovered = last?.recovered === true && falls.length === 1;
+    if (away > -5000 && away < SOON) {
+      // After a healthy run the old fall only rules out large pictures.
+      // This interruption starts a fresh streak, even on the same day.
+      if (recovered) falls = [];
+      recovered = false;
+      falls.push(opened);
+    }
     write();
   }
   return Math.max(keeps ? 0 : 1, falls.filter((at) => Math.abs(Date.now() - at) < DAY).length);
 }
 function mark() {
+  if (hiddenAt !== null) return;
   // Not by the clock for how long: a board may set it after it has started.
   if (performance.now() - begun < SOUND) { write({ up: Date.now() }); return; }
-  clearInterval(marking); falls = falls.slice(-1); write();
+  clearInterval(marking); marking = null;
+  falls = falls.slice(-1);
+  recovered = falls.length === 1;
+  write();
 }
 // Answers what to call when the run is over. The preview may lie over another view: one run.
 export function beginRun() {
   trainFalls();
-  if (views++ === 0) { begun = performance.now(); mark(); marking = setInterval(mark, 10000); }
+  if (views++ === 0) {
+    begun = performance.now();
+    hiddenAt = globalThis.document?.hidden ? begun : null;
+    marking = setInterval(mark, 10000);
+    mark();
+  }
   let over = false;
   return () => {
     if (over) return;
     over = true;
-    if (--views === 0) { clearInterval(marking); write(); }
+    if (--views === 0) { clearInterval(marking); marking = null; write(); }
   };
 }
+// RoomOS may discard hidden signage without sending pagehide. Remove the
+// mark immediately and restore it only if this ride is still starting up.
+globalThis.document?.addEventListener?.('visibilitychange', () => {
+  if (marking === null) return;
+  if (document.hidden) {
+    hiddenAt ??= performance.now();
+    write();
+  } else if (hiddenAt !== null) {
+    begun += performance.now() - hiddenAt;
+    hiddenAt = null;
+    mark();
+  }
+});
 // A reload of our own, or a browser that says goodbye, is no fall.
 globalThis.addEventListener?.('pagehide', () => { if (views) write(); });
 

@@ -246,6 +246,7 @@ function leave() {
 // layers go too, so the next ambient stretch does not open on a picture from
 // hours ago while it finds its first, and the bitmap they hold is let go.
 function clearScreen() {
+  document.removeEventListener('visibilitychange', startWhenVisible);
   dropSlideshow();
   dropTrain();
   stopClock();
@@ -379,6 +380,18 @@ function showTrain(src, view) {
   setShowing(src);
 }
 
+// RoomOS can open signage while the display is asleep. Image decoding may
+// wait for the display, so start the train's picture deadlines on wake.
+function startWhenVisible() {
+  if (document.hidden) return;
+  document.removeEventListener('visibilitychange', startWhenVisible);
+  if (ambient && TRAIN_SOURCES[source]) acquire(cfgNow);
+}
+function waitForDisplay() {
+  retriedAt = 0; // a timeout in the dark should not cost five minutes on wake
+  document.addEventListener('visibilitychange', startWhenVisible);
+}
+
 // The one path that puts a slideshow on the glass, whether on entering ambient
 // or taking the screen back from a fallback. It walks the chain from the
 // preferred source down to (not including) the one showing now: with nothing
@@ -398,6 +411,7 @@ function showTrain(src, view) {
 async function acquire(cfg) {
   if (acquiring === slideshowGen) return;
   if (showing !== null && (showing === source || Date.now() - retriedAt < RETRY_MS)) return;
+  if (TRAIN_SOURCES[source] && document.hidden) return waitForDisplay();
   const gen = slideshowGen;
   acquiring = gen;
   retriedAt = Date.now();
@@ -412,6 +426,7 @@ async function acquire(cfg) {
         const view = await startTrain(src, cfg, stale);
         if (stale()) { view?.stop(); return; }
         if (view) { showTrain(src, view); return; }
+        if (document.hidden) return waitForDisplay();
         continue;
       }
       const found = await probe(src, stale);

@@ -123,6 +123,36 @@ describe('a board that loses the page under the train', () => {
     expect((await opens()).trainFalls()).toBe(0);
   });
 
+  it('keeps smaller pictures after a healthy ride without carrying an old failure into a new streak', async () => {
+    await dies(40000);
+    await dies(6 * MINUTE);
+    vi.advanceTimersByTime(3 * 60 * MINUTE);
+    expect((await opens()).trainFalls()).toBe(1); // still avoid 4K
+    for (const n of [1, 2, 3]) {
+      await dies(40000, 10000);
+      expect((await opens()).trainFalls()).toBe(n);
+    }
+  });
+
+  it('does not count a hidden signage page discarded without pagehide, but re-arms on return', async () => {
+    const tab = new EventTarget();
+    vi.stubGlobal('document', tab);
+    const visibility = (hidden) => {
+      tab.hidden = hidden;
+      tab.dispatchEvent(new Event('visibilitychange'));
+    };
+    const page = await opens(), stop = page.beginRun();
+    visibility(true);
+    vi.advanceTimersByTime(6 * MINUTE); // no heartbeat and no credit for time asleep
+    expect(JSON.parse(kept.get('sgn.trainrun')).up).toBeUndefined();
+    visibility(false);
+    expect(JSON.parse(kept.get('sgn.trainrun')).up).toBe(Date.now());
+    visibility(true);
+    vi.clearAllTimers();
+    expect((await opens()).trainFalls()).toBe(0);
+    stop();
+  });
+
   it('holds nothing against a run that ended in good order, a goodbye, or a page that was away', async () => {
     const page = await opens(), end = page.beginRun(), other = page.beginRun();
     end(); end();

@@ -109,3 +109,8 @@ again in five minutes.
 
 If a device can't run the train window smoothly, the picture gets a little
 softer first. If that isn't enough, the board shows **Art slideshow** instead.
+
+If the page unexpectedly restarts during the first five minutes of a ride,
+the board tries smaller cabin images. After three such interruptions in a
+day, it shows **Art slideshow** instead. Five minutes of visible playback
+resets the count.

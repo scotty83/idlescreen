@@ -518,6 +518,45 @@ describe('as a screensaver', () => {
     expect(live()).toBe(0);
   });
 
+  it('waits for signage to become visible before starting the train, even after the picture deadline', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    setMode('ambient', TRAIN); setMode('ambient', TRAIN);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(engine.views).toHaveLength(0);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(engine.views).toHaveLength(1);
+    expect(shownSource()).toBe('trainnorway');
+  });
+
+  it('retries on wake if the display slept during loading, but cancels when leaving ambient', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    let finish;
+    engine.hold = new Promise((resolve) => { finish = resolve; });
+    setMode('ambient', TRAIN);
+    await flush();
+    hidden.mockReturnValue(true);
+    engine.refuse = true;
+    await vi.advanceTimersByTimeAsync(21000);
+    finish();
+    await flush();
+    engine.refuse = false;
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(shownSource()).toBe('trainnorway');
+    setMode('dashboard', TRAIN);
+    hidden.mockReturnValue(true);
+    setMode('ambient', TRAIN);
+    setMode('dashboard', TRAIN);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(engine.views).toHaveLength(1);
+    expect(live()).toBe(0);
+  });
+
   it('is told the light and snow chosen for it', async () => {
     setMode('ambient', { ...TRAIN, screensaver: { ...TRAIN.screensaver, light: 'night', snow: 'never' } });
     await flush();
