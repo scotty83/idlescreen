@@ -15,6 +15,7 @@ import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 import { CUT_HEIGHT, RIDGES } from './trees.js';
 import { SPEED } from './ride.js';
+import { WHALE_REACH } from './wildlife.js';
 
 export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
 
@@ -849,6 +850,22 @@ function lanes(noise, sprites, winter) {
   ];
   // Lays out the next hamlet before anything asks for it, on a frame with little else to do.
   all.ahead = (x) => { village(Math.floor((x + 800) / HAMLET) + 2); };
+  // A single surfacing in the deep channel, beyond the shipping lanes.
+  // Keep the full 15 seconds of movement and wake clear of the bank.
+  all.whale = centre => {
+    const i = Math.floor(centre / ARM), a = arm(i);
+    // Allow half a 20 m update step plus up to 33 m of channel bend.
+    if (a.none || Math.abs(centre - a.x) > WHALE_REACH + 10 + 33) return null;
+    const r = chance(i, 0xb10e);
+    if (r() > 0.35 || harbour(i)) return null;
+    const d = 295 + 32 * r(), x = armMiddle(a, d);
+    if (Math.abs(centre - x) > WHALE_REACH + 10) return null;
+    for (const dx of [-24, 0, 24]) for (const dz of [-20, 0, 20]) {
+      if (ground(x + dx, d + dz) > -6) return null;
+    }
+    const yaw = (r() < 0.5 ? Math.PI : 0) + (r() < 0.5 ? -1 : 1) * (0.38 + 0.30 * r());
+    return { name: 'whale', x, d, cos: Math.cos(yaw), sin: Math.sin(yaw), size: 1 };
+  };
   return all;
 }
 
@@ -959,7 +976,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array(WOOD_ROWS.length * WOOD_WIDTH * WOOD_FLOATS);
   let woodsBase = null;
-  const view = { woods, woodIndices, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], wildlife: [], islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodIndices, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   const powder = [];
   view.breeze = new Float32Array(2);
   let built = null; // the 20 m step the buffers were last written for
@@ -1167,6 +1184,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
     view.wildlife = wildlifeAt(noise, view.base + 10);
+    let whale = made.whale(view.base + 10);
     // Decide in advance, while the whole orbit is outside the glass.
     // A change in light or snowfall mustn't make a bird blink in or out.
     const eagle = view.wildlife.find(a => a.name === 'eagle');
@@ -1194,6 +1212,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       for (const i of cells[k].keys()) if (i < from || i > to) cells[k].delete(i);
       for (let i = from; i <= to; i++) {
         for (const c of contents(k, i)) {
+          // Avoid surfacing directly behind a near island. Check before
+          // view culling, so the answer holds for the entire dive.
+          if (whale && (c.island || c.isle) && c.d < 270 && Math.abs(c.x - whale.x) < 70) whale = null;
           if ((c.island || c.isle) && c.d < 270 && Math.abs(c.x - view.base - 10) < 210 && shelf < view.shoals.length) {
             const isle = c.island;
             const offset = isle?.name === 'beacon' ? BEACON_OFFSET * isle.size * isle.way : 0;
@@ -1207,6 +1228,8 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
         }
       }
     });
+    view.whale = whale;
+    if (whale) view.wildlife.push(whale);
     seen.sort((a, b) => b.d - a.d);
     view.homes = homes.sort((a, b) => a.d - b.d).map((c) => c.home); // `x` here is along the line, not from `base`
     view.shoreLights = view.islands.length > 0 || view.homes.some((h) => !h.own);

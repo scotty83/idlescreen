@@ -14,7 +14,7 @@ import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, KEEPS, landHeight } from './scenery.js';
-import { WILD_FLOATS, buildWildlife, flight, headAngle } from './wildlife.js';
+import { WILD_FLOATS, buildWildlife, flight, headAngle, surfacing } from './wildlife.js';
 import { RAIL_FLOATS, buildRailway, stationSigns } from './railway.js';
 import { SPEED, FARTHEST, ride, travel } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
@@ -238,7 +238,7 @@ function landscape(route, winter) {
 function createRenderer(gl, route, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
   const source = landscape(route, winter), noise = source.levels[0];
-  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, blow: S.BLOW, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, source.levels),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -703,25 +703,33 @@ function createRenderer(gl, route, art, winter, still) {
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
-    const animals = (mirror) => {
+    const channel = scenery.view.whale;
+    const whale = channel && surfacing(channel, x);
+    // The second water blur sample can lift a duplicate above a low back.
+    // Reflect just the whale on the surface after the water pass instead.
+    const animals = (mirror, surface = false) => {
       let u;
       for (const a of scenery.view.wildlife) {
-        const grazing = a.own;
+        const grazing = a.own, diving = a === channel;
         const bird = a.name === 'eagle', seal = a.name === 'seal';
         // Grazers are on our bank. The eagle's reflection falls below
         // the visible water even at the far edge of its orbit.
         if (mirror && (grazing || bird)) continue;
-        const pose = bird ? flight(a, clock) : a;
+        if (mirror && diving !== surface) continue;
+        if (diving && (!whale || whale.t <= 0.5 || whale.t >= 8.5)) continue;
+        const pose = diving ? whale : bird ? flight(a, clock) : a;
         if (Math.abs(pose.x - x) > pose.d * HALF_FOV * 1.10 + 9) continue;
         if (!u) {
           u = use(prog.wildlife, mirror);
+          gl.uniform1i(u.uSurface, +surface);
           gl.bindVertexArray(wildlife);
         }
-        const angle = bird ? pose.angle : seal || grazing ? headAngle(a, clock) : 0;
+        const angle = seal || grazing ? headAngle(a, clock) : pose.angle ?? 0;
         gl.uniform1f(u.uEye, (grazing ? bank : above) + sway);
         gl.uniform4f(u.uAnimal, pose.x - x, pose.y, pose.d, a.size);
         gl.uniform4f(u.uPose, pose.cos, pose.sin, pose.bank ?? 0, a.lean ?? 0);
-        gl.uniform4f(u.uJoint, seal ? 0.46 : 0.43, seal ? 0.28 : 1, Math.cos(angle), Math.sin(angle));
+        gl.uniform4f(u.uJoint, seal ? 0.46 : grazing ? 0.43 : 0, seal ? 0.28 : grazing ? 1 : 0,
+          Math.cos(angle), Math.sin(angle));
         if (grazing) gl.uniform2f(u.uSkull, Math.cos(-0.56 * angle), Math.sin(-0.56 * angle));
         const { first, count } = wildRuns[a.name];
         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, first * 2);
@@ -802,6 +810,21 @@ function createRenderer(gl, route, art, winter, still) {
     };
     const standing = (mirror) => {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      if (!mirror && whale && whale.t > 0.36) {
+        animals(true, true);
+        const plume = whale.t > 1.2 && whale.t < 4.1;
+        const u = use(prog.blow, false);
+        gl.uniform3f(u.uDive, channel.x - x, channel.d, whale.t);
+        gl.uniform2f(u.uHeading, channel.cos, channel.sin);
+        gl.bindVertexArray(empty);
+        if (plume) {
+          gl.uniform1f(u.uMirror, 1);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 4, 4);
+          gl.uniform1f(u.uMirror, 0);
+        }
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (plume) gl.drawArrays(gl.TRIANGLE_STRIP, 4, 4);
+      }
       // Add light without writing depth. The solid shore has already
       // hidden what it can, and the transparent trees still go in front.
       if (beams.some(Boolean)) {

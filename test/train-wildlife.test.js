@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { buildNoise } from '../site/js/train/noise.js';
-import { createScenery, HALF_FOV, KEEPS, lift, ROUTES, wildlifeAt, WOOD_FLOATS, woodHeight, wooded } from '../site/js/train/scenery.js';
-import { buildWildlife, WILD_FLOATS, flight, headAngle } from '../site/js/train/wildlife.js';
+import { SPEED } from '../site/js/train/ride.js';
+import { arm, createScenery, HALF_FOV, KEEPS, landHeight, lift, ROUTES, wildlifeAt, WOOD_FLOATS, woodHeight, wooded } from '../site/js/train/scenery.js';
+import { buildWildlife, WILD_FLOATS, flight, headAngle, surfacing } from '../site/js/train/wildlife.js';
 
 const noise = buildNoise();
 
@@ -95,6 +96,68 @@ describe('Norway wildlife', () => {
     expect(seen).toBeGreaterThan(10);
   });
 
+  it.each([false, true])('keeps a deep channel clear for each whale until the wake fades (winter %s)', winter => {
+    const s = createScenery('norway', noise, winter);
+    let encounters = 0;
+    for (let i = 0; i < 80; i++) {
+      if (arm(i).none) continue;
+      s.update(arm(i).x);
+      const site = s.view.whale;
+      if (!site) continue;
+      encounters++;
+      expect(landHeight(noise, site.x, site.d)).toBeLessThan(-6);
+      expect(Math.hypot(site.cos, site.sin)).toBeCloseTo(1);
+      for (let j = 0; j <= 15; j++) {
+        s.update(site.x + (j - 3) * SPEED);
+        expect(s.view.whale).toEqual(site);
+        expect(s.view.wildlife).toContain(s.view.whale);
+        expect(s.view.islands.some(h => h.alternate != null)).toBe(false);
+      }
+    }
+    expect(encounters).toBeGreaterThan(2);
+    expect(encounters).toBeLessThan(20);
+  });
+
+  it('skips the whole encounter when a near island lies in front of the channel', () => {
+    const s = createScenery('norway', noise);
+    // The second shoal coordinate is its distance from the train.
+    for (const x of [5145, 5165, 5210, 5245]) {
+      s.update(x);
+      const [offset, d] = s.view.shoals;
+      expect(s.view.base + offset).toBeCloseTo(5162, 0);
+      expect(d).toBeGreaterThan(220);
+      expect(d).toBeLessThan(270);
+      expect(s.view.whale).toBeNull();
+    }
+  });
+
+  it('surfaces back first and lifts only the tail before submerging', () => {
+    const { at, index, runs } = buildWildlife(false);
+    const { first, count } = runs.whale;
+    const body = new Set(index.subarray(first, first + count));
+    const site = { x: 0, d: 310, cos: 0.8, sin: -0.6 };
+    const pose = t => surfacing(site, (t - 3) * SPEED);
+    const crest = (t, min = -8, max = 7) => {
+      const { angle, y } = pose(t);
+      let top = -Infinity;
+      for (const i of body) {
+        const x = at[i * WILD_FLOATS];
+        if (x < min || x > max) continue;
+        top = Math.max(top, y + x * Math.sin(angle) + at[i * WILD_FLOATS + 1] * Math.cos(angle));
+      }
+      return top;
+    };
+    expect(pose(-0.1)).toBeNull();
+    expect(crest(0.01)).toBeLessThan(0);
+    expect(crest(2, -2, 2)).toBeGreaterThan(0.8);
+    expect(crest(2, -8, -6)).toBeLessThan(0);
+    expect(crest(7, -8, -6)).toBeGreaterThan(1);
+    expect(crest(7, -3)).toBeLessThan(0);
+    expect(crest(8.5)).toBeLessThan(0);
+    expect(crest(12)).toBeLessThan(0);
+    expect(pose(15.1)).toBeNull();
+  });
+
   it('decides whether to fly before the eagle reaches the window and holds through a change of weather', () => {
     const s = createScenery('norway', noise);
     for (const flying of [false, true]) {
@@ -147,7 +210,7 @@ describe('Norway wildlife', () => {
         expect(count % 3).toBe(0);
         expect(body.every(i => i * WILD_FLOATS < at.length)).toBe(true);
         const joints = new Set(Array.from(body, i => at[i * WILD_FLOATS + 3]));
-        const expected = { eagle: [-2, 0, 2, 4], shelf: [0], seal: [0, 1], stag: [0, 1, 3], hind: [0, 1, 3] };
+        const expected = { eagle: [-2, 0, 2, 4], whale: [1], shelf: [0], seal: [0, 1], stag: [0, 1, 3], hind: [0, 1, 3] };
         expect(joints).toEqual(new Set(expected[name]));
       }
     }

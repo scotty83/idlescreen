@@ -29,6 +29,9 @@ ${SEASON} // 1 with winter on the ground
 `;
 
 const PLACE = `
+// A reflected point of height h meets the water at d * eye / (eye + h).
+// Keep its projected xy but move depth just in front of that intersection.
+float waterDepthOffset(float h) { return 20.0 * h / uEye + 0.01; }
 vec4 place(float x, float y, float d) {
   float yy = mix(y, -y, uMirror);
   vec2 turned = vec2(x * uTip.w - d * uTip.z, d * uTip.w + x * uTip.z);
@@ -600,7 +603,8 @@ uniform vec4 uAnimal; // xyz, size
 uniform vec4 uPose; // facing cosine and sine, bank, ground slope
 uniform vec4 uJoint; // pivot xy, cosine and sine
 uniform vec2 uSkull;
-out vec3 vColor;
+uniform bool uSurface;
+out vec4 vColor;
 out float vHeight;
 mat2 turn(vec2 t) { return mat2(t, -t.y, t.x); }
 void main() {
@@ -633,17 +637,87 @@ void main() {
     float facing = dot(n, vec3(-p.x, uEye - p.y, -p.z));
     light *= mix(0.76, 1.0, smoothstep(-6.0, 6.0, facing));
   }
-  vColor = air(aCoat * light, p.z, p.y);
+  float opacity = uSurface ? 0.32 * (1.0 - smoothstep(0.0, 3.6, p.y)) : 1.0;
+  vColor = vec4(air(aCoat * light, p.z, p.y) * opacity, opacity);
   vHeight = p.y;
   gl_Position = place(p.x, p.y, p.z);
+  if (uSurface) gl_Position.z -= waterDepthOffset(p.y);
 }`,
   frag: `${HEAD}
-in vec3 vColor;
+in vec4 vColor;
 in float vHeight;
 out vec4 o;
 void main() {
   if (uMirror > 0.5 && vHeight < 0.0) discard;
-  o = vec4(vColor, 1.0);
+  o = vColor;
+}`,
+};
+
+// Two small quads, one lying on the water and one upright, reflected.
+// The wake stays fixed at the surfacing site after the flukes go under.
+export const BLOW = {
+  vert: `${HEAD}${PLACE}
+uniform vec3 uDive; // site relative to the train, seconds
+uniform vec2 uHeading;
+out vec2 vLocal;
+flat out int vSpray;
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1);
+  vSpray = gl_VertexID >> 2;
+  if (vSpray == 0) {
+    vLocal = (corner - 0.5) * vec2(46.0, 32.0);
+    vec2 p = uDive.xy + mat2(uHeading, -uHeading.y, uHeading.x) * vLocal;
+    gl_Position = place(p.x, 0.02, p.y);
+    gl_Position.z -= 0.01;
+  } else {
+    float age = uDive.z - 1.2;
+    vLocal = vec2((corner.x - 0.5) * 9.0, corner.y * 6.5);
+    vec2 p = uDive.xy + uHeading * (min(age, 0.65) * 2.1 - 0.42);
+    gl_Position = place(p.x + vLocal.x, 0.50 + vLocal.y, p.y);
+    if (uMirror > 0.5) gl_Position.z -= waterDepthOffset(0.50 + vLocal.y);
+  }
+}`,
+  frag: `${HEAD}${AIR}
+uniform vec3 uDive;
+uniform sampler2D uNoise;
+in vec2 vLocal;
+flat in int vSpray;
+out vec4 o;
+void main() {
+  float t = uDive.z, a;
+  vec3 c = min(uAmb + 0.54 * uSun, 1.0);
+  if (vSpray == 1) {
+    // A short exhalation, then a detached cloud of drifting droplets.
+    float age = t - 1.2, h = vLocal.y;
+    vec2 uv = vLocal * 0.026 - vec2(-0.012, 0.054) * age;
+    float gust = texture(uNoise, uv).x + 0.45 * texture(uNoise, uv * 2.6).x;
+    float top = 4.8 * (1.0 - exp(-3.8 * age)) + 0.8 * gust;
+    float low = max(0.0, age - 0.52) * 1.65;
+    float w = 0.24 + h * 0.23 + 0.36 * age;
+    float dx = (vLocal.x + 0.20 * h * age + 0.46 * gust) / w;
+    a = exp(-dx * dx) * (1.0 - smoothstep(top - 1.7, top + 0.25, h))
+      * smoothstep(low - 0.20, low + 0.50, h) * clamp(0.82 + gust, 0.0, 1.0)
+      * smoothstep(0.0, 0.16, age) * (1.0 - smoothstep(0.58, 2.9, age));
+    if (uMirror > 0.5) a *= 0.40;
+  } else {
+    // A broken bow crest, then a patch of disturbed water and two
+    // spreading rings, the second where the tail comes down.
+    vec2 p = vLocal;
+    float chop = textureLod(uNoise, p / 375.0 + vec2(0.0, t * 0.0015), 0.0).x;
+    float bubbles = textureLod(uNoise, p / 138.0 - vec2(t * 0.003, 0.0), 0.0).x;
+    float side = abs(p.y + 0.95 * chop);
+    float body = length(vec2((p.x - 2.1 * (t - 3.0)) * 0.27, side));
+    float froth = (1.0 - smoothstep(1.1, 2.6, body)) * (1.0 - smoothstep(3.8, 5.6, t));
+    float spread = length(vec2((p.x + 1.3) * 0.61, side));
+    float first = abs(spread - 0.92 * t - 0.85 * chop);
+    float second = abs(length(vec2(p.x - 5.0, side)) - 1.25 * max(t - 7.2, 0.0) - 0.42 * bubbles);
+    float rings = (1.0 - smoothstep(0.1, 1.45, first)) * (1.0 - smoothstep(4.0, 12.0, t))
+      + (1.0 - smoothstep(0.0, 1.35, second)) * smoothstep(6.8, 8.0, t);
+    a = min(0.90, 0.68 * froth + 0.32 * rings + 0.19 * (1.0 - smoothstep(1.0, 4.0, spread)))
+      * clamp(0.54 + 1.15 * chop + 0.84 * bubbles, 0.0, 1.0)
+      * smoothstep(0.36, 1.55, t) * (1.0 - smoothstep(8.0, 15.0, t));
+  }
+  o = vec4(air(c, uDive.y, 0.0) * a, a);
 }`,
 };
 

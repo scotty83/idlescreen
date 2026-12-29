@@ -10,21 +10,26 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uTip', 'uSite', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze'];
-  const gl = { canvas, lost: false, values: {}, nearDraws: [] };
+  const uniforms = ['uTip', 'uSite', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
+  const gl = { canvas, lost: false, values: {}, nearDraws: [], diveDraws: [], animalDraws: [] };
   const special = {
     shaderSource: vi.fn(),
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
     getParameter: () => 'Fake GPU', getProgramParameter: (p, k) => (k === 'ACTIVE_UNIFORMS' ? uniforms.length : true),
     getActiveUniform: (p, i) => ({ name: uniforms[i] }), getUniformLocation: (p, name) => name,
+    uniform1i: (name, v) => { if (name) gl.values[name] = v; },
     uniform1f: (name, v) => { if (name) gl.values[name] = v; },
     uniform2f: (name, ...v) => { if (name) gl.values[name] = v; },
     uniform2fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform3f: (name, ...v) => { if (name) gl.values[name] = v; },
     uniform4fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform4f: (name, ...v) => { if (name) gl.values[name] = v; },
-    useProgram: () => { delete gl.values.uTurn; },
+    useProgram: () => { delete gl.values.uTurn; delete gl.values.uDive; delete gl.values.uSurface; },
+    drawElements: () => {
+      if (gl.values.uSurface != null) gl.animalDraws.push([gl.values.uMirror, gl.values.uSurface]);
+    },
     drawArrays: (mode, first, count) => {
+      if (gl.values.uDive && mode === 'TRIANGLE_STRIP') gl.diveDraws.push([gl.values.uMirror, first, count]);
       if (gl.values.uTurn?.[3] && mode === 'TRIANGLES') gl.nearDraws.push([gl.values.uTurn[3], first, count]);
     },
     isContextLost: () => gl.lost, checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
@@ -306,6 +311,22 @@ describe('a train view', () => {
       expect(sources.some(s => s.includes('uniform float uFalling'))).toBe(true);
       view.stop();
     }
+  });
+
+  it('reflects the plume but draws the lingering wake only on the water', async () => {
+    const draws = async from => {
+      const view = await engine.createTrain(host(), { route: 'norway', from, tour: 0 });
+      const { diveDraws, animalDraws } = contexts.at(-1);
+      view.stop();
+      return { body: animalDraws, spray: diveDraws };
+    };
+    // Body records mirror and surface flags. Its reflection bypasses the
+    // broad water blur. Spray records mirror, first vertex and count.
+    expect(await draws(689)).toEqual({
+      body: [[0, 0], [1, 1]], spray: [[1, 4, 4], [0, 0, 4], [0, 4, 4]],
+    });
+    expect(await draws(748)).toEqual({ body: [], spray: [[0, 0, 4]] });
+    expect(await draws(790)).toEqual({ body: [], spray: [] });
   });
 
   it('varies cloud cover between fjords and lowers the ceiling in snowfall', async () => {

@@ -1,5 +1,6 @@
-// Small solid silhouettes, in metres. X runs from tail to nose, Z away
-// from the glass. Only the neck or the two wings turn within each model.
+// Solid silhouettes, in metres. X runs from tail to nose, Z away from the glass.
+import { SPEED } from './ride.js';
+
 export const WILD_FLOATS = 10; // position, joint, normal, colour
 const unit = v => {
   const n = Math.hypot(...v);
@@ -143,6 +144,39 @@ export function buildWildlife(winter) {
     oval(1.214, 0.456, 0, 0.047, 0.043, 0.064, fin, 5);
     for (const side of [-1, 1]) oval(1.046, 0.50, 0.164 * side, 0.039, 0.04, 0.029, 0x241e1c, 5);
   });
+  model('whale', () => {
+    // Continuous sections from the tail stock to the broad, low rostrum.
+    // The water clips this mesh as the whole spine pitches into a dive.
+    joint = 1;
+    let last;
+    for (const [x, y, h, w] of [
+      [-6.8, 0, 0.14, 0.36], [-5.7, 0.02, 0.35, 0.30], [-4.4, 0.09, 0.67, 0.53],
+      [-3.2, 0.14, 1.02, 0.81], [-2.3, 0.11, 1.20, 1.05], [-0.6, 0, 1.48, 1.38],
+      [1, -0.08, 1.55, 1.50], [2.8, -0.13, 1.43, 1.47], [3.6, -0.19, 1.34, 1.32],
+      [4.5, -0.28, 1.05, 1.19], [5.8, -0.33, 0.80, 0.85], [6.6, -0.35, 0.60, 0.44],
+      [6.85, -0.35, 0, 0],
+    ]) {
+      const row = Array.from({ length: 14 }, (_, j) => {
+        const a = j * Math.PI / 7, up = Math.cos(a), side = Math.sin(a);
+        const n = unit([x < -2.5 ? -0.29 : x > 3 ? 0.32 : 0, up, side]);
+        return point([x, y + h * up, w * side], n, up < -0.45 ? 0x817f78 : 0x26313a, 0.76 + 0.34 * up);
+      });
+      if (last) join(last, row);
+      last = row;
+    }
+    // Hooked dorsal fin and a pair of swept flukes with a central notch.
+    const edge = (x, y, z, w) => [x, x + w].map(px => point([px, y, z], [0, 1, 0], 0x232d34));
+    const fin = edge(-3.2, 1.05, 0, 1.62), hook = edge(-2.96, 1.53, 0, 0.55);
+    join(fin, hook, false);
+    join(hook, edge(-3.15, 1.74, 0, 0.12), false);
+    for (const side of [-1, 1]) {
+      const root = edge(-6.92, 0, 0, 1.30), lobe = edge(-7.50, 0.06, 0.52 * side, 1.54);
+      const blade = edge(-7.46, 0.16, 1.62 * side, 1.03);
+      join(root, lobe, false);
+      join(lobe, blade, false);
+      join(blade, edge(-7.86, 0.35, 2.48 * side, 0.05), false);
+    }
+  });
   model('eagle', () => {
     oval(0, 0, 0, 0.395, 0.129, 0.14, 0x50382a);
     oval(0.34, 0.032, 0, 0.183, 0.098, 0.10, 0xcab189);
@@ -166,6 +200,22 @@ export function buildWildlife(winter) {
     }
   });
   return { at: new Float32Array(data), index: new Uint16Array(indices), runs };
+}
+
+const SURFACE_AT = 3, WAKE_END = 15;
+export const WHALE_REACH = (WAKE_END - SURFACE_AT) * SPEED;
+
+// Use travel like the bridge crossing. Starting halfway through a pass
+// gives the same pose, and a paused train freezes both animal and wake.
+export function surfacing(site, x) {
+  const t = SURFACE_AT + (x - site.x) / SPEED;
+  if (t < 0 || t >= WAKE_END) return null;
+  const dive = Math.min(5.2, Math.max(0, t - 3.3));
+  const angle = 0.14 - 0.042 * Math.min(t, 8.5) - 1.2 * (1 - Math.exp(-0.066 * dive * dive));
+  const advance = 2.1 * (Math.min(t, 8.5) - 3) - 0.024 * dive ** 3;
+  const y = -0.43 - 0.45 * Math.max(0, 2.2 - t) ** 2 - (0.25 + 0.002 * dive * dive) * dive * dive;
+  return { t, x: site.x + advance * site.cos, d: site.d + advance * site.sin,
+    y, angle, cos: site.cos, sin: site.sin };
 }
 
 // A coordinated turn about a fixed point above the water. Velocity is

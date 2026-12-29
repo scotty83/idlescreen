@@ -94,6 +94,29 @@ function compare(seasons, size, noise) {
       results.push({ mirror, tip, depth, cloudError, rainError, cloudy, rainy });
     }
   }
+  // Draw only the water patch. The whale and spray have gone by ten
+  // seconds, but the wake should still be visible before fading away.
+  const blow = seasons[0].BLOW;
+  const wake = program(blow.vert, blow.frag);
+  gl.useProgram(wake);
+  const at = name => gl.getUniformLocation(wake, name);
+  gl.uniform3f(at('uProj'), 1.89, 3.78, 0.01);
+  gl.uniform4f(at('uTip'), 0, 0, 0, 1);
+  gl.uniform1f(at('uEye'), 21.3);
+  gl.uniform2f(at('uHeading'), 0.8, 0.6);
+  gl.clearColor(0, 0, 0, 0);
+  function patch(t, first, mirror) {
+    gl.uniform1f(at('uMirror'), mirror);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform3f(at('uDive'), 0, 310, t);
+    gl.drawArrays(gl.TRIANGLE_STRIP, first, 4);
+    const out = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    if (gl.getError() !== gl.NO_ERROR) throw Error('Wake rendering failed');
+    return out.filter((v, i) => i % 4 === 3 && v > 0).length;
+  }
+  const ripples = [0, 10, 15].map(t => patch(t, 0, 0));
+  const plume = [0, 1].map(mirror => patch(2, 4, mirror));
   // Read one flexible tip before camera projection so carriage sway cannot
   // mask a bouncing tree. Sweep a complete gust with the camera fixed.
   const tree = program(trees.vert, trees.frag, 'vP');
@@ -132,7 +155,7 @@ function compare(seasons, size, noise) {
   const tips = new Float32Array(30);
   gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, tips);
   if (gl.getError() !== gl.NO_ERROR) throw Error('Grass capture failed');
-  return { results, positions: Array.from(positions), tips: Array.from(tips) };
+  return { results, ripples, plume, positions: Array.from(positions), tips: Array.from(tips) };
 }
 
 function measure() {
@@ -172,6 +195,17 @@ describe.skipIf(!chrome)('train shaders', () => {
       // Fine streaks amplify texture interpolation differences across GPUs.
       expect(sample.rainError, JSON.stringify(sample)).toBeLessThanOrEqual(4);
     }
+  });
+
+  it('draws both the plume and its reflection', () => {
+    for (const count of capture.plume) expect(count).toBeGreaterThan(0);
+  });
+
+  it('shows ripples after the whale dives and fades them to transparent', () => {
+    const [before, lingering, after] = capture.ripples;
+    expect(before).toBe(0);
+    expect(lingering).toBeGreaterThan(0);
+    expect(after).toBe(0);
   });
 
   it('keeps grass at a platform fixed when the landscape buffers change', () => {
