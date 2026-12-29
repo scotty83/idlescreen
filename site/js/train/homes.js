@@ -101,14 +101,51 @@ function buildIslands(out, runs, winter) {
     }
     timber(7.8, -7.5, 1.9, 6, 1.12, 1.48);
     timber(4.5, -11, 9.6, 2, 1.05, 1.46);
-    for (const x of [0, 3, 6, 9]) for (const z of [-10.2, -11.8]) timber(x, z, 0.26, 0.26, -0.5, 1.86, 6);
+    for (const x of [0, 3, 6, 9]) for (const z of [-10.2, -11.8]) {
+      const rack = z === -10.2 && (x === 3 || x === 6);
+      timber(x, z, 0.26, 0.26, -0.5, rack ? 3.92 : 1.86, 6);
+    }
     for (const x of [7.1, 8.5]) timber(x, -8, 0.25, 0.25, -0.5, 1.8, 6);
     timber(1.2, -10.8, 1.5, 1, 1.46, 2.25, 7);
     timber(1.4, -10.8, 1.3, 0.9, 2.25, 2.92, 7);
-    for (const x of [7, 7.55, 8.1]) {
-      const ring = Array.from({ length: 6 }, (_, i) => [x + 0.26 * Math.cos(i * Math.PI / 3), 1.73, -11.4 + 0.26 * Math.sin(i * Math.PI / 3)]);
-      join(Array(6).fill([x, 2.04, -11.4]), ring, 8);
-      join(Array(6).fill([x, 1.46, -11.4]), ring.reverse(), 8);
+    // A drying net hung between the taller piles. The foot sags further
+    // than the cork line and gathers into folds just clear of the deck.
+    const floats = [];
+    // Leave diamond-shaped holes between the folds. At this distance
+    // only three rows of heavy twine are resolvable.
+    function knot(i, row) {
+      const t = i / 12, sag = 4 * t * (1 - t), drop = row / 6;
+      return [3 + 3 * t, 3.72 - 0.52 * sag - (1.23 + 0.33 * sag) * drop, -10.35 - drop * (i % 2) * 0.19];
+    }
+    function cord(a, b, width) {
+      const l = [a[0], a[1] - width, a[2]], r = [b[0], b[1] - width, b[2]];
+      face(a, b, r, 11); face(a, r, l, 11);
+    }
+    for (let i = 0; i <= 12; i++) {
+      const top = knot(i, 0);
+      if (i % 2) floats.push([top[0], top[1], -10.40, 0.135]);
+      if (i === 0) continue;
+      cord(knot(i - 1, 0), top, 0.11);
+      for (let row = 0; row < 6; row++) {
+        const up = (i + row) % 2;
+        cord(knot(i - 1, row + up), knot(i, row + 1 - up), 0.17);
+      }
+    }
+    // Three round wire pots stacked on the outer end. The small top
+    // ring and broad weathered rim keep their silhouette at a distance.
+    for (const [x, y] of [[6.94, 1.46], [8.14, 1.46], [7.54, 2.16]]) {
+      const ring = (r, h) => Array.from({ length: 8 }, (_, k) =>
+        [x + r * Math.cos(k * Math.PI / 4), y + h, -10.93 + r * Math.sin(k * Math.PI / 4)]);
+      const rim = ring(0.52, 0.54), neck = ring(0.24, 0.70);
+      join(rim, ring(0.58, 0), 11);
+      join(neck, rim, 7);
+      join(Array(8).fill([x, y + 0.57, -10.93]), neck, 6);
+    }
+    for (const x of [1.9, 2.45, 6.45]) floats.push([x, 1.72, -11.6, 0.26]);
+    for (const [x, y, z, r] of floats) {
+      const ring = Array.from({ length: 6 }, (_, i) => [x + r * Math.cos(i * Math.PI / 3), y, z + r * Math.sin(i * Math.PI / 3)]);
+      join(Array(6).fill([x, y + r, z]), ring, 8);
+      join(Array(6).fill([x, y - r, z]), ring.reverse(), 8);
     }
     // The hoist stays fixed to the pole. Subdivide only along the fly.
     timber(7.8, -4.6, 0.13, 0.13, 1.35, 11, 9);

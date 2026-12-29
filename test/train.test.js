@@ -18,6 +18,7 @@ import { HOUSES } from '../site/js/train/houses.js';
 import { BOATS } from '../site/js/train/boats.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from '../site/js/train/homes.js';
 import { CABINS, MOON_BOX, nextCabin } from '../site/js/train/cabins.js';
+import { ENTRIES } from '../site/js/train/cottages.js';
 import { SPIRES } from '../site/js/train/shaders.js';
 import { SPEED, FARTHEST, ride, rough, spring } from '../site/js/train/ride.js';
 import { TRAIN_SOURCES, SCREENSAVER_SOURCES, isLaunched, normalizeConfig } from '../site/js/config.js';
@@ -701,6 +702,56 @@ describe('the 3D trees', () => {
     expect(growTrees().near1.at).toEqual(all[0].set.near1.at);
   });
 
+  it('keeps the cuttings before broad fjords, with clear approaches to the bridges', () => {
+    const seen = new Set();
+    for (const { route, winter, set } of all) {
+      const s = createScenery(route, noise, winter, Object.keys(set));
+      for (let i = 0; i < 16; i++) {
+        const a = arm(i);
+        for (let x = a.x - 210; x <= a.x; x += 40) {
+          s.update(x);
+          const { runs, stands, base } = s.view;
+          const cut = runs.find(({ name }) => name.startsWith('nearcut'));
+          if (!cut) continue;
+          const centre = base + stands[cut.from * STAND_FLOATS];
+          expect(a.rise).toBeGreaterThan(12);
+          expect(a.x - centre).toBeGreaterThanOrEqual(90);
+          expect(a.x - centre).toBeLessThanOrEqual(205);
+          seen.add(cut.name);
+          // A birch rooted in the verge would poke through the rock.
+          for (const { name, from, count } of runs) if (/^near[1-4]$/.test(name)) {
+            for (let j = from; j < from + count; j++) expect(Math.abs(base + stands[j * STAND_FLOATS] - centre)).toBeGreaterThan(24);
+          }
+        }
+      }
+    }
+    expect(seen.size).toBe(3);
+  });
+
+  it('keeps fallen stones off the base of the kilometre posts', () => {
+    const s = createScenery('norway', noise, false, Object.keys(all[0].set));
+    for (const x of [123000, 219000]) {
+      s.update(x);
+      const { runs, stands, base } = s.view;
+      expect(runs.some(({ name }) => name === 'nearmarker')).toBe(true);
+      for (const { name, from, count } of runs) if (name.startsWith('nearstone')) {
+        for (let i = from; i < from + count; i++) expect(Math.abs(base + stands[i * STAND_FLOATS] - x)).toBeGreaterThanOrEqual(2);
+      }
+    }
+  });
+
+  it('keeps the rock and kilometre posts still in the wind and plants them below grade', () => {
+    for (const [name, { at }] of Object.entries(all[0].set)) {
+      if (!name.startsWith('nearcut') && name !== 'nearmarker') continue;
+      let base = Infinity;
+      for (let i = 0; i < at.length; i += TREE_FLOATS) {
+        base = Math.min(base, at[i + 1]);
+        if (at[i + 10] || at[i + 11]) expect.fail(name + ' moves with the trees');
+      }
+      expect(base).toBeLessThan(0);
+    }
+  });
+
   it('supports both ends of every rail with a single post, including either side of the entrance', () => {
     for (const { route, winter, set } of all) {
       const s = createScenery(route, noise, winter, Object.keys(set));
@@ -744,6 +795,8 @@ describe('the 3D trees', () => {
       const opening = Math.min(...fence.filter((x) => x > 0)) - Math.max(...fence.filter((x) => x < 0)) - 5;
       if (winter) expect(opening).toBeGreaterThan(0);
       else expect(opening).toBeCloseTo(0);
+      const { path } = s.view.homes.find((h) => h.own);
+      expect(path.start).toBe(winter ? 35 : 53);
       const flock = positions('nearsheep');
       if (winter) expect(flock).toHaveLength(0);
       else expect(flock.length).toBeGreaterThanOrEqual(3);
@@ -751,6 +804,25 @@ describe('the 3D trees', () => {
         expect(d).toBeLessThan(cottage.d);
         expect(y).toBeGreaterThan(2);
         expect(wooded(base + dx, d)).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('takes each winter path through a clear gate to the foot of the rotated steps or deck', () => {
+    const s = createScenery('norway', noise, true, Object.keys(growTrees(true)));
+    for (const [x, door, foot] of [[4065, -1, -4.24], [4335, 1.4, -4.04], [10005, -3.1, -6.35], [21885, -1.9, -3.58]]) {
+      s.update(x);
+      const { homes, runs, base, stands } = s.view;
+      const h = homes[0];
+      expect(h.own).toBe(true);
+      expect(h.x).toBe(x);
+      expect(h.path.start).toBe(35);
+      const dz = h.path.end - h.d;
+      expect(h.cos * h.path.dx + h.sin * dz).toBeCloseTo(door);
+      expect(h.cos * dz - h.sin * h.path.dx).toBeCloseTo(foot);
+      for (const { from, count } of runs) for (let i = from; i < from + count; i++) {
+        const [dx, , d] = stands.subarray(i * STAND_FLOATS);
+        if (d >= 28 && d <= 53) expect(Math.abs(base + dx - x)).toBeGreaterThan(1.5);
       }
     }
   });
@@ -770,6 +842,17 @@ describe('the 3D trees', () => {
     expect(sheep).toHaveLength(3);
     for (const a of sheep) for (const b of rocks) {
       expect(Math.hypot(a.x - b.x, a.d - b.d)).toBeGreaterThan(0.7 * a.size + b.size);
+    }
+  });
+
+  it('leaves room for the worn path to fade into a closed summer pasture', () => {
+    const s = createScenery('norway', noise, false, Object.keys(growTrees()));
+    s.update(29985);
+    const { homes: [home], runs, stands, base } = s.view;
+    expect(home.path.start).toBe(53);
+    for (const { from, count } of runs) for (let i = from; i < from + count; i++) {
+      const [dx, , d] = stands.subarray(i * STAND_FLOATS);
+      if (d >= home.path.start - 5 && d <= home.path.start) expect(Math.abs(dx + base - home.x)).toBeGreaterThan(1);
     }
   });
 
@@ -1001,11 +1084,19 @@ describe('the building models', () => {
         const { first, detail, porch } = runs[name];
         expect(porch.every(Number.isFinite)).toBe(true);
         expect(detail % 3).toBe(0);
-        let panes = 0, roof = 0;
+        let panes = 0, roof = 0, logs = 0;
         for (let i = first - detail; i < first; i++) {
           const [, , , nx, ny, nz, u, v] = at.subarray(i * HOME_FLOATS);
           expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 3);
-          if (u === -7) continue; // solid fittings
+          if (u === -7) {
+            if (v < -3.5) {
+              const [x, y] = at.subarray(i * HOME_FLOATS);
+              expect(y).toBeLessThan(1.5);
+              expect(Math.abs(x - ENTRIES[name][0])).toBeGreaterThan(0.7);
+              logs++;
+            }
+            continue;
+          }
           if (u <= -8) {
             expect(u >= -9 && v >= 2 / 3 && v <= 1).toBe(true);
             roof++;
@@ -1015,6 +1106,7 @@ describe('the building models', () => {
           }
         }
         expect(panes).toBeGreaterThan(0);
+        expect(logs).toBeGreaterThan(0);
         expect(roof).toBe(name === 'turfcabin' && set === 'norway' ? 6 : 0);
       }
     }
@@ -1041,6 +1133,22 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  it('keeps the drying net and pots over the deck, only on islands with a landing', () => {
+    const { at, islands: { cabin: { first, bare, count } } } = raiseHomes('norway');
+    let net = false, pots = false;
+    for (let i = first; i < first + count; i++) {
+      const [x, y, z, , , , u, v] = at.subarray(i * HOME_FLOATS);
+      if (u !== -4 || v !== 11) continue;
+      expect(i).toBeGreaterThanOrEqual(first + bare);
+      expect(y).toBeGreaterThanOrEqual(1.46);
+      expect(z).toBeGreaterThan(-12);
+      expect(z).toBeLessThan(-10);
+      if (x <= 6) net = true;
+      else pots = true;
+    }
+    expect(net && pots).toBe(true);
+  });
+
   it('keeps the moored dinghy and its oars between the dock and the shipping lane', () => {
     const { at, runs: { rowboat: { first, count } } } = raiseBoats();
     for (let i = first; i < first + count; i++) {

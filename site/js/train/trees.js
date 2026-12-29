@@ -21,7 +21,7 @@ function mesh() {
   const at = [], index = [];
   const uv = (cell, u, v) => [(cell % 4 + 0.02 + 0.96 * u) / 4, (Math.floor(cell / 4) + 0.02 + 0.96 * v) / 3];
   function point(p, n, cell, u, v, shade, snow, leaf, motion = Math.max(0, p[1]) ** 2) {
-    at.push(...p, ...n, ...uv(cell, u, v), shade, snow, leaf, motion);
+    at.push(...p, ...n, ...(cell === null ? [u, v] : uv(cell, u, v)), shade, snow, leaf, motion);
     return at.length / TREE_FLOATS - 1;
   }
   const quad = (a, b, c, d) => index.push(a, b, c, b, d, c);
@@ -332,6 +332,72 @@ function trackside(kind) {
   return m.done(true);
 }
 
+// The face of each cutting and the scrub on top share the same skyline.
+// Metres along, above and towards the track, before scaling to unit height.
+export const CUT_HEIGHT = 13;
+function ridge(seed, shoulder, slope) {
+  const r = rng(seed);
+  return Array.from({ length: 69 }, (_, i) => {
+    const x = (i - 34) * 0.58 + 0.18 * r();
+    const high = 13.6 + 0.48 * Math.sin(0.47 * x + seed) + 0.18 * Math.sin(1.3 * x + seed) + 0.32 * r();
+    const edge = (x - shoulder) / (19 - Math.sign(x - shoulder) * shoulder);
+    const y = high * (1 - Math.min(1, Math.abs(edge) ** slope)) - 0.5;
+    return [x, y, 0.9 * Math.sin(x * 0.68 + seed) + 0.8 * r() - 1.2];
+  });
+}
+export const RIDGES = {
+  nearcut1: ridge(52, 6, 6), nearcut2: ridge(85, -4, 8), nearcut3: ridge(90, -7, 5),
+};
+
+function cutting(crest, seed) {
+  const m = mesh(), r = rng(seed), rake = r() * 0.44 - 0.22, tile = 13 + seed % 6;
+  // Fractures run obliquely down the face. The cut steps back in places
+  // and rolls away behind the trees, below the surface of the bank.
+  const cols = crest.map(([x, h, z]) => {
+    const ledge = 0.5 + 0.23 * Math.sin(x * 0.28 + seed);
+    return Array.from({ length: 18 }, (_, j) => {
+      if (j === 15) return [x, h, z];
+      if (j > 15) return [x, j === 16 ? h - 0.65 : -2, z - (j === 16 ? 1.6 : 6)];
+      const t = (j + r() * 0.45) / 15, y = t * (h + 2) - 2;
+      const shelf = Math.max(0, Math.min(1, 7 * (ledge - t))) * (0.72 + 0.7 * Math.sin(x * 0.73));
+      return [x + (y - h) * rake + 0.23 * r(), y, z + 3.9 * (1 - t) + shelf + r() * 0.52];
+    });
+  });
+  let last, u = 0;
+  cols.forEach((col, i) => {
+    const left = cols[i - 1] || col, right = cols[i + 1] || col;
+    // Follow the folds across the stone so the grain continues around corners.
+    u += Math.hypot(col[15][0] - left[15][0], col[15][2] - left[15][2]) / tile;
+    const row = col.map(([x, y, z], j) => {
+      const across = add(right[j], left[j], -1);
+      const up = add(col[Math.min(j + 1, 17)], col[Math.max(0, j - 1)], -1);
+      const n = unit(cross(across, up));
+      const shade = 0.72 + 0.23 * Math.min(1, j / 6) + 0.09 * r();
+      return m.point([x / CUT_HEIGHT, y / CUT_HEIGHT, z / CUT_HEIGHT], n, null, u + 0.01 * y, (0.32 * z - y + 0.12 * x) / tile,
+        shade, n[1] * (j >= 15 ? 0.67 : 0.96) - 0.28 + r() * 0.12, 0, 0);
+    });
+    if (last) for (let j = 1; j < row.length; j++) m.quad(last[j - 1], row[j - 1], last[j], row[j]);
+    last = row;
+  });
+  return m.done();
+}
+
+// A metal kilometre plate on a narrow post. The lettering takes the top
+// four fifths of the texture, the galvanized steel the remainder.
+function marker() {
+  const m = mesh();
+  function box(w, bottom, top, back, front, plate) {
+    const face = (n, points, lettered = false) => m.quad(...points.map(([x, y, z], i) =>
+      m.point([x, y, z], n, null, i % 2, lettered ? (i < 2 ? 0.8 : 0) : 0.9, 1, n[1] ? 1 : -0.5, 0, 0)));
+    face([0, 0, 1], [[-w, bottom, front], [w, bottom, front], [-w, top, front], [w, top, front]], plate);
+    for (const x of [-w, w]) face([Math.sign(x), 0, 0], [[x, bottom, front], [x, bottom, back], [x, top, front], [x, top, back]]);
+    face([0, 1, 0], [[-w, top, front], [w, top, front], [-w, top, back], [w, top, back]]);
+  }
+  box(0.019, -0.04, 0.95, -0.034, 0, false);
+  box(0.154, 0.81, 1, 0, 0.017, true);
+  return m.done();
+}
+
 // Every tree the scenery can ask for. The near bank's are grown in full; those
 // across the water are the same trees with fewer, larger parts.
 const BIRCH = { bark: CELL.birchBark, leaf: CELL.birch, spread: 0.62, clear: 0.26, droop: 0.10 };
@@ -352,6 +418,8 @@ export function growTrees(winter = false) {
   const near = winter ? NEAR_BARE : NEAR, far = winter ? { ...FAR, bare: true, forks: 2, size: 0.10, sheets: 1, trim: 0 } : FAR;
   return {
     ...(!winter && { nearsheep: sheep() }),
+    nearcut1: cutting(RIDGES.nearcut1, 52), nearcut2: cutting(RIDGES.nearcut2, 85), nearcut3: cutting(RIDGES.nearcut3, 90),
+    nearmarker: marker(),
     nearwall: trackside('wall'), nearfence: trackside('fence'), nearpost: trackside('post'),
     spruce1: spruce(1, { ...CONIFER, wide: 0.205 }), spruce2: spruce(2, { ...CONIFER, wide: 0.29 }), spruce3: spruce(3, { ...CONIFER, wide: 0.25, boughs: 6 }),
     spruce4: spruce(4, { ...CONIFER, wide: 0.27 }), spruce5: spruce(5, { ...CONIFER, wide: 0.23 }),

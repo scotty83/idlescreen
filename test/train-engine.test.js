@@ -34,7 +34,7 @@ function fakeGl(canvas) {
   });
 }
 
-let engine, frames, drawn, thrown;
+let engine, frames, drawn, thrown, lettering;
 const live = () => contexts.filter((g) => !g.lost).length;
 const beat = (now) => { const run = [...frames.values()]; frames.clear(); run.forEach((f) => f(now)); return run.length; };
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => { queueMicrotask(r); }); await new Promise((r) => { setTimeout(r, 0); }); };
@@ -47,11 +47,12 @@ beforeEach(async () => {
   vi.stubGlobal('cancelAnimationFrame', (i) => frames.delete(i));
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   HTMLImageElement.prototype.decode = async () => {};
-  drawn = []; thrown = [];
+  drawn = []; thrown = []; lettering = [];
   HTMLCanvasElement.prototype.getContext = function (kind) {
     if (kind === '2d') {
       const c = {
         canvas: this, globalAlpha: 1, fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }),
+        fillText: (text) => lettering.push(text),
         drawImage: (img, sx, sy) => {
           if (this.className.includes('--cast')) thrown.push(/-pool/.test(img.src) ? `pool ${c.globalAlpha}` : 'all');
           if (img.src) drawn.push({
@@ -186,6 +187,32 @@ describe('the train speaker', () => {
 });
 
 describe('a train view', () => {
+  it('paints a kilometre plate once per approach, even on a long ride', async () => {
+    for (const from of [3998, 5000, 10000, 1004000]) {
+      const view = await engine.createTrain(host(), { route: 'norway', from, tour: 0 });
+      for (let i = 0; i < 30; i++) beat(1000 + i * 17);
+      view.stop();
+    }
+    // At 10 km there is a cottage gate.
+    expect(lettering).toEqual(['004', '005', '004']);
+  });
+
+  it('reuses the plate texture when the next kilometre comes into view', async () => {
+    const view = await engine.createTrain(host(), { route: 'norway', from: 4000, tour: 0 });
+    const gl = contexts.at(-1);
+    gl.texSubImage2D = vi.fn();
+    // Cross the kilometre in one frame without changing the frame rate.
+    const speed = vi.spyOn(await import('../site/js/train/ride.js'), 'SPEED', 'get');
+    beat(1000);
+    speed.mockReturnValue(50000);
+    beat(1020);
+    speed.mockRestore();
+    beat(1040);
+    expect(lettering).toEqual(['004', '005']);
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(1);
+    view.stop();
+  });
+
   it('gives each grazing sheep its own head rotation and lowers the flag by night', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     for (const winter of [false, true]) {
@@ -843,6 +870,14 @@ describe('the cabin', () => {
     }
   });
 
+  it('shades both sides of the cabin when the cutting fills the window', async () => {
+    const view = await engine.createTrain(host(), { route: 'norway', winter: false, tour: 0, from: 20862 });
+    const sides = [...view.el.querySelectorAll('.trainwin__cabin--cast')];
+    expect(sides).toHaveLength(6);
+    for (const part of sides) expect(Number(part.style.opacity)).toBeGreaterThan(0.18);
+    view.stop();
+  });
+
   it('lies in moonlight that a passing tree crosses, and only by night', async () => {
     const weather = vi.spyOn(Math, 'random').mockReturnValue(63 / 600); // clear sky for the birches
     const beams = (v) => [...v.el.querySelectorAll('.trainwin__cabin--moon')].map((c) => (c.style.visibility === 'visible' ? Number(c.style.opacity) : 0));
@@ -859,9 +894,9 @@ describe('the cabin', () => {
     expect(first(0)).toBeGreaterThan(first(6));
     // Nor does any of it go out between one frame and the next.
     for (let j = 60; j < table.length; j++) table[j].forEach((b, k) => expect(Math.abs(b - table[j - 1][k])).toBeLessThan(0.25));
-    // Behind a mountain there is none, and a view that stands still knows it at once.
+    // Behind a mountain or a cutting there is none, and a view that stands still knows it at once.
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    for (const [from, lit] of [[45600, false], [45700, false], [15888, true]]) {
+    for (const [from, lit] of [[45600, false], [45700, false], [20868, false], [20876, true], [15888, true]]) {
       const held = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'night', from });
       expect(beams(held).some((b) => b > 0.5), `at ${from}`).toBe(lit);
       held.stop();

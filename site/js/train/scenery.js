@@ -10,7 +10,9 @@ import { ATLAS } from './atlas.js';
 import { HOUSES } from './houses.js';
 import { BOATS } from './boats.js';
 import { BANK } from './homes.js';
+import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
+import { CUT_HEIGHT, RIDGES } from './trees.js';
 import { SPEED } from './ride.js';
 
 export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
@@ -103,6 +105,15 @@ export const armsNear = (x) => [-3, -2, -1, 0, 1, 2, 3].map((k) => arm(Math.floo
 export const KEEPS = 0.09;
 export const lift = (x) => 22 * (1 - armsNear(x).reduce((p, a) => p * (1 - a.rise / 22 * (1 - smooth(250, 1000, Math.abs(x - a.x)))), 1));
 
+// Only on the approach to a broad fjord, never in front of a bridge.
+// Keep the verge trees and the cutting on separate seeds.
+function spur(i) {
+  const a = arm(i), r = chance(i, 0x92a);
+  if (a.rise < 18 || r() < 0.34) return null;
+  const x = a.x - 90 - 115 * r();
+  return { x, h: 13.4 + 3.1 * r(), name: turns(Object.keys(RIDGES), i, 0x389) };
+}
+
 // ---- the woods ----
 
 // Between some fjords the line leaves the water and runs through forest: the
@@ -155,7 +166,16 @@ function grazing(yard) {
   const flock = chance(yard * 9, 0x520);
   return flock() < 0.42 ? flock : null;
 }
+const GATE = 35;
+const openGate = (i, winter) => winter || !grazing(i);
+const pathStart = (i, winter) => openGate(i, winter) ? GATE : 53;
 const stands = (i) => rng((Math.imul(i, 0x5bd1e995) ^ 0x2f1b) >>> 0)() < 0.5 && wooded(i * YARD + 15, 78) > 0.98;
+function inWalk(x, d, h, winter) {
+  const yard = Math.round((x - 15) / YARD), off = Math.abs(x - 15 - yard * YARD);
+  // Clear the verge in front of an open gate. In a closed pasture
+  // leave the verge alone, stopping where the five-metre fade begins.
+  return off < (d > GATE ? 4 : 1.6) + Math.min(1.5, h) && stands(yard) && (openGate(yard, winter) || d >= 48);
+}
 const CABINS = [['darkcabin', 'redhouse', 'turfcabin', 'ochrehouse'], ['redhouse', 'ochrehouse', 'darkcabin', 'turfcabin'], ['ochrehouse', 'turfcabin', 'redhouse', 'darkcabin'], ['turfcabin', 'darkcabin', 'ochrehouse', 'redhouse']]; // in which order, wood by wood
 // The order of wood `k`: never that of the wood before it, however far back that is.
 const opening = (k) => {
@@ -586,6 +606,8 @@ function lanes(noise, sprites, winter) {
     { len: 84, reach: 60, fill(x0, r, put) {
       if (r() < 0.3) return;
       const at = x0 + r() * 60, some = 1 + Math.floor(r() * 3);
+      const cut = spur(Math.floor(at / ARM));
+      if (cut && Math.abs(at - cut.x) < 41) return;
       const open = wooded(at, 48) <= 0.5, n = open ? some : 1; // before a wood one is enough, and all there is time to draw
       let x = at;
       for (const name of draw(r, ['near1', 'near2', 'near3', 'near4'], n)) { // no two alike
@@ -617,9 +639,9 @@ function lanes(noise, sprites, winter) {
     { len: YARD, reach: 80, own: true, fill(x0, r, put, i) {
       const cabin = cabinAt(i), at = cabin ? cabin.x : x0 + 65 + r() * 140;
       if (!cabin && (r() > 0.55 || wooded(at, 48) < 0.8)) return;
-      const h = cabin ? 1.35 : 1.65, d = 35, y = 3.3 - (d - 33) * 1.1 / 7;
+      const h = cabin ? 1.35 : 1.65, d = GATE, y = 3.3 - (d - 33) * 1.1 / 7;
       const count = 2 + Math.floor(3 * r());
-      const gap = cabin && (winter || !grazing(i)) ? 2.6 : 0;
+      const gap = cabin && openGate(i, winter) ? 2.6 : 0;
       for (let j = -count; j < count; j++) {
         const x = at + (j + 0.5) * h * 5 + (j < 0 ? -gap : gap);
         const shade = 0.88 + r() * 0.12;
@@ -629,6 +651,32 @@ function lanes(noise, sprites, winter) {
           put('nearpost', x + 2.5 * h, d, y, h, shade, false, 0, 0);
         }
       }
+    } },
+    // Leave the bridge approaches open. Elsewhere the last few seconds
+    // through a cutting give way to a long view up the fjord.
+    { len: ARM, reach: 60, own: true, fill(x0, r, put, i) {
+      const cut = spur(i);
+      if (!cut) return;
+      const { name, x, h } = cut, ridge = RIDGES[name], scale = h / CUT_HEIGHT;
+      put(name, x, 33, 3.2, h, 0.94, false, 0, 0);
+      for (let k = 5; k < ridge.length - 5; k += 1 + Math.floor(4 * r())) {
+        const [dx, y, z] = ridge[k], tree = r() < 0.18;
+        // Roots take hold in hollows, just behind the lip.
+        if (y > Math.min(ridge[k - 1][1], ridge[k + 1][1]) + 0.25) continue;
+        put(tree ? pick(r, ['near-mid1', 'near-mid2']) : 'nearbrush', x + dx * scale, 33.42 - z * scale,
+          3.2 + y * scale - 0.52, tree ? 2 + 3.8 * r() : 0.95 + 1.1 * r(), 0.89);
+      }
+      for (let j = 0; j < 14; j++) {
+        const at = x + (r() - 0.5) * 3.15 * h;
+        if (Math.abs(at - Math.round(at / 1000) * 1000) < 2) continue; // clear of the marker post
+        put(pick(r, ['nearstone1', 'nearstone2']), at, 26 + 2 * r(), 3.7, 0.7 + r() * 1.1, 0.8, false, r() * 6, 0);
+      }
+    } },
+    // Fixed distances along the line. Keep the view through a gate clear.
+    { len: 1000, reach: 30, own: true, fill(x, r, put) {
+      const yard = Math.round((x - 15) / YARD);
+      if (Math.abs(x - 15 - yard * YARD) < 22 && stands(yard)) return;
+      put('nearmarker', x, 26.5, 3.9, 3.5, 1, false, 0.24, 0);
     } },
   ];
   // Lays out the next hamlet before anything asks for it, on a frame with little else to do.
@@ -706,7 +754,7 @@ const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOO
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
-const GIRTH = { nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
+const GIRTH = { nearcut1: 3.6, nearcut2: 3.6, nearcut3: 3.6, nearmarker: 0.4, nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
 const LIES = /^near(rock|stone|stump)/;
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
 const MAX_STANDS = 1500;
@@ -742,6 +790,9 @@ export function createScenery(route, noise, winter = false, solid = []) {
     const list = [];
     function put(name, x, d, y, h, shade, grounded = false, flip = false, lean = null) {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
+      // Leave the footpath open all the way through the gate, including
+      // the brush in front of it. Cull after placement to keep the seed.
+      if (d >= 28 && d <= 53 && d !== GATE && inWalk(x, d, h, winter)) return;
       if (name === 'cabin' || name === 'beacon') {
         const size = h / ISLES[name], r = chance(Math.floor(x), 0x5ea), way = flip ? -1 : 1;
         const turn = (r() - 0.5) * 0.48, cos = Math.cos(turn), sin = Math.sin(turn);
@@ -777,7 +828,14 @@ export function createScenery(route, noise, winter = false, solid = []) {
           list.push({ x: x + cos * chimney, d: d + sin * chimney, y: y + top * h, h: 8 * h, wide: 10 * h,
             u: 0, v: 0, w: 0, th: 0, shade: 1, kind: 1, hue: r() });
         }
-        list.push({ x, d, y, h: top * h, wide: 2 * wide * h, home: { name, x, y, d, size: h, cos, sin, shade, own: !!own, bank: grounded && !own, lights } });
+        let path;
+        if (own) {
+          const [door, , step] = ENTRIES[name];
+          // A closed pasture has a short worn strip that fades into the grass.
+          const start = pathStart(Math.round((x - 15) / YARD), winter);
+          path = { start, dx: cos * door - sin * step, end: d + sin * door + cos * step };
+        }
+        list.push({ x, d, y, h: top * h, wide: 2 * wide * h, home: { name, x, y, d, size: h, cos, sin, shade, own: !!own, bank: grounded && !own, lights, path } });
         return;
       }
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;

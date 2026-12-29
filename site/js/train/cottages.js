@@ -1,8 +1,17 @@
+import { rng } from './noise.js';
+
 // Only the four houses in clearings close to the train. These triangles
 // precede the ordinary shell in the same buffer, so a close pass still takes
 // one draw. Coordinates in metres, matched to the openings in houses.js.
 // Negative u selects glass (-6 + u), joinery (-7) or shingles (-9 + u).
 const IRON = 0.12, TRIM = 0.81, BRASS = -1, LANTERN = -2, WOOD = -3;
+
+// Door centre, front wall and bottom step (or deck edge), in local metres.
+// The path meets the foot of the steps even when the house is turned.
+export const ENTRIES = {
+  redhouse: [-1, -3.2, -4.24], ochrehouse: [1.4, -3, -4.04],
+  turfcabin: [-1.9, -2.82, -3.58], darkcabin: [-3.1, -3.75, -6.35],
+};
 
 export function dressCottage(out, name, winter) {
   const red = name === 'redhouse', ochre = name === 'ochrehouse';
@@ -70,10 +79,31 @@ export function dressCottage(out, name, winter) {
       board(light, y + 1.35, 0.24, 0.42, 0.18, IRON, true);
       board(light, y + 1.42, 0.17, 0.25, 0.19, LANTERN);
     }
-    return { board, glass, pane, door, face };
+    return { board, glass, pane, door, face, point };
   }
 
-  const front = wall(red ? -3.2 : ochre ? -3 : modern ? -3.75 : -2.82);
+  const [door, facade] = ENTRIES[name], front = wall(facade);
+  // Split ends sit just proud of the bark. At this distance only the two
+  // sides of the whole stack need depth. Keep it below the sills.
+  function firewood(wall, centre, base, pieces, rows) {
+    const r = rng(pieces * 731), width = pieces * 0.22, height = rows * 0.18;
+    wall.board(centre, base - 0.08, width, height + 0.08, 0.57, 0.13, true);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < pieces - j % 2; i++) {
+        const x = centre - width / 2 + (i + 0.5 + (j % 2) / 2) * 0.22 + (r() - 0.5) * 0.046;
+        const y = base + (j + 0.5) * 0.18 + (r() - 0.5) * 0.035, z = 0.58 + r() * 0.06;
+        const phase = r(), cut = -4 - r() * 0.54;
+        const ends = Array.from({ length: 5 }, (_, k) => {
+          const a = phase + k * Math.PI * 0.4, radius = 0.088 + r() * 0.035;
+          return wall.point(x + 1.12 * radius * Math.cos(a), y + radius * Math.sin(a), z);
+        });
+        wall.face(ends, [0, 0, -1], Array(5).fill([-7, cut]));
+      }
+    }
+    for (const side of [-1, 1]) wall.board(centre + side * width / 2, base - 0.08, 0.10, height + 0.12, 0.66, WOOD, true);
+    wall.board(centre, base + height, width + 0.35, 0.09, 0.75, 0.19, true);
+    if (winter) wall.board(centre, base + height + 0.09, width + 0.38, 0.08, 0.77, 1, true);
+  }
   if (modern) {
     // One continuous room behind both storeys, including the sloping glass.
     const view = (x, y) => [(x + 1.6) / 10, 1 - (y - 0.38) / 5];
@@ -82,10 +112,13 @@ export function dressCottage(out, name, winter) {
     for (const x of [-1.2, 0.2, 1.6, 3]) front.board(x, 0.7, 0.1, 2.35, 0.1, IRON, true);
     front.board(0.9, 3.05, 4.32, 0.15, 0.11, IRON, true);
     front.board(0, 3.2, 0.1, 1.95, 0.10, IRON, true);
-    front.door(-3.1, 0.4, 2.1);
+    front.door(door, 0.4, 2.1);
+    firewood(front, 3.89, 0.34, 6, 6);
   } else if (log) {
     front.pane(1.8, 1.15, 1.15, 1.1, 0);
-    front.door(-1.9, 0.4, 1.9);
+    front.door(door, 0.4, 1.9);
+    for (let i = 0; i < 2; i++) front.board(door, -0.10, 1.7 - i * 0.18, 0.28 + i * 0.18, 0.76 - i * 0.36, WOOD, true);
+    firewood(front, 2.64, 0, 13, 5);
     // The winter mesh already has a deep cap of snow.
     if (!winter) {
       front.face([[-4.7, 2.94, -3.32], [4.7, 2.94, -3.32], [4.7, 4.78, 0], [-4.7, 4.78, 0]],
@@ -95,7 +128,8 @@ export function dressCottage(out, name, winter) {
   } else if (red) {
     front.pane(-4.2, 1.4, 0.9, 1.25, 0);
     front.pane(-2.5, 1.4, 0.9, 1.25, 3);
-    front.door(-1, 0.55, 2.05);
+    front.door(door, 0.55, 2.05);
+    firewood(front, -3.67, 0, 11, 6);
     const wing = wall(-4.1);
     wing.pane(1.45, 1.4, 0.95, 1.3, 2);
     wing.pane(3.55, 1.4, 0.95, 1.3, 1);
@@ -104,7 +138,8 @@ export function dressCottage(out, name, winter) {
     front.pane(-4, 1.4, 0.95, 1.25, 3);
     front.pane(-1.9, 1.4, 0.95, 1.25, 1);
     front.pane(4.1, 1.4, 0.95, 1.25, 0);
-    front.door(1.4, 0.55, 2.05);
+    front.door(door, 0.55, 2.05);
+    firewood(front, -1.31, 0, 12, 5);
   }
   for (const s of [-1, 1]) {
     const end = wall(modern ? 4.75 : log ? 4.42 : 5.5, s);

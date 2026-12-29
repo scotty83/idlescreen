@@ -18,7 +18,7 @@ import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPace, rememberPace } from './board.js';
-import { growTrees, TREE_FLOATS } from './trees.js';
+import { growTrees, TREE_FLOATS, CUT_HEIGHT, RIDGES } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from './homes.js';
 import { crossings, meteor } from './crossings.js';
 import { trainSound } from './sound.js';
@@ -42,6 +42,11 @@ const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen 
 // metres. The near ones say how fast the train goes, the far ones how deep the air is.
 const FLAKES = [[9, 1.7], [14, 1.7], [21, 1.9], [31, 2.3], [46, 3.0], [70, 4.2]];
 const MOON = [-0.31, 0.232], MOON_SIZE = 0.012; // where the sky hangs it (shaders.js): across and up, a metre off
+// Project each crest along the moon rays onto the plane through the
+// cutting's centre. The table columns and these points both run left to right.
+const SKYLINES = Object.fromEntries(Object.entries(RIDGES).map(([name, points]) => [
+  name, points.map(([x, y, z]) => [(x + MOON[0] * z) / CUT_HEIGHT, (y + MOON[1] * z) / CUT_HEIGHT]),
+]));
 const ROWS_OUT = 240;
 const SINK = 0.92, WIND = -0.35; // metres a second
 // How far a flake goes by in a frame: all of it, whatever the shutter does, and
@@ -123,6 +128,36 @@ function imageTexture(gl, img, { repeat = false, both = false, premultiply = fal
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, both ? gl.REPEAT : gl.CLAMP_TO_EDGE);
   return t;
+}
+
+// The line is endless. Repaint the same little plate as each kilometre
+// comes into range, showing the last three figures of its position along the line.
+function kilometrePlate(gl) {
+  let canvas, texture, last;
+  return (km) => {
+    if (last === km) return texture;
+    last = km;
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.width = 192; canvas.height = 150;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#52534f'; ctx.fillRect(0, 0, 192, 150);
+    ctx.fillStyle = '#282c2c'; ctx.fillRect(1, 1, 190, 118);
+    ctx.fillStyle = '#e8e4cf'; ctx.fillRect(7, 7, 178, 106);
+    ctx.fillStyle = '#202225'; ctx.font = 'bold 108px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(String((km % 1000 + 1000) % 1000).padStart(3, '0'), 96, 99, 156);
+    ctx.fillStyle = '#84827a';
+    for (const x of [11, 176]) for (const y of [11, 104]) ctx.fillRect(x, y, 5, 5);
+    if (!texture) texture = imageTexture(gl, canvas);
+    else {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    return texture;
+  };
 }
 
 function noiseTexture(gl, noise) {
@@ -236,7 +271,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
   const ground = flat([[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
 
-  const models = growTrees(winter);
+  const models = growTrees(winter), plate = kilometrePlate(gl);
   // The far side's trees grow in the woods on ours too, by another name.
   const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
   const crossing = crossings(noise);
@@ -386,14 +421,28 @@ function createRenderer(gl, route, noise, art, winter, still) {
     lit.fill(much * open);
     for (const { name, from, count } of runs) {
       if (!name.startsWith('near')) continue;
+      const crest = SKYLINES[name];
       const fir = name.includes('spruce') || name.includes('mid'), thin = !fir && !name.includes('pine');
       for (let i = from; i < from + count; i++) {
         const at = i * STAND_FLOATS, d = stands[at + 2], h = stands[at + 3];
+        const off = stands[at] + shift - MOON[0] * d;
         const up = (bank + MOON[1] * d - stands[at + 1]) / h; // where on the tree the moon stands, 0 its foot, 1 its tip
+        if (crest) {
+          let j = 1;
+          for (let k = 0; k < MOON_COLUMNS; k++) {
+            const ray = ((k / (MOON_COLUMNS - 1) - 0.5) * 4.5 - off) / h;
+            if (ray < crest[0][0]) continue;
+            while (j < crest.length && ray > crest[j][0]) j++;
+            if (j === crest.length) break;
+            const [a, low] = crest[j - 1], [b, high] = crest[j];
+            const edge = low + (high - low) * (ray - a) / (b - a);
+            lit[k] *= Math.min(1, Math.max(0, 0.5 + (up - edge) * h / (2 * MOON_SIZE * d)));
+          }
+          continue;
+        }
         if (h < 5 || up > 1) continue;
         const crown = Math.min(1, Math.max(0, (up - 0.3) / 0.1)); // 0 its bare trunk, 1 its branches
         const wide = fir ? 0.05 + 0.2 * h * (1 - up) : 0.2 + crown * 0.24 * h * Math.sqrt(1 - up);
-        const off = stands[at] + shift - MOON[0] * d;
         if (Math.abs(off) > wide + 4) continue;
         const dark = (0.94 - (thin ? crown * (winter ? 0.34 : 0.09) : 0)) * Math.min(1, (1 - up) * 8);
         for (let k = 0; k < MOON_COLUMNS; k++) {
@@ -425,6 +474,12 @@ function createRenderer(gl, route, noise, art, winter, still) {
     const beams = look.lit ? scenery.view.islands.map((isle) =>
       isle.name === 'beacon' ? beacon(isle, x, clock) : null) : [];
     if (fresh) {
+      // Finish canvas uploads before either multisampled pass starts.
+      // Only one marker can be in range, and it first enters behind the frame.
+      if (scenery.view.runs.some(({ name }) => name === 'nearmarker')) {
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        tex.marker = plate(Math.round(x / 1000));
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, cards.buf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.cards, 0, scenery.view.cardCount * CARD_FLOATS);
       gl.bindBuffer(gl.ARRAY_BUFFER, strips.buf);
@@ -473,6 +528,11 @@ function createRenderer(gl, route, noise, art, winter, still) {
       if (u.uArm) { gl.uniform4fv(u.uArm, arms); gl.uniform1f(u.uCell, x - Math.floor(x / ARM) * ARM); }
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
       if (u.uShift) gl.uniform1f(u.uShift, shift);
+      if (u.uPath) {
+        const yard = scenery.view.homes[0]; // sorted nearest first, at most one on this bank
+        if (yard?.path) gl.uniform4f(u.uPath, yard.x - x, yard.path.start, yard.path.dx, yard.path.end);
+        else gl.uniform4f(u.uPath, 0, 0, 0, 0);
+      }
       if (u.uMist) gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
       // Mist lies thickest on a winter fjord as the light comes and goes, and thinnest at noon.
       if (u.uDawn) gl.uniform1f(u.uDawn, (winter ? 1 : 0.6) * (0.22 * mood.day + mood.gold + 0.45 * mood.night));
@@ -532,6 +592,9 @@ function createRenderer(gl, route, noise, art, winter, still) {
       for (const { name, from, count } of scenery.view.runs) {
         if (mirror && name.startsWith('near')) continue; // on our own bank, too close to be in the water
         gl.uniform1f(u.uEye, (name.startsWith('near') ? bank : above) + sway);
+        const skin = name === 'nearmarker' ? tex.marker : name.startsWith('nearcut') ? tex.rock : tex.foliage;
+        if (!skin) continue;
+        if (skin !== tex.foliage) unit(1, skin);
         if (name === 'nearsheep') {
           for (let i = 0; i < count; i++) {
             const at = (from + i) * STAND_FLOATS, t = scenery.view.stands;
@@ -547,6 +610,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
         gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
         for (const i of [0, 1]) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, STAND_FLOATS * 4, (from * STAND_FLOATS + i * 4) * 4);
         gl.drawElementsInstanced(gl.TRIANGLES, trees[name].count, gl.UNSIGNED_INT, 0, count);
+        if (skin !== tex.foliage) unit(1, tex.foliage);
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
@@ -757,7 +821,21 @@ function createRenderer(gl, route, noise, art, winter, still) {
       for (let i = from; i < from + count; i++) {
         const at = i * STAND_FLOATS, d = stands[at + 2], h = stands[at + 3];
         if (d > 90 || h < 5) continue;
-        const across = (stands[at] + shift) / (d * HALF_FOV), wide = 0.16 + 0.3 * h / (d * HALF_FOV);
+        const across = (stands[at] + shift) / (d * HALF_FOV);
+        const crest = RIDGES[name];
+        if (crest) {
+          // Add the silhouette across each half of the glass. Taper the
+          // contribution at the edges so the light returns gradually.
+          const scale = h / CUT_HEIGHT, span = d * HALF_FOV;
+          for (let j = 1; j < crest.length; j++) {
+            const [x, y] = crest[j], width = (x - crest[j - 1][0]) * scale / span;
+            const weight = width * Math.max(0, y * scale - 1) / h;
+            const atGlass = across + x * scale / span - width / 2;
+            for (const s of [0, 1]) shade[s] += weight * Math.max(0, 1 - Math.abs(atGlass - (s - 0.5) * 1.1)) * 2.5;
+          }
+          continue;
+        }
+        const wide = 0.16 + 0.3 * h / (d * HALF_FOV);
         for (const s of [0, 1]) shade[s] += Math.min(1, h / d * 2) * Math.exp(-(((across - (s - 0.5) * 1.1) / wide) ** 2));
       }
     }

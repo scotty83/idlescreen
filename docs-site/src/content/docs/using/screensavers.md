@@ -38,9 +38,15 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
+Numbered kilometre posts pass close to the window. As the train comes
+out of a rock cutting, the view opens up over the fjord. In winter,
+snow settles on the ledges.
+
 Cloud shadows move across the hills. Look for stone walls and wooden fences
 beside the tracks. Pairs of posts mark the openings in the fences. In
 summer, the fences close where sheep and lambs graze near the cottages.
+Look for stacks of firewood against the walls. In winter, boot prints
+follow the snowy paths from the gates to the front steps.
 The red log cabin has a shingled roof with small patches of moss. After
 dusk, look through the nearby cottage windows for lamps, books and plants.
 
@@ -48,8 +54,8 @@ Mist drifts over the fjords, especially around sunrise and sunset. Boats
 leave trails of foam between the headlands. Look for wet rocks and driftwood
 along the shore and tree shadows on the opposite bank. As you pass the
 islands, you can see around the sides of cabins and lighthouses. On some
-islands a rowboat bobs beside a dock. The Norwegian flag above it comes
-down at dusk.
+islands a rowboat bobs beside a dock where fishing pots are stacked and
+a net hangs to dry. The Norwegian flag above it comes down at dusk.
 Sometimes a flock of gulls takes off from the rocks. At a narrow inlet, you
 may see another train cross in front of a waterfall and disappear into a
 tunnel.
