@@ -27,6 +27,7 @@ export const PLAIN_STEPS = Object.freeze([
 ]);
 const WARMUP_MS = 3000; // shaders and textures settle in the first moments
 const WINDOW_MS = 4000;
+const RECOVERY_MS = 120000;
 const LATE_SHARE = 1 / 6;
 const SLOW_SHARE = 0.82; // of the rate asked for; a 50 Hz screen's 50 and 25 pass
 const EARLY_MS = 4; // a refresh this close before its time is that frame's own
@@ -34,14 +35,32 @@ const LATE_MS = 12; // past its time by this is a missed refresh, not a screen w
 
 // `sharp` is how many canvas pixels to start with for each CSS one, on a screen
 // that has them to show: those are the first thing given up.
-export const stepsFor = (sharp) => [...[sharp, 1.25].filter((s, i) => s > 1.01 && (i === 0 || s < sharp - 0.01)).map((scale) => ({ scale, rate: 60 })), ...PLAIN_STEPS];
+export const stepsFor = (sharp) => [...[sharp, 1.25, 1.125].filter((s, i) => s > 1.01 && (i === 0 || s < sharp - 0.01)).map((scale) => ({ scale, rate: 60 })), ...PLAIN_STEPS];
 
 // `first` is the step to start at. `onStep` is told each step down, and past the
-// last one the number of steps there are.
-export function createPacer(sharp = 1, first = 0, onStep = () => {}) {
+// last one the number of steps there are. A healthy stretch can qualify a
+// later ride for a retry. Nothing steps back up while this ride is visible.
+export function createPacer(sharp = 1, first = 0, onStep = () => {}, onHealthy) {
   const STEPS = stepsFor(sharp);
-  let step = Math.min(first, STEPS.length - 1), last = null, from = 0, frames = 0, late = 0, bad = 0, stalls = 0, steady = 0, fps = 0, drawnAt = 0, due = 0;
+  let step = Math.min(first, STEPS.length - 1), last = null, from = 0, frames = 0, late = 0, previous = null, stalls = 0, steady = 0, fps = 0, drawnAt = 0, due = 0;
+  let recovery = null;
   const restart = (at) => { from = at; frames = 0; late = 0; };
+
+  // Average across many crossings of the panel timer. Even an idle
+  // Desk Pro can alternate between 56.8 and 60 fps in short windows.
+  function checkRecovery(now, behind, rate) {
+    if (recovery?.done) return;
+    if (behind) { recovery = null; return; }
+    recovery ??= { start: from, frames: 0, late: 0 };
+    recovery.frames += frames;
+    recovery.late += late;
+    const span = now - recovery.start;
+    if (span < RECOVERY_MS) return;
+    if (recovery.frames * 1000 / span >= rate * 0.95 && recovery.late <= recovery.frames / 12) {
+      recovery.done = true;
+      onHealthy(step);
+    } else recovery = null;
+  }
 
   function tick(now) {
     const every = 1000 / STEPS[step].rate;
@@ -53,7 +72,7 @@ export function createPacer(sharp = 1, first = 0, onStep = () => {}) {
     if (gap === null || gap > 1000) {
       steady = 0;
       if (gap !== null && ++stalls >= 8) return 'fail';
-      restart(now + WARMUP_MS); bad = 0; drawnAt = now; due = now + every;
+      restart(now + WARMUP_MS); previous = null; recovery = null; drawnAt = now; due = now + every;
       return 'draw';
     }
     if (++steady >= 10) stalls = 0;
@@ -72,13 +91,19 @@ export function createPacer(sharp = 1, first = 0, onStep = () => {}) {
       // and 50 ms by turns at 40 Hz), so there late counts only if slow too.
       const slow = fps < STEPS[step].rate * SLOW_SHARE, tardy = late > frames * LATE_SHARE;
       const behind = STEPS[step].rate === 60 ? slow || tardy : slow && (tardy || step < STEPS.length - 1);
-      bad = behind ? bad + 1 : 0;
-      restart(now);
-      if (bad >= 2) {
-        bad = 0;
-        if (step === STEPS.length - 1) { onStep(STEPS.length); return 'fail'; }
-        onStep(++step);
+      const { scale, rate } = STEPS[step];
+      const failed = behind ? { fps, late, frames, slow, tardy } : null;
+      if (onHealthy && scale >= 1) checkRecovery(now, behind, rate);
+      if (previous && failed) {
+        const drop = { scale, rate, windows: [previous, failed] };
+        previous = null;
+        recovery = null;
+        if (step === STEPS.length - 1) { onStep(STEPS.length, drop); return 'fail'; }
+        onStep(++step, drop);
         restart(now + WARMUP_MS / 3);
+      } else {
+        previous = failed;
+        restart(now);
       }
     }
     return 'draw';

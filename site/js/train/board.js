@@ -2,6 +2,8 @@
 // how large its pictures may be, and how sharp and how fast it turned out to
 // run last time.
 
+import { stepsFor } from './pacer.js';
+
 const DAY = 86400000;
 
 // Models that were tried and cannot. A Room Navigator draws eight frames a
@@ -121,26 +123,80 @@ globalThis.addEventListener?.('pagehide', () => { if (views) write(); });
 // quarter of it.
 export const largePictures = () => (innerWidth || 1920) * (globalThis.devicePixelRatio || 1) > 2200 && !(globalThis.navigator?.deviceMemory <= 4);
 
-// Where the pacer (pacer.js) had to step down to, so that the next start does
-// not stumble down the same steps in front of everyone. Kept for a day, since
-// the cause may have been something else the board was doing; and for a week
-// when, given another chance from the top, it ended up as low again.
-const KEY = 'sgn.trainpace';
+// Version the cost of the renderer and its ladder together. The last index
+// plus one means even the lowest setting failed. Keep that refusal intact.
+// Leave the previous key untouched so a rollback cannot mistake a new
+// numeric step for a refusal.
+const LEGACY = 'sgn.trainpace', VERSION = 2, KEY = LEGACY + '.' + VERSION;
 function read(sharp) {
-  let p = null;
-  try { p = JSON.parse(window.localStorage.getItem(KEY)); } catch { /* storage blocked, or not ours to read */ }
-  // How many steps there are goes by how dense the screen is.
-  return p?.sharp === sharp && Number.isInteger(p.step) && p.step > 0 ? p : null;
+  let p, legacy;
+  try {
+    const current = window.localStorage.getItem(KEY);
+    legacy = current == null;
+    p = JSON.parse(current ?? window.localStorage.getItem(LEGACY));
+  } catch { return null; }
+  if (p?.sharp !== sharp || !Number.isInteger(p.step) || p.step <= 0 ||
+      !Number.isFinite(p.at) || ![1, 7].includes(p.days)) return null;
+  const steps = stepsFor(sharp);
+  if (legacy) {
+    // The old first reduction went straight to 1x. Give the cheaper terrain
+    // one fresh start there. Lower settings keep their actual scale and rate.
+    p.version = VERSION;
+    const inserted = steps.findIndex(({ scale }, i) => i > 0 && scale === 1.125);
+    if (inserted > 0) {
+      if (p.step === inserted) return null;
+      if (p.step > inserted) p.step++;
+      if (p.before >= inserted) p.before++;
+    }
+  } else if (p.version !== VERSION) return null;
+  if (p.step > steps.length) return null;
+  if (!Number.isInteger(p.before) || p.before <= 0 || p.before > steps.length) p.before = null;
+  if (!(steps[p.step]?.scale >= 1)) p.healthy = false;
+  return p;
+}
+function save(p) {
+  try { window.localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* every start is the first */ }
 }
 // Either way round: a board's clock can be wrong when it starts.
-const holds = (p) => Math.abs(Date.now() - p.at) < p.days * DAY;
+const age = (p) => Math.abs(Date.now() - p.at);
 
-export function recallPace(sharp) {
-  const p = read(sharp);
-  return p && holds(p) ? p.step : 0;
-}
-export function rememberPace(sharp, step) {
-  const old = read(sharp), before = !old ? null : holds(old) ? old.before : old.step;
-  const days = before && step >= before ? 7 : 1;
-  try { window.localStorage.setItem(KEY, JSON.stringify({ sharp, step, at: Date.now(), days, before })); } catch { /* every start is the first */ }
+// Take the history once, at the start. Crossing a cooldown in the middle
+// of a ride is not a new attempt, even if the board slows down again.
+export function ridePace(sharp) {
+  let saved = read(sharp);
+  const elapsed = saved ? age(saved) : Infinity;
+  const held = saved && elapsed < saved.days * DAY;
+  const retry = held && saved.healthy === true && saved.days === 1 && elapsed >= DAY / 24;
+  const first = held ? saved.step - Number(retry) : 0;
+  // A repeat failure after a full day earns a week. A failed early retry
+  // gets a day without another early retry. Forget history a day past expiry.
+  const recent = saved && !saved.recovered && elapsed < (saved.days + 1) * DAY;
+  let before = !recent ? null : held ? saved.before : saved.step;
+  const retried = held && (retry || saved.retried === true || saved.recovered === true);
+  return {
+    first,
+    remember(step, drop) {
+      const days = before && step >= before ? 7 : 1;
+      saved = { version: VERSION, sharp, step, at: Date.now(), days, before, retried: !!retried, drop };
+      save(saved);
+    },
+    healthy(step) {
+      if (!saved) return;
+      if (step < saved.step) {
+        // A successful retry retires the old failure. Keep the original
+        // expiry and allow only one early step up. At full quality, a zero
+        // record stops the old key from resurrecting the previous hold.
+        before = null;
+        saved = { ...saved, step, before, recovered: true, healthy: false };
+        save(saved);
+        return;
+      }
+      // Only retry supersampling early. Leave slower boards and refusals alone.
+      if (saved.days !== 1 || saved.healthy || retried) return;
+      if (stepsFor(sharp)[step]?.scale >= 1) {
+        saved.healthy = true;
+        save(saved);
+      }
+    },
+  };
 }

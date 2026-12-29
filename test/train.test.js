@@ -314,7 +314,7 @@ describe('the pace', () => {
     expect(createPacer(1).scale).toBe(1);
     const p = createPacer(1.5), seen = new Set();
     for (let t = 0; t < 40000; t += 1000 / 30) { p.tick(t); seen.add(p.scale); }
-    expect([...seen].slice(0, 3)).toEqual([1.5, 1.25, 1]);
+    expect([...seen].slice(0, 4)).toEqual([1.5, 1.25, 1.125, 1]);
     expect(run(createPacer(1.5), 60000, 1000 / 60)).not.toContain('skip');
   });
 
@@ -324,14 +324,45 @@ describe('the pace', () => {
     expect(p.stats().step).toBe(0);
   });
 
+  it('qualifies for a later retry across Desk Pro timer crossings but not at a sustained 54 fps', () => {
+    for (let offset = 0; offset < 8000; offset += 1000) {
+      const healthy = [];
+      const p = createPacer(1.25, 1, undefined, step => healthy.push(step));
+      for (let t = offset; t < offset + 130000;) { p.tick(t); t += t % 8000 > 7550 ? 1000 / 30 : 1000 / 60; }
+      expect(healthy).toEqual([1]);
+      expect(p.scale).toBe(1.125);
+    }
+    const healthy = [];
+    run(createPacer(1.25, 1, undefined, step => healthy.push(step)), 250000, 1000 / 54);
+    expect(healthy).toEqual([]);
+  });
+
   it('starts where it is told to, and says each step down', () => {
     const told = [], p = createPacer(1.25, 1, (step) => told.push(step));
-    expect(p.scale).toBe(1);
+    expect(p.scale).toBe(1.125);
     let t = 0;
     for (let v = ''; v !== 'fail'; t += 90) v = p.tick(t);
-    expect(told).toEqual([2, 3, 4, 5]);
-    expect(stepsFor(1.25)).toHaveLength(5);
-    expect(createPacer(1.25, 5).scale).toBe(0.6); // too slow last time, tried again at the lowest
+    expect(told).toEqual([2, 3, 4, 5, 6]);
+    expect(stepsFor(1.25)).toHaveLength(6);
+    expect(createPacer(1.25, 6).scale).toBe(0.6); // too slow last time, tried again at the lowest
+  });
+
+  it('records both failing windows and waits for two clean minutes before suggesting a retry', () => {
+    const drops = [], healthy = [];
+    const p = createPacer(1.25, 0, (step, why) => drops.push([step, why]), step => healthy.push(step));
+    run(p, 12000, 25);
+    expect(drops).toEqual([[1, { scale: 1.25, rate: 60, windows: [
+      { fps: 40.25, late: 0, frames: 161, slow: true, tardy: false },
+      { fps: 40, late: 0, frames: 160, slow: true, tardy: false },
+    ] }]]);
+    run(p, 90000, 1000 / 60, 12000);
+    p.rest();
+    run(p, 90000, 1000 / 60, 102000);
+    expect(healthy).toEqual([]);
+    run(p, 170000, 1000 / 60, 192000);
+    expect(healthy).toEqual([1]);
+    expect(p.scale).toBe(1.125);
+    expect(stepsFor(1.125).map(s => s.scale)).toEqual([1.125, 1, 0.8, 0.8, 0.6]);
   });
 
   it('a page shown once a second is not told as a slow board', () => {
@@ -342,7 +373,7 @@ describe('the pace', () => {
 
   // Frames as they arrived on the real boards (2026-12-27): the share of late
   // ones in a thick wood at each sharpness.
-  it.each([['a first Board Pro', 1.25, (scale) => (scale > 1 ? 0.25 : 0.03), 1], ['a Desk Mini', 1, () => 0.003, 0], ['a Desk Pro G2', 1.25, () => 0.03, 0]])('%s ends up at the sharpness it can hold', (_, sharp, late, step) => {
+  it.each([['a first Board Pro', 1.25, (scale) => (scale > 1 ? 0.25 : 0.03), 2], ['a Desk Mini', 1, () => 0.003, 0], ['a Desk Pro G2', 1.25, () => 0.03, 0]])('%s ends up at the sharpness it can hold', (_, sharp, late, step) => {
     const p = createPacer(sharp);
     let owed = 0;
     for (let t = 0; t < 600000;) { p.tick(t); owed += late(p.scale); const miss = owed >= 1; if (miss) owed--; t += (miss ? 2 : 1) * 1000 / 60; }

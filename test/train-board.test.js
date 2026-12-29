@@ -4,7 +4,7 @@
  * What a board can take of the train window, and what it remembers of that.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { trainBarred, trainLacks, largePictures, recallPace, rememberPace } from '../site/js/train/board.js';
+import { trainBarred, trainLacks, largePictures, ridePace } from '../site/js/train/board.js';
 
 const DAY = 86400000;
 const board = (model, more = {}) => vi.stubGlobal('navigator', { userAgent: `Mozilla/5.0 (Linux; RoomOS; Cisco ${model}) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/6.10.3 Chrome/134.0.6998.208 Safari/537.36`, ...more });
@@ -51,6 +51,10 @@ describe('which boards', () => {
 });
 
 describe('the pace it remembers', () => {
+  const recallPace = sharp => ridePace(sharp).first;
+  const rememberPace = (sharp, step) => ridePace(sharp).remember(step);
+  const healthyPace = (sharp, step) => ridePace(sharp).healthy(step);
+
   it('starts from the top on a board that never had to give way', () => {
     expect(recallPace(1.25)).toBe(0);
   });
@@ -86,12 +90,99 @@ describe('the pace it remembers', () => {
     expect(recallPace(1.25)).toBe(0);
   });
 
+  it('tries the new terrain at full resolution but preserves deeper legacy reductions and refusals', () => {
+    for (const [sharp, step, expected] of [[1.25, 1, 0], [1.25, 2, 3], [1.25, 5, 6], [1, 1, 1], [1, 4, 4], [1.25, 6, 0], [1.5, 1, 1], [1.5, 2, 0], [1.5, 6, 7]]) {
+      kept.set('sgn.trainpace', JSON.stringify({ sharp, step, at: Date.now(), days: 7, before: step }));
+      expect(recallPace(sharp)).toBe(expected);
+    }
+  });
+
+  it('versions a migrated hold on a screen with no new intermediate step', () => {
+    kept.set('sgn.trainpace', JSON.stringify({ sharp: 1.125, step: 1, at: Date.now(), days: 1 }));
+    ridePace(1.125).healthy(1);
+    expect(recallPace(1.125)).toBe(1);
+    vi.advanceTimersByTime(DAY / 24);
+    expect(recallPace(1.125)).toBe(0);
+  });
+
+  it('forgets expired failures after a day and ignores unknown versions', () => {
+    rememberPace(1.25, 1);
+    vi.advanceTimersByTime(2 * DAY);
+    rememberPace(1.25, 1);
+    vi.advanceTimersByTime(DAY);
+    expect(recallPace(1.25)).toBe(0);
+    kept.set('sgn.trainpace.2', JSON.stringify({ version: 3, sharp: 1.25, step: 1, at: Date.now(), days: 1 }));
+    expect(recallPace(1.25)).toBe(0);
+  });
+
+  it.each([1, 2])('retires a step %i hold after a successful retry without escalating a later drop', step => {
+    const first = ridePace(1.25);
+    first.remember(step);
+    first.healthy(step);
+    vi.advanceTimersByTime(DAY / 24);
+    const retry = ridePace(1.25);
+    expect(retry.first).toBe(step - 1);
+    retry.healthy(retry.first);
+    const next = ridePace(1.25);
+    expect(next.first).toBe(step - 1);
+    next.healthy(next.first);
+    expect(recallPace(1.25)).toBe(step - 1);
+    vi.advanceTimersByTime(DAY);
+    rememberPace(1.25, step);
+    vi.advanceTimersByTime(DAY);
+    expect(recallPace(1.25)).toBe(0);
+  });
+
+  it('keeps old indices separate in case of rollback', () => {
+    const old = JSON.stringify({ sharp: 1.25, step: 1, at: Date.now(), days: 7 });
+    kept.set('sgn.trainpace', old);
+    ridePace(1.25).remember(5);
+    expect(kept.get('sgn.trainpace')).toBe(old);
+    expect(recallPace(1.25)).toBe(5);
+  });
+
+  it('tries one higher step on a later ride after sustained good pacing and an hour to cool down', () => {
+    rememberPace(1.25, 2);
+    healthyPace(1.25, 2);
+    expect(recallPace(1.25)).toBe(2);
+    vi.advanceTimersByTime(DAY / 24 + 1);
+    expect(recallPace(1.25)).toBe(1);
+    rememberPace(1.25, 2);
+    healthyPace(1.25, 2);
+    vi.advanceTimersByTime(DAY / 24 + 1);
+    expect(recallPace(1.25)).toBe(2);
+    vi.advanceTimersByTime(20 * DAY);
+    rememberPace(1.25, 1);
+    healthyPace(1.25, 1);
+    vi.advanceTimersByTime(DAY / 24 + 1);
+    expect(recallPace(1.25)).toBe(0);
+  });
+
+  it('does not count another slowdown on the same long ride as a failed retry', () => {
+    const ride = ridePace(1.25);
+    ride.remember(1);
+    ride.healthy(1);
+    vi.advanceTimersByTime(2 * DAY / 24);
+    ride.remember(2);
+    vi.advanceTimersByTime(DAY + 1);
+    expect(recallPace(1.25)).toBe(0);
+  });
+
+  it('keeps lower quality and terminal holds even after a healthy stretch', () => {
+    for (const [sharp, step] of [[1.25, 3], [1, 1], [1.25, 6]]) {
+      rememberPace(sharp, step);
+      healthyPace(sharp, step);
+      vi.advanceTimersByTime(DAY / 24 + 1);
+      expect(recallPace(sharp)).toBe(step);
+    }
+  });
+
   it('is for this screen only, and does without storage or a sound clock', () => {
     rememberPace(1.25, 2);
     expect(recallPace(1)).toBe(0);
     vi.setSystemTime(Date.UTC(2020, 0, 1)); // a clock not set yet
     expect(recallPace(1.25)).toBe(0);
-    for (const junk of ['{', 'null', '{"sharp":1.25}', '{"sharp":1.25,"step":"2","at":0,"days":1}']) { kept.set('sgn.trainpace', junk); expect(recallPace(1.25)).toBe(0); }
+    for (const junk of ['{', 'null', '{"sharp":1.25}', '{"sharp":1.25,"step":"2","at":0,"days":1}']) { kept.set('sgn.trainpace.2', junk); expect(recallPace(1.25)).toBe(0); }
     vi.stubGlobal('localStorage', undefined);
     expect(() => rememberPace(1.25, 2)).not.toThrow();
     expect(recallPace(1.25)).toBe(0);

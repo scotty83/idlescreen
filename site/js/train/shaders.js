@@ -121,9 +121,9 @@ int armIndex(float x) { return int(floor((x + uCell) / ${ARM}.0)) + 3; }`;
 
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 const TERRAIN = `${ARMS}
-// The slope's slow parts, for the land's fragments to finish: the first three
-// octaves as read, the slope without its ridges, and what the ridges weigh.
-vec3 gOct[3]; vec2 gLow, gRise; float gWeigh, gWall, gLie; // and how level the land lies at large, 1 to 0
+// The land's fragments use the first three octaves, the slope without
+// its ridges and what the ridges weigh. Treetops also use octaves 4 and 5.
+vec3 gOct[5]; vec2 gLow, gRise; float gWeigh, gWall, gLie; // and how level the land lies at large, 1 to 0
 float gCrease;
 vec3 terrain(vec2 p) { // height, d/dx, d/dd
   vec3 s = oct(6, p);
@@ -164,7 +164,7 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   for (int i = 0; i < 6; i++) {
     if (i == 3) { dr3 = dr; amp *= 1.0 + relief; }
     vec3 n = i == 2 ? b : oct(i, p);
-    if (i < 3) gOct[i] = n;
+    if (i < 5) gOct[i] = n;
     float side = sqrt(n.x * n.x + (i < 2 ? 0.000064 : i < 4 ? 0.0004 : 1e-9)), k = max(0.0, 1.0 - 1.7 * side); // the great ridges are blunt: a sharp one turns from snow to rock in a line
     r += amp * k * k;
     dr -= amp * 2.0 * k * 1.7 * n.x / side * n.yz;
@@ -199,7 +199,7 @@ uniform vec2 uShower; // summer rain under low cloud, downward drift
 float shower(vec2 ray) {
   if (uShower.x == 0.0) return 0.0;
   float y = mix(uEye, -uEye, uMirror) + 2450.0 * ray.y;
-  if (y > 520.0) return 0.0;
+  if (y < -180.0 || y > 520.0) return 0.0; // even the strongest streak cannot reach lower
   // The rain slants downwind from a denser patch of the same cloud.
   float s = uMist + (2450.0 * ray.x + 0.22 * (310.0 - y)) / 36000.0;
   float mass = textureLod(uNoise, vec2(2.0 * s, 0.27), 0.0).x;
@@ -348,7 +348,7 @@ vec3 weather(float x, float d, float y) {
   float cloud = cloudBank(vec2(x, y - eye) / d);
   float light = (uMood.x + uMood.y) * (1.0 - uFalling);
   float beam = 0.0;
-  if (light > 0.0) {
+  if (light > 0.0 && y < 0.23 * d) {
     // Project the gaps in the cloud onto a plane 3.6 km up the valley.
     float across = uMist + (x + (y - uEye) * (0.68 + 0.55 * uMood.y)) / d * 0.10;
     float gap = textureLod(uNoise, vec2(across * 2.0, 0.47), 0.0).x;
@@ -361,7 +361,9 @@ vec3 weather(float x, float d, float y) {
   return far * vec3(cloud, max(beam, 0.0) * 0.34 * uClouds.x * (1.0 - rain), rain);
 }`;
 
-export const LAND = {
+// Water covers submerged terrain in the main view. Keeping discard out of
+// that program lets the GPU reject hidden hillsides before shading them.
+const terrainProgram = (mirror) => ({
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
 uniform float uAlong;
@@ -381,7 +383,7 @@ uniform sampler2D uCanopy;
 uniform float uStreaks, uSurf;
 void main() {
   float y = vP.z, d = vP.y;
-  if (y < 0.0 && uMirror > 0.5) discard; // seen from above, the water itself hides it, and cuts it cleaner
+  ${mirror ? 'if (y < 0.0) discard;' : ''}
   vec3 n3 = oct(3, vP.xy), n4 = oct(4, vP.xy), n5 = oct(5, vP.xy);
   float relief = 0.85 * smoothstep(1200.0, 2800.0, d);
   float r = -0.016 * relief, amp = 0.5; vec2 dr = vec2(0.0), dr3 = vec2(0.0);
@@ -534,7 +536,9 @@ void main() {
   c = mix(c, uHaze, scarf(vP.x, d, y, n3.x));
   o = vec4(skyLight(c, weather(vP.x, d, y)), 1.0);
 }`,
-};
+});
+export const LAND = terrainProgram(false);
+export const LAND_MIRROR = terrainProgram(true);
 
 // One walk across the two ground meshes. Distances are in metres from
 // the gate and the bottom step, so the tracks stay put as the train passes.
@@ -760,13 +764,13 @@ void main() {
   vec3 land = terrain(p);
   // A row can bridge this crease below the point sampled by the tree.
   if (gCrease < 0.0) return;
-  float broad = oct(3, p).x;
+  float broad = gOct[3].x;
   // How steeply the ground meets the line of sight: 0 at the crest, more where it
   // faces the window, less where it is turned away. From one edge of the window to
   // the other it goes from turn - lean to turn + lean, at the line's middling height.
   float turn = land.z - (land.x - 15.0) / p.y, lean = 0.53 * abs(land.y);
   if (turn + lean < -0.34) return; // behind the hill all the way past
-  float wood = smoothstep(0.50, 0.66, gLie + 0.10 * broad + cling(land.x, p.y)) * (1.0 - smoothstep(190.0, 330.0, land.x + 160.0 * broad)) * smoothstep(1.0, 6.0, land.x - max(8.5 - 26.0 * broad - 9.0 * oct(4, p).x, 4.0)); // nor any on the meadows (SHORE)
+  float wood = smoothstep(0.50, 0.66, gLie + 0.10 * broad + cling(land.x, p.y)) * (1.0 - smoothstep(190.0, 330.0, land.x + 160.0 * broad)) * smoothstep(1.0, 6.0, land.x - max(8.5 - 26.0 * broad - 9.0 * gOct[4].x, 4.0)); // nor any on the meadows (SHORE)
   // They thin out, whole trees at a time, where it only ever faces the window and
   // the painted ones nearly do, and none stands out on the bare rock.
   if (0.60 * smoothstep(0.20, 0.75, turn - lean) >= r4 || wood < 0.62 + 0.33 * r4) return;
@@ -1088,7 +1092,11 @@ void main() {
   vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
-  vCloud = oct(9, vec2(x, aAt.z)).x; vMist = scarf(x, aAt.z, y, oct(3, vec2(x, aAt.z)).x);
+  vCloud = 0.0; vMist = 0.0;
+  if (vW.z < 0.5) { // only the painted scenery uses these
+    vCloud = oct(9, vec2(x, aAt.z)).x;
+    vMist = scarf(x, aAt.z, y, oct(3, vec2(x, aAt.z)).x);
+  }
   if (aMore.z == 7.0) { // a shadow lying on the slope, counted a little nearer than the ground it is on
     vec2 off = (aCorner - 0.5) * vec2(aMore.x, aAt.w);
     gl_Position = place(x, aAt.y + dot(off, aCut.xy) + uRaise, aAt.z + off.y);

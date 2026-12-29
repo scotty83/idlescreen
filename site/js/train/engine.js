@@ -17,7 +17,7 @@ import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, l
 import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
-import { trainBarred, openContext, trainFalls, beginRun, largePictures, recallPace, rememberPace } from './board.js';
+import { trainBarred, openContext, trainFalls, beginRun, largePictures, ridePace } from './board.js';
 import { growTrees, TREE_FLOATS, CUT_HEIGHT, RIDGES } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from './homes.js';
 import { crossings, meteor } from './crossings.js';
@@ -211,7 +211,7 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
-  const prog = buildPrograms(gl, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -585,7 +585,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.bindVertexArray(falls.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.fallCorners);
     };
     const backdrop = (mirror) => {
-      const u = use(prog.land, mirror);
+      const u = use(mirror ? prog.landMirror : prog.land, mirror);
       unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1); unit(2, tex.rock); gl.uniform1i(u.uRock, 2); unit(3, tex.berry); gl.uniform1i(u.uBerry, 3);
       gl.bindSampler(0, flatNoise);
       gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
@@ -770,6 +770,11 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.bindVertexArray(empty);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, S.SHELTER_PARTS);
     }
+    {
+      const u = use(prog.ground, false);
+      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uDrift, frac(x / 420));
+      gl.bindVertexArray(ground.vao); gl.drawArrays(gl.TRIANGLES, 0, ground.count);
+    }
     if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     {
       const u = use(prog.strips, false);
@@ -795,11 +800,6 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.uniform4fv(u.uShoals, scenery.view.shoals);
       gl.uniform3fv(u.uWater, look.water);
       gl.bindVertexArray(water.vao); gl.drawArrays(gl.TRIANGLES, 0, water.count);
-    }
-    {
-      const u = use(prog.ground, false);
-      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uDrift, frac(x / 420));
-      gl.bindVertexArray(ground.vao); gl.drawArrays(gl.TRIANGLES, 0, ground.count);
     }
     if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     {
@@ -939,7 +939,8 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sharp = Math.min(SHARPEST, Math.max(1, globalThis.devicePixelRatio || 1));
   // One frame a minute is within any board's reach.
-  const pace = still ? 0 : recallPace(sharp);
+  const history = ridePace(sharp);
+  const pace = still ? 0 : history.first;
   // Too slow last time, even at the lowest. The preview does try again, there.
   if (!front && pace >= stepsFor(sharp).length) return null;
   const root = document.createElement('div');
@@ -1032,7 +1033,8 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   }
   function fail(why) {
     if (dead) return;
-    if (why === 'context lost') lose(); else blocked = why;
+    if (why === 'context lost') lose();
+    else if (!front || why !== 'too slow') blocked = why;
     console.error(`[signage] train window stopped: ${why}`);
     stop();
     if (handed) onFail(why); // before that, the null createTrain answers says it
@@ -1068,7 +1070,10 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     ({ gl, name } = opened);
     canvas.addEventListener('webglcontextlost', lost);
     paint = createRenderer(gl, route, buildNoise(), art, winter, still);
-    pacer = createPacer(sharp, pace, (step) => rememberPace(sharp, step));
+    // The settings preview draws over another view and can be much busier.
+    // Let it adapt locally without teaching the live ride a slower pace.
+    pacer = front ? createPacer(sharp, pace) : createPacer(sharp, pace,
+      (step, drop) => history.remember(step, { ...drop, x: Math.round(x), gpuMs: gpu.ms }), history.healthy);
     gpu = createGpuClock(gl);
   } catch (err) {
     // A picture that did not arrive is the network's fault and worth another

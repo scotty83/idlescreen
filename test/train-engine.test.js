@@ -541,6 +541,45 @@ describe('a train view', () => {
     expect(await start(0)).toEqual([true, false]);
   });
 
+  it('does not write a preview slowdown to the ride and records live drop diagnostics', async () => {
+    const kept = new Map();
+    vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });
+    for (const front of [true, false]) {
+      const view = await engine.createTrain(host(), { route: 'norway', front });
+      for (let t = 0; t < 12000; t += 25) beat(t);
+      expect(view.stats().step).toBe(1);
+      view.stop();
+      if (front) expect(kept.has('sgn.trainpace.2')).toBe(false);
+    }
+    const saved = JSON.parse(kept.get('sgn.trainpace.2'));
+    expect(saved.drop.windows).toHaveLength(2);
+    expect(saved.drop.x).toBeGreaterThan(0);
+    expect(saved.version).toBe(2);
+  });
+
+  it('retires a remembered slowdown after a smooth live retry', async () => {
+    const kept = new Map();
+    vi.stubGlobal('devicePixelRatio', 2);
+    vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });
+    kept.set('sgn.trainpace.2', JSON.stringify({ sharp: 1.25, version: 2, step: 1, days: 1, at: Date.now() - 3600001, healthy: true }));
+    const view = await engine.createTrain(host(), { route: 'norway' });
+    expect(view.stats().step).toBe(0);
+    for (let t = 0; t < 125000; t += 1000 / 60) beat(t);
+    expect(JSON.parse(kept.get('sgn.trainpace.2')).step).toBe(0);
+    view.stop();
+  });
+
+  it('does not bar a live ride if the preview cannot keep up at the lowest setting', async () => {
+    const onFail = vi.fn();
+    await engine.createTrain(host(), { route: 'norway', front: true, onFail });
+    for (let t = 0; t < 60000 && !onFail.mock.calls.length; t += 90) beat(t);
+    expect(onFail).toHaveBeenCalledExactlyOnceWith('too slow');
+    expect(engine.trainBlocked()).toBeNull();
+    const live = await engine.createTrain(host(), { route: 'norway' });
+    expect(live.stats().step).toBe(0);
+    live.stop();
+  });
+
   it('starts as sharp as it ended, and a board too slow last time is asked again by the preview only', async () => {
     const kept = new Map();
     vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });

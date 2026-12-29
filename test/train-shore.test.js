@@ -1,10 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { SKY, LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER, FALLS } from '../site/js/train/shaders.js';
+import { SKY, LAND, LAND_MIRROR, SPIRES, CARDS, HOUSES, BRIDGE, WATER, FALLS } from '../site/js/train/shaders.js';
 
 const engine = readFileSync('site/js/train/engine.js', 'utf8');
 
 describe('the mist on the fjord', () => {
+  it('clips underwater terrain only in the reflection program', () => {
+    expect(LAND.frag).not.toContain('discard');
+    expect(LAND_MIRROR.frag).toContain('if (y < 0.0) discard;');
+    expect(LAND_MIRROR.vert).toBe(LAND.vert);
+    expect(engine).toContain('use(mirror ? prog.landMirror : prog.land, mirror)');
+  });
+
   it('projects one cloud bank across the sky and terrain from either side of the water', () => {
     const [bank] = SKY.frag.match(/float cloudBank\(vec2 ray\)[\s\S]*?\n\}/);
     expect(bank).toContain('mix(uEye, -uEye, uMirror)');

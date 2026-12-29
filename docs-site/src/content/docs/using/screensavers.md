@@ -144,8 +144,11 @@ If a single photo fails, the previous image stays on screen. If a clock
 backdrop fails, the clock stays visible and the board tries the image
 again in five minutes.
 
-If a device can't run the train window smoothly, the picture gets a little
-softer first. If that isn't enough, the board shows **Art slideshow** instead.
+If the ride slows down, the device lowers the resolution of the scenery
+in steps. The cabin stays sharp. After a smooth stretch, the device may
+try a sharper view on a later ride. Previewing the train in Settings
+doesn't change the resolution saved for the screensaver. If the device
+can't keep up at the lowest setting, it shows **Art slideshow** instead.
 
 If the page unexpectedly restarts during the first five minutes of a ride,
 the board tries smaller cabin images. After three such interruptions in a
