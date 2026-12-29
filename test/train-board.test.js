@@ -225,6 +225,78 @@ describe('a board that loses the page under the train', () => {
     }
   });
 
+  it('allows a 4K retry after one interruption and five visible minutes on a Desk Pro G2', async () => {
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('devicePixelRatio', 2);
+    board('Desk Pro G2', { deviceMemory: 8 });
+    const tab = new EventTarget();
+    vi.stubGlobal('document', tab);
+    await dies(40000);
+    const page = await opens(), stop = page.beginRun();
+    expect(page.largePictures()).toBe(false);
+    vi.advanceTimersByTime(4 * MINUTE);
+    tab.hidden = true;
+    tab.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(6 * MINUTE);
+    tab.hidden = false;
+    tab.dispatchEvent(new Event('visibilitychange'));
+    expect(page.largePictures()).toBe(false);
+    vi.advanceTimersByTime(MINUTE);
+    stop();
+    expect(page.largePictures()).toBe(true);
+    const next = await opens();
+    tab.hidden = true;
+    const end = next.beginRun();
+    expect(next.largePictures()).toBe(false);
+    end();
+    tab.hidden = false;
+    expect(next.largePictures()).toBe(true);
+    expect(next.largePictures(true)).toBe(false); // no early trial over a live ride
+    for (const [model, deviceMemory] of [['Desk Pro G2', 4], ['Desk Pro G2', undefined], ['Board Pro 55', 8], ['Desk Mini', 8]]) {
+      board(model, { deviceMemory });
+      expect(next.largePictures()).toBe(false);
+    }
+  });
+
+  it('preserves an isolated restart across a reload even when an older mark expired', async () => {
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('devicePixelRatio', 2);
+    board('Desk Pro G2', { deviceMemory: 8 });
+    await dies(40000);
+    expect((await opens()).trainFalls()).toBe(1);
+    vi.advanceTimersByTime(DAY);
+    await dies(40000);
+    const page = await opens();
+    page.beginRun()(); // clean reload before the five minutes
+    await dies(6 * MINUTE);
+    expect((await opens()).largePictures()).toBe(true);
+  });
+
+  it('does not retry after two consecutive interruptions even after the streak resets', async () => {
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('devicePixelRatio', 2);
+    board('Desk Pro G2', { deviceMemory: 8 });
+    await dies(40000);
+    await dies(40000);
+    await dies(6 * MINUTE);
+    expect((await opens()).largePictures()).toBe(false);
+  });
+
+  it('holds smaller images for a day if an early retry fails, even after another healthy ride', async () => {
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('devicePixelRatio', 2);
+    board('Desk Pro G2', { deviceMemory: 8 });
+    await dies(40000);
+    await dies(6 * MINUTE);
+    expect((await opens()).largePictures()).toBe(true);
+    await dies(40000);
+    expect((await opens()).trainFalls()).toBe(1);
+    await dies(6 * MINUTE);
+    expect((await opens()).largePictures()).toBe(false);
+    vi.advanceTimersByTime(DAY);
+    expect((await opens()).largePictures()).toBe(true);
+  });
+
   it('does not count a hidden signage page discarded without pagehide, but re-arms on return', async () => {
     const tab = new EventTarget();
     vi.stubGlobal('document', tab);

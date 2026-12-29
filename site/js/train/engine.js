@@ -1011,7 +1011,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   let gl = null, name = '', sound = null;
   let dead = false, handed = false, raf = 0, timer = 0;
   const endRun = beginRun();
-  const big = largePictures() && !trainFalls(); // asked only now: with no room for the mark, it counts as fallen
+  const big = largePictures(front); // only after beginRun has checked it can keep the mark
   const lost = (e) => { e.preventDefault(); fail('context lost'); };
 
   function stop() {

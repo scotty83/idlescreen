@@ -48,14 +48,15 @@ export function trainLacks() {
 // that opens within two minutes of a mark left lying counts it as a fall. After one,
 // the cabins come in their ordinary pictures; after three in a row the train has a
 // day off (the preview still tries). A run that gets past its five minutes clears all
-// but the last, which may have been the large pictures' doing: they stay away for its
-// day. Where no mark can be kept, nobody would ever know: ordinary pictures there too.
+// but the last. Keep that marker even if we retry 4K, so a second interruption
+// within a day still rules out another early retry. Without storage use ordinary
+// pictures, since we would never learn that a run failed.
 const RUN = 'sgn.trainrun', SOON = 2 * 60000, SOUND = 5 * 60000;
 let views = 0, marking = null, begun = 0, hiddenAt = null;
-let falls = null, keeps = false, recovered = false;
+let falls = null, keeps = false, recovered = false, isolated = false;
 function write(mark) {
   try {
-    window.localStorage.setItem(RUN, JSON.stringify({ ...mark, falls, recovered: recovered || undefined }));
+    window.localStorage.setItem(RUN, JSON.stringify({ ...mark, falls, recovered: recovered || undefined, isolated: isolated || undefined }));
     keeps = true;
   } catch { keeps = false; }
 }
@@ -66,10 +67,14 @@ export function trainFalls() {
     const opened = Date.now() - performance.now(), away = opened - last?.up;
     falls = Array.isArray(last?.falls) ? last.falls.filter(Number.isFinite) : [];
     recovered = last?.recovered === true && falls.length === 1;
+    // Older records do not say whether several failures were folded into one.
+    isolated = last?.isolated === true && falls.length === 1;
     if (away > -5000 && away < SOON) {
-      // After a healthy run the old fall only rules out large pictures.
-      // This interruption starts a fresh streak, even on the same day.
-      if (recovered) falls = [];
+      // Count recent interruptions before clearing a recovered streak.
+      isolated = !falls.some(at => Math.abs(opened - at) < DAY);
+      // Expired marks would make this isolated incident look like a
+      // streak on a clean reload before the five minutes have elapsed.
+      if (recovered || isolated) falls = [];
       recovered = false;
       falls.push(opened);
     }
@@ -121,7 +126,15 @@ globalThis.addEventListener?.('pagehide', () => { if (views) write(); });
 // The cabin's four large pictures take 33 MB each once opened, all at once. On
 // a Navigator, with its 4 GB, that closed the page. The ordinary ones are a
 // quarter of it.
-export const largePictures = () => (innerWidth || 1920) * (globalThis.devicePixelRatio || 1) > 2200 && !(globalThis.navigator?.deviceMemory <= 4);
+export function largePictures(preview = false) {
+  const memory = globalThis.navigator?.deviceMemory;
+  if ((innerWidth || 1920) * (globalThis.devicePixelRatio || 1) <= 2200 || memory <= 4) return false;
+  if (!trainFalls()) return true;
+  // Retry on the next live ride after five visible minutes. Never start
+  // that trial with two views resident or on a board with unknown memory.
+  return keeps && isolated && recovered && !preview && views <= 1 && !globalThis.document?.hidden &&
+    memory >= 8 && /RoomOS;[^)]*Desk Pro G2\b/i.test(globalThis.navigator?.userAgent ?? '');
+}
 
 // Version the cost of the renderer and its ladder together. The last index
 // plus one means even the lowest setting failed. Keep that refusal intact.

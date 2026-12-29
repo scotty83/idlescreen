@@ -541,6 +541,28 @@ describe('a train view', () => {
     expect(await start(0)).toEqual([true, false]);
   });
 
+  it('retries 4K only on a live Desk Pro ride with a known isolated interruption and a writable mark', async () => {
+    const kept = new Map();
+    vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('devicePixelRatio', 2);
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; RoomOS; Cisco Desk Pro G2)', deviceMemory: 8 });
+    const start = async (isolated, front = false) => {
+      kept.set('sgn.trainrun', JSON.stringify({ falls: [Date.now()], recovered: true, isolated }));
+      vi.resetModules();
+      engine = await import('../site/js/train/engine.js');
+      const view = await engine.createTrain(host(), { route: 'norway', front });
+      const width = view.el.querySelector('.trainwin__cabin--day').width;
+      view.stop();
+      return width;
+    };
+    expect(await start(undefined)).toBe(1920); // old history could include several interruptions
+    expect(await start(true, true)).toBe(1920);
+    expect(await start(true)).toBe(3840);
+    localStorage.setItem = () => { throw new Error('full'); };
+    expect(await start(true)).toBe(1920);
+  });
+
   it('does not write a preview slowdown to the ride and records live drop diagnostics', async () => {
     const kept = new Map();
     vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)) });

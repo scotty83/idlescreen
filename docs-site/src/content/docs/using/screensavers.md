@@ -151,6 +151,10 @@ doesn't change the resolution saved for the screensaver. If the device
 can't keep up at the lowest setting, it shows **Art slideshow** instead.
 
 If the page unexpectedly restarts during the first five minutes of a ride,
-the board tries smaller cabin images. After three such interruptions in a
-day, it shows **Art slideshow** instead. Five minutes of visible playback
-resets the count.
+the board uses smaller cabin images for up to a day. A Desk Pro G2 with
+at least 8 GB of memory can try 4K again on the next ride after five minutes
+of visible playback. If a second interruption occurs within 24 hours, the
+device keeps the smaller images for a day after that interruption.
+
+After three consecutive interruptions in a day, the board shows **Art
+slideshow** instead. Five minutes of visible playback resets this count.
