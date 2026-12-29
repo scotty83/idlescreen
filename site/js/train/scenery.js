@@ -777,7 +777,9 @@ const COVER = 0.45; // the most of the view one 30 m stretch's trees may fill, a
 const WOOD_COLS = 48; // 5 m each
 const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
 
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
+// Shared by the tree shader and snow released at the peak of a gust.
+export const BREEZE = { along: 144, across: 240, period: 36 };
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up on our own side, 10 loose snow), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
 const GIRTH = { nearcut1: 3.6, nearcut2: 3.6, nearcut3: 3.6, nearmarker: 0.4, nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearmailbox: 0.35, nearbike: 1.9, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
@@ -795,7 +797,7 @@ const MAX_STRIPS = 220;
 //
 // `solid` names the trees there is a 3D model for. Those are listed in
 // `stands`, grouped by kind, with `runs` saying where each kind starts.
-export function createScenery(route, noise, winter = false, solid = []) {
+export function createScenery(route, noise, winter = false, solid = [], tips = {}) {
   const sprites = ATLAS[winter ? `${route}-winter` : route];
   const made = lanes(noise, sprites, winter);
   const cells = made.map(() => new Map());
@@ -807,6 +809,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6 * WOOD_FLOATS), corners = new Float32Array(WOOD_ROWS.length * (WOOD_COLS + 1) * WOOD_FLOATS);
   const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, runs: [], homes: [], islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const powder = [];
+  view.breeze = new Float32Array(2);
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -882,7 +886,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
           list.push({ x: centre, d, y: y - 0.5, h: 1.9, u: 0, v: 0, w: 0, th: 0, wide: width, shade: 1, kind: 2, hue: 0 });
         }
       }
-      // A little warmer or cooler than its neighbours, and its own beat in the wind.
+      // A little warmer or cooler than its neighbours.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, isle: !!ISLES[name], turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), put, i);
@@ -957,8 +961,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
       const end = corners.at(-1), prev = corners.at(-2);
       const t = clamp(prev[1] / (prev[1] - end[1]), 0, 1);
       const centre = prev[0] + t * (end[0] - prev[0]), depth = prev[2] + t * (end[2] - prev[2]);
-      const spread = end[5] * 1.55;
-      const spray = [[centre, 0, depth, 0, 0, spread, -1], [centre, spread * 0.48, depth, 0, 1, spread, -1]];
+      const spread = end[5] * 3.45;
+      const spray = [[centre, 0, depth, 0, 0, spread, -1], [centre, spread * 0.62, depth, 0, 1, spread, -1]];
       list.push({ x: path[0][0], d: Math.min(...path.map((p) => p[2])), corners, spray });
     }
     return list;
@@ -1025,7 +1029,9 @@ export function createScenery(route, noise, winter = false, solid = []) {
     }
     let n = 0;
     view.runs = [];
+    powder.length = 0;
     for (const [name, list] of byKind) {
+      const branches = winter && tips[name];
       let from = n, band = 0;
       list.sort((a, b) => a.d - b.d); // nearest first: what it hides is never shaded
       for (const c of list) {
@@ -1037,7 +1043,15 @@ export function createScenery(route, noise, winter = false, solid = []) {
           from = n;
           while (c.d > BANDS[band]) band++;
         }
-        stands.set([c.x - view.base, c.y, c.d, c.h, Math.cos(c.turn), Math.sin(c.turn), c.shade, c.hue], n++ * STAND_FLOATS);
+        const cos = Math.cos(c.turn), sin = Math.sin(c.turn);
+        stands.set([c.x - view.base, c.y, c.d, c.h, cos, sin, c.shade, c.hue], n++ * STAND_FLOATS);
+        if (branches && c.h > 7 && c.d < 85 && c.hue > 0.1) {
+          // Pick a snow-laden tip facing the window after the tree turns.
+          const reach = ([x, , z]) => sin * x + cos * z;
+          const tip = branches.reduce((a, b) => reach(a) > reach(b) ? a : b);
+          powder.push({ x: c.x + c.h * (cos * tip[0] - sin * tip[2]), y: c.y + c.h * tip[1],
+            d: c.d - c.h * reach(tip), phase: c.x / BREEZE.along + c.d / BREEZE.across, seed: c.hue });
+        }
       }
       if (n > from) view.runs.push({ name, from, count: n - from, d: stands[from * STAND_FLOATS + 2] });
     }
@@ -1048,9 +1062,8 @@ export function createScenery(route, noise, winter = false, solid = []) {
     return true;
   }
 
-  // What moves by itself: boats on the water and gulls over it. Each kind keeps
-  // one speed, so a line of them can be worked out from the clock alone, and
-  // nothing has to be remembered. Written afresh every frame.
+  // Boats, gulls and loose snow. Work out their positions from the clock
+  // alone, so nothing has to be remembered between frames.
   const movers = new Float32Array(MAX_MOVERS * CARD_FLOATS);
   view.movers = movers; view.moverCount = 0; view.boats = [];
   function move(x, clock, gulls) {
@@ -1124,6 +1137,19 @@ export function createScenery(route, noise, winter = false, solid = []) {
             0, 0, 0, 0, 1.35, gulls, 3, Math.sin(clock * (4.2 + r()) + a) * (0.45 + 0.55 * Math.sin(clock * 0.37 + b) ** 2));
         }
       }
+    }
+    // A gust travels towards -x at four metres per second. Keep phases
+    // small on long rides and continuous across the 20 m buffer changes.
+    view.breeze[0] = mod(view.base / BREEZE.along + clock / BREEZE.period, 1);
+    view.breeze[1] = mod(view.base / 89 + clock / 23, 1);
+    for (const b of powder) {
+      const age = mod(b.phase + clock / BREEZE.period, 1) * BREEZE.period;
+      if (age >= 1.5) continue;
+      // A short, widening plume, falling fastest near the end. Its
+      // opacity fades as it approaches the forest floor.
+      const h = 0.52 + age * 1.52;
+      add(b.x - x - age * (0.54 + 0.48 * b.seed), b.y - 0.5 * h - 1.36 * age * age, b.d - 0.12, h,
+        b.seed, 0, 1, 1, 0.56 + age * 1.38, 0.64 * smooth(0, 0.12, age) * (1 - smooth(0.24, 1.5, age)), 10, age);
     }
     view.moverCount = n;
   }

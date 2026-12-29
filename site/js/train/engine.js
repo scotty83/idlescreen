@@ -276,7 +276,13 @@ function createRenderer(gl, route, noise, art, winter, still) {
   const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
   const crossing = crossings(noise);
   let section, track;
-  const scenery = createScenery(route, noise, winter, [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)].sort((a, b) => b.startsWith('near') - a.startsWith('near')));
+  const kinds = [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)];
+  kinds.sort((a, b) => b.startsWith('near') - a.startsWith('near'));
+  const tips = {};
+  if (winter) for (const [name, model] of Object.entries(models)) {
+    if (model.tips) tips[name.startsWith('near') ? name : `near-${name}`] = model.tips;
+  }
+  const scenery = createScenery(route, noise, winter, kinds, tips);
   // At most one cottage yard is in view. Compute one head rotation per
   // animal, keeping the trigonometry out of the shared tree shader.
   const nods = new Float32Array(MAX_FLOCK * 2);
@@ -515,6 +521,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
     // brings the ceiling down, even where the summits usually catch it.
     const cloud = Math.max(fall, plain(0.88 + 3.2 * sampleNoise(noise, x / 96000, 0.36)));
     const ceiling = (1 - fall) * plain(3.45 * (sampleNoise(noise, x / 96000, 0.82) - 0.12));
+    const shower = winter ? 0 : cloud * (1 - ceiling) * (1 - mood.night) * plain(5 * (sampleNoise(noise, x / 96000, 0.63) - 0.09));
     scenery.move(x, clock, plain((0.5 - mood.night) * 4) * plain((0.7 - fall) * 4));
     gl.bindBuffer(gl.ARRAY_BUFFER, movers.buf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.movers, 0, scenery.view.moverCount * CARD_FLOATS);
@@ -556,6 +563,8 @@ function createRenderer(gl, route, noise, art, winter, still) {
       }
       if (u.uMist) gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
       if (u.uClouds) gl.uniform2f(u.uClouds, cloud, ceiling);
+      if (u.uShower) gl.uniform2f(u.uShower, shower, frac(clock / 1200));
+      if (u.uSurf) gl.uniform1f(u.uSurf, frac(clock / 5.8));
       // Mist lies thickest on a winter fjord as the light comes and goes, and thinnest at noon.
       if (u.uDawn) gl.uniform1f(u.uDawn, (winter ? 1 : 0.6) * (0.22 * mood.day + mood.gold + 0.45 * mood.night));
       if (u.uMood) gl.uniform3f(u.uMood, mood.day, mood.gold, mood.night);
@@ -609,7 +618,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
       if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       const u = use(prog.trees, mirror);
       unit(1, tex.foliage); gl.uniform1i(u.uArt, 1); gl.uniform1f(u.uHard, smoothed ? 0 : 1);
-      gl.uniform1f(u.uWind, (clock * 1.3) % (Math.PI * 20000));
+      gl.uniform2fv(u.uBreeze, scenery.view.breeze);
       gl.uniform3fv(u.uGain, [1.0, 0.98, 1.0]);
       for (const { name, from, count } of scenery.view.runs) {
         if (mirror && name.startsWith('near')) continue; // on our own bank, too close to be in the water

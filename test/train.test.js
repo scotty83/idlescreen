@@ -698,6 +698,47 @@ describe('the 3D trees', () => {
     }
   });
 
+  it('anchors spruce trunks and crowns and releases snow from flexible branch tips', () => {
+    for (const { set } of all) for (const name of ['nearspruce', 'near-mid1', 'spruce1']) {
+      const { at, tips } = set[name], ends = new Set();
+      let rigid = 0;
+      for (let i = 0; i < at.length; i += TREE_FLOATS) {
+        const motion = at[i + 11];
+        if (!at[i + 10] || at[i + 1] > 0.99) rigid = Math.max(rigid, Math.abs(motion));
+        if (motion === Math.fround(0.40)) ends.add(at.slice(i, i + 3).join());
+      }
+      expect(rigid).toBe(0);
+      expect(tips.length).toBeGreaterThan(0);
+      for (const tip of tips) expect(ends.has(new Float32Array(tip).join())).toBe(true);
+    }
+  });
+
+  it('carries loose snow across a scenery rebuild, then lets it disperse', () => {
+    for (const { set, winter } of all) {
+      const tips = Object.fromEntries(Object.entries(set).filter(([, m]) => m.tips).map(([k, m]) => [k, m.tips]));
+      const s = createScenery('norway', noise, winter, Object.keys(set), tips);
+      function puff(x, clock) {
+        s.update(x);
+        s.move(x, clock, 0);
+        const { movers, moverCount } = s.view;
+        for (let i = 0; i < moverCount * CARD_FLOATS; i += CARD_FLOATS) {
+          if (movers[i + 10] === 10) return { x: x + movers[i], y: movers[i + 1], width: movers[i + 8] };
+        }
+      }
+      const start = puff(2399, 3.9);
+      if (!winter) {
+        expect(start).toBeUndefined();
+        continue;
+      }
+      expect(puff(2400, 3.9).x).toBeCloseTo(start.x, 4);
+      const later = puff(2400, 4.35);
+      expect(later.x).toBeLessThan(start.x);
+      expect(later.y).toBeLessThan(start.y);
+      expect(later.width).toBeGreaterThan(start.width);
+      expect(puff(2400, 5)).toBeUndefined();
+    }
+  });
+
   it('grow the same every time', () => {
     expect(growTrees().near1.at).toEqual(all[0].set.near1.at);
   });

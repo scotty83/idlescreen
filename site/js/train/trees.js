@@ -27,7 +27,7 @@ function mesh() {
   const quad = (a, b, c, d) => index.push(a, b, c, b, d, c);
 
   // A limb: rings of `sides` points along a path of [point, radius].
-  function limb(path, cell, sides) {
+  function limb(path, cell, sides, motion) {
     let before = null;
     path.forEach(([p, r], i) => {
       const along = unit(add(path[Math.min(i + 1, path.length - 1)][0], path[Math.max(i - 1, 0)][0], -1));
@@ -35,17 +35,17 @@ function mesh() {
       const ring = [];
       for (let k = 0; k <= sides; k++) {
         const a = k / sides * TAU, n = add(side.map((v) => v * Math.cos(a)), other, Math.sin(a));
-        ring.push(point(add(p, n, r), n, cell, k / sides, i % 2, 0.92, Math.max(0, n[1] - 0.2) * 0.9, 0));
+        ring.push(point(add(p, n, r), n, cell, k / sides, i % 2, 0.92, Math.max(0, n[1] - 0.2) * 0.9, 0, motion));
       }
       if (before) for (let k = 0; k < sides; k++) quad(before[k], before[k + 1], ring[k], ring[k + 1]);
       before = ring;
     });
   }
   // A flat sheet about `c`, spanned by two half-edges.
-  function sheet(c, right, up, cell, light) {
+  function sheet(c, right, up, cell, light, motion) {
     const [a, b, d, e] = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([i, j]) => {
       const p = add(add(c, right, i), up, j), l = light(p);
-      return point(p, l.n, cell, (i + 1) / 2, (1 - j) / 2, l.shade, l.snow, 1);
+      return point(p, l.n, cell, (i + 1) / 2, (1 - j) / 2, l.shade, l.snow, 1, motion);
     });
     quad(a, b, d, e);
   }
@@ -61,8 +61,8 @@ const facing = (r) => { // two half-edges of a sheet turned any way, but more up
 
 // Spruce: whorls of boughs, each a ridge with its twigs hanging either side.
 function spruce(seed, { whorls, boughs, wide, broad = 0.50 }) {
-  const r = rng(seed), m = mesh();
-  m.limb([[[0, -0.03, 0], 0.017], [[0, 0.5, 0], 0.010], [[0, 0.99, 0], 0.002]], CELL.bark, 5);
+  const r = rng(seed), m = mesh(), tips = [];
+  m.limb([[[0, -0.03, 0], 0.017], [[0, 0.5, 0], 0.010], [[0, 0.99, 0], 0.002]], CELL.bark, 5, 0);
   for (let i = 0; i < whorls; i++) {
     const t = i / (whorls - 1), h = 0.055 + 0.915 * t ** 0.94;
     const reach = wide * (1 - t) ** 0.95 * (t < 0.06 ? 0.90 : 1) + 0.016;
@@ -73,21 +73,23 @@ function spruce(seed, { whorls, boughs, wide, broad = 0.50 }) {
       const half = long * broad + 0.012, hang = 0.78, droop = 0.42 - 0.62 * t + (r() - 0.5) * 0.14;
       // Along the ridge: down from the trunk, lifting again at the tip.
       const ridge = [[0.02, 0], [0.55, -0.66 * droop], [1, -0.80 * droop]].map(([q, y]) => add([0, foot + y * long, 0], out, q * long));
+      // Keep one whorl of real branch ends for the occasional fall of snow.
+      if (i === Math.floor(whorls * 0.43)) tips.push(ridge[2]);
       let before = null;
       ridge.forEach((p, j) => {
         const q = [0, 0.55, 1][j];
         const deep = 0.36 + 0.64 * q, row = [-1, 0, 1].map((s) => {
           const e = s === 0 ? p : add(add(p, side, s * half * 0.72), [0, -1, 0], half * hang);
           const nrm = unit([out[0] * 0.75 + side[0] * s * 0.45, 0.62 - 0.35 * Math.abs(s), out[2] * 0.75 + side[2] * s * 0.45]);
-          return m.point(e, nrm, CELL.bough, q, 0.5 + s * 0.49, deep * (s === 0 ? 1 : 0.70), (s === 0 ? 1 : 0.18) * (0.55 + 0.45 * q), 1);
+          return m.point(e, nrm, CELL.bough, q, 0.5 + s * 0.49, deep * (s === 0 ? 1 : 0.70), (s === 0 ? 1 : 0.18) * (0.55 + 0.45 * q), 1, 0.40 * q * q);
         });
         if (before) for (let s = 0; s < 2; s++) m.quad(before[s], row[s], before[s + 1], row[s + 1]);
         before = row;
       });
     }
   }
-  m.sheet([0, 0.975, 0], [0.012, 0, 0], [0, 0.03, 0], CELL.needles, () => ({ n: [0, 1, 0], shade: 1, snow: 0.6 }));
-  return m.done();
+  m.sheet([0, 0.975, 0], [0.012, 0, 0], [0, 0.03, 0], CELL.needles, () => ({ n: [0, 1, 0], shade: 1, snow: 0.6 }), 0);
+  return { ...m.done(), tips };
 }
 
 // A crown lit as one body: `c` its middle, `s` its half-size each way.

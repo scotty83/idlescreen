@@ -10,7 +10,7 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds'];
+  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [] };
   const special = {
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
@@ -281,18 +281,34 @@ describe('a train view', () => {
     expect(height).toBeCloseTo(0.05);
   });
 
+  it('keeps distant rain under low summer clouds and out of the night sky', async () => {
+    const shower = async (from, tour = 0, winter = false) => {
+      const view = await engine.createTrain(host(), { route: 'norway', from, winter, tour });
+      const [strength] = contexts.at(-1).values.uShower;
+      view.stop();
+      return strength;
+    };
+    expect(await shower(10700)).toBeGreaterThan(0.5);
+    expect(await shower(10700, 36)).toBe(0);
+    expect(await shower(10700, 0, true)).toBe(0);
+    expect(await shower(36660)).toBe(0);
+    expect(await shower(714)).toBe(0);
+  });
+
   it('drifts gusts over the water and keeps meltwater on the glass only in snowfall', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     for (const winter of [true, false]) {
       const view = await engine.createTrain(host(), { route: 'norway', from: 6897, winter, tour: 0, sway: false });
       const { values } = contexts.at(-1);
       beat(1000);
-      const gust = values.uGust, start = values.uPane[3];
+      const gust = values.uGust, start = values.uPane[3], surf = values.uSurf, breeze = values.uBreeze[0];
       beat(1050);
       const [across, down, fall, cycle] = values.uPane;
       expect(Math.hypot(across, down)).toBe(0);
       expect(fall).toBeCloseTo(winter ? 0.95 : 0);
       expect(cycle).toBeGreaterThan(start);
+      expect(values.uBreeze[0] - breeze).toBeCloseTo(0.05 / 36, 6);
+      expect(values.uSurf - surf).toBeCloseTo(0.05 / 5.8, 6);
       expect(values.uGust - gust).toBeGreaterThan(0.05 * SPEED / 6400);
       view.stop();
     }

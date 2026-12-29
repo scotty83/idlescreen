@@ -53,9 +53,14 @@ fjord between its pillars.
 On some stretches, low clouds drift across the valleys and partly
 obscure the peaks. You can see their reflections in the fjord. Shafts
 of sunlight reach into the valleys as cloud shadows cross the hills.
+In summer, distant rain can leave a faint veil below the clouds.
+Look for spray drifting from the foot of a waterfall.
+
 Gusts ripple the reflections on open water. In sheltered inlets the
-water stays calmer. Look for turquoise shallows around nearby islands
-in daylight.
+water stays calmer. Small waves break against the rocky shore and
+over the turquoise shallows around nearby islands.
+
+In winter, a gust sometimes blows snow off a spruce branch.
 
 Stone walls and wooden fences line the tracks. Look for a mailbox
 on the left post of an open cottage gate. In winter, snow caps the

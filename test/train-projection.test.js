@@ -1,12 +1,12 @@
 // Exercise the actual GLSL. Set CHROME_BIN to run on a nonstandard installation.
 // This needs neither a running site nor a browser automation dependency.
-import { it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SKY, LAND } from '../site/js/train/shaders.js';
+import { SKY, LAND, TREES } from '../site/js/train/shaders.js';
 import { buildNoise, SIZE } from '../site/js/train/noise.js';
 
 const chrome = process.env.CHROME_BIN || [
@@ -14,9 +14,9 @@ const chrome = process.env.CHROME_BIN || [
   '/usr/bin/google-chrome', '/usr/bin/chromium',
 ].find(existsSync);
 
-// Runs in an isolated page. Read just cloud opacity, first on the sky and
+// Runs in an isolated page. Read cloud and rain opacity, first on the sky and
 // then on two planes behind the bank, using the terrain's camera and weather.
-function compare(sky, land, size, noise) {
+function compare(sky, land, size, noise, trees) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -27,7 +27,7 @@ function compare(sky, land, size, noise) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.FLOAT, new Float32Array(pixels.buffer));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 
-  function program(vert, frag) {
+  function program(vert, frag, capture) {
     const p = gl.createProgram();
     for (const [kind, source] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
       const s = gl.createShader(kind);
@@ -36,12 +36,13 @@ function compare(sky, land, size, noise) {
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
       gl.attachShader(p, s);
     }
+    if (capture) gl.transformFeedbackVaryings(p, [capture], gl.INTERLEAVED_ATTRIBS);
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
     return p;
   }
 
-  const background = program(sky.vert, sky.frag.replace(/o = [^;]+;\s*}$/, 'o = vec4(bank); }'));
+  const background = program(sky.vert, sky.frag.replace(/o = [^;]+;\s*}$/, 'o = vec4(bank, rain, 0.0, 1.0); }'));
   const terrain = program(land.vert.split('void main()')[0] + `
     uniform float depth;
     void main() {
@@ -49,7 +50,7 @@ function compare(sky, land, size, noise) {
       vP = vec4(uv.x * depth, depth, uv.y * depth, 0.0);
       gl_Position = place(vP.x, vP.z, vP.y);
     }`, land.frag.split('void main()')[0] + `
-    void main() { o = vec4(weather(vP.x, vP.y, vP.z).x); }`);
+    void main() { o = vec4(weather(vP.x, vP.y, vP.z).xz, 0.0, 1.0); }`);
 
   function render(p, mirror, tip, depth) {
     gl.useProgram(p);
@@ -60,6 +61,7 @@ function compare(sky, land, size, noise) {
     gl.uniform1f(loc('uEye'), 21.3);
     gl.uniform1f(loc('uMist'), 0.173);
     gl.uniform2f(loc('uClouds'), 1, 0.14);
+    gl.uniform2f(loc('uShower'), 1, 0.19);
     if (depth) gl.uniform1f(loc('depth'), depth);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     const out = new Uint8Array(canvas.width * canvas.height * 4);
@@ -73,22 +75,47 @@ function compare(sky, land, size, noise) {
     const a = render(background, mirror, tip);
     for (const depth of [2500, 5900]) {
       const b = render(terrain, mirror, tip, depth);
-      let worst = 0, cloudy = 0;
+      let cloudError = 0, rainError = 0, cloudy = 0, rainy = 0;
       for (let i = 0; i < a.length; i += 4) {
-        worst = Math.max(worst, Math.abs(a[i] - b[i]));
+        cloudError = Math.max(cloudError, Math.abs(a[i] - b[i]));
+        rainError = Math.max(rainError, Math.abs(a[i + 1] - b[i + 1]));
         if (a[i] > 10) cloudy++;
+        if (a[i + 1] > 10) rainy++;
       }
-      results.push({ mirror, tip, depth, worst, cloudy });
+      results.push({ mirror, tip, depth, cloudError, rainError, cloudy, rainy });
     }
   }
-  return results;
+  // Read one flexible tip before camera projection so carriage sway cannot
+  // mask a bouncing tree. Sweep a complete gust with the camera fixed.
+  const tree = program(trees.vert, trees.frag, 'vP');
+  gl.useProgram(tree);
+  gl.vertexAttrib3f(0, 0.12, 0.45, 0);
+  gl.vertexAttrib4f(3, 1, 1, 1, 0.40);
+  gl.vertexAttrib4f(4, 0, 0, 48, 15);
+  gl.vertexAttrib4f(5, 1, 0, 1, 0.65);
+  const breeze = gl.getUniformLocation(tree, 'uBreeze');
+  const samples = 36, positions = new Float32Array(3 * samples);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, buf);
+  gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, positions.byteLength, gl.STREAM_READ);
+  gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buf);
+  gl.enable(gl.RASTERIZER_DISCARD);
+  gl.beginTransformFeedback(gl.POINTS);
+  for (let i = 0; i < samples; i++) {
+    gl.uniform2f(breeze, i / samples, i / 23);
+    gl.drawArrays(gl.POINTS, 0, 1);
+  }
+  gl.endTransformFeedback();
+  gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, positions);
+  if (gl.getError() !== gl.NO_ERROR) throw Error('Spruce capture failed');
+  return { results, positions: Array.from(positions) };
 }
 
-it.skipIf(!chrome)('aligns sky and mountain clouds in the window and its reflection as the carriage tilts', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'train-clouds-'));
+function measure() {
+  const dir = mkdtempSync(join(tmpdir(), 'train-webgl-'));
   try {
     const file = join(dir, 'check.html');
-    const args = JSON.stringify([SKY, LAND, SIZE, Buffer.from(buildNoise().buffer).toString('base64')]);
+    const args = JSON.stringify([SKY, LAND, SIZE, Buffer.from(buildNoise().buffer).toString('base64'), TREES]);
     writeFileSync(file, `<!doctype html><body><script>
       try { document.body.textContent = JSON.stringify((${compare})(...${args})); }
       catch (e) { document.body.textContent = e.message; }
@@ -98,14 +125,36 @@ it.skipIf(!chrome)('aligns sky and mountain clouds in the window and its reflect
       '--user-data-dir=' + dir, '--dump-dom', pathToFileURL(file).href,
     ], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
     const body = html.match(/<body>([\s\S]*?)<\/body>/)?.[1];
-    if (!body?.startsWith('[')) throw Error(body || 'No WebGL result from Chrome');
-    const results = JSON.parse(body);
-    expect(results).toHaveLength(8);
-    for (const sample of results) {
-      expect(sample.cloudy, JSON.stringify(sample)).toBeGreaterThan(1000);
-      expect(sample.worst, JSON.stringify(sample)).toBeLessThanOrEqual(2);
-    }
+    if (!body?.startsWith('{')) throw Error(body || 'No WebGL result from Chrome');
+    return JSON.parse(body);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
-}, 20000);
+}
+
+describe.skipIf(!chrome)('train shaders', () => {
+  let capture;
+  beforeAll(() => { capture = measure(); }, 20000);
+
+  it('aligns clouds and rain in the window and its reflection as the carriage tilts', () => {
+    expect(capture.results).toHaveLength(8);
+    for (const sample of capture.results) {
+      expect(sample.cloudy, JSON.stringify(sample)).toBeGreaterThan(1000);
+      expect(sample.rainy, JSON.stringify(sample)).toBeGreaterThan(1000);
+      expect(sample.cloudError, JSON.stringify(sample)).toBeLessThanOrEqual(2);
+      // Fine streaks amplify texture interpolation differences across GPUs.
+      expect(sample.rainError, JSON.stringify(sample)).toBeLessThanOrEqual(4);
+    }
+  });
+
+  it('keeps spruce tips level through a gust and still for most of the cycle', () => {
+    const x = capture.positions.filter((_, i) => i % 3 === 0);
+    const y = capture.positions.filter((_, i) => i % 3 === 1);
+    const rest = Math.max(...x);
+    expect(new Set(y).size).toBe(1);
+    expect(y[0]).toBeCloseTo(0.45 * 15);
+    expect(rest - Math.min(...x)).toBeGreaterThan(0);
+    expect(rest - Math.min(...x)).toBeLessThan(0.025);
+    expect(x.filter(v => v === rest).length).toBeGreaterThan(x.length / 2);
+  });
+});
