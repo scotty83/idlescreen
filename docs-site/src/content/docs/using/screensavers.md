@@ -38,9 +38,9 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
-Numbered kilometre posts pass close to the window. As the train comes
-out of a rock cutting, the view opens up over the fjord. In winter,
-snow settles on the ledges.
+Numbered kilometre posts pass close to the window. As the train passes
+the broken rock ledges at the end of a cutting, the view opens up over
+the fjord. In winter, snow settles on the ledges.
 
 Occasionally the train passes through a short tunnel. The cabin dims
 and you can see the reflections of lit lamps in the glass. With both
@@ -48,8 +48,15 @@ lamps off, warm light from the tunnel passes over the table. In some places
 an avalanche shelter covers the track. You can still see the fjord
 between its pillars.
 
-Cloud shadows move across the hills. Look for stone walls and wooden fences
-beside the tracks. Pairs of posts mark the openings in the fences. In
+Along some stretches, low clouds curl around the mountainsides or
+brush the peaks. You may see shafts of sunlight reach into a valley
+as cloud shadows move across the hills.
+Gusts ripple the reflections on open water. In sheltered inlets the
+water stays calmer. Look for turquoise shallows around nearby islands
+in daylight.
+
+Stone walls and wooden fences line the tracks. Pairs of posts mark
+the openings in the fences. In
 summer, the fences close where sheep and lambs graze near the cottages.
 Look for stacks of firewood against the walls. In winter, boot prints
 follow the snowy paths from the gates to the front steps.
@@ -74,9 +81,12 @@ Clouds soften the moonlight. As the northern lights drift
 across the moon, their colors fade in its glow. Occasionally a shooting
 star crosses the sky.
 
-When the landscape is snowy, frost forms in the lower corners of the
-window, condensation gathers around the edges and snow collects along the
-sill. Snow settles on the islands and lighthouse roofs. Patches of rock
+The view bends slightly at the curved corners of the glass. In winter,
+frost forms in the lower corners, condensation gathers around the edges
+and snow collects along the sill. During snowfall, tiny drops of
+meltwater slide down the glass near the window seals.
+
+Snow settles on the islands and lighthouse roofs. Patches of rock
 show through the drifts above the tree line. Light from village windows
 falls on the snow, and you may see smoke rising from a chimney.
 

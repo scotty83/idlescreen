@@ -10,13 +10,14 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill'];
+  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [] };
   const special = {
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
     getParameter: () => 'Fake GPU', getProgramParameter: (p, k) => (k === 'ACTIVE_UNIFORMS' ? uniforms.length : true),
     getActiveUniform: (p, i) => ({ name: uniforms[i] }), getUniformLocation: (p, name) => name,
     uniform1f: (name, v) => { if (name) gl.values[name] = v; },
+    uniform2f: (name, ...v) => { if (name) gl.values[name] = v; },
     uniform2fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform4f: (name, ...v) => { if (name) gl.values[name] = v; },
     useProgram: () => { delete gl.values.uTurn; },
@@ -263,6 +264,38 @@ describe('a train view', () => {
     expect(lettering).toEqual(['004', '005']);
     expect(gl.texSubImage2D).toHaveBeenCalledTimes(1);
     view.stop();
+  });
+
+  it('varies cloud cover between fjords and lowers the ceiling in snowfall', async () => {
+    const sky = async (from, winter = false) => {
+      const view = await engine.createTrain(host(), { route: 'norway', from, winter, tour: 0 });
+      const clouds = contexts.at(-1).values.uClouds;
+      view.stop();
+      return clouds;
+    };
+    expect(await sky(36660)).toEqual([0, 0]);
+    expect(await sky(6897)).toEqual([1, 0]);
+    expect(await sky(714)).toEqual([1, 1]);
+    const [cover, height] = await sky(714, true);
+    expect(cover).toBe(1);
+    expect(height).toBeCloseTo(0.05);
+  });
+
+  it('drifts gusts over the water and keeps meltwater on the glass only in snowfall', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    for (const winter of [true, false]) {
+      const view = await engine.createTrain(host(), { route: 'norway', from: 6897, winter, tour: 0, sway: false });
+      const { values } = contexts.at(-1);
+      beat(1000);
+      const gust = values.uGust, start = values.uPane[3];
+      beat(1050);
+      const [across, down, fall, cycle] = values.uPane;
+      expect(Math.hypot(across, down)).toBe(0);
+      expect(fall).toBeCloseTo(winter ? 0.95 : 0);
+      expect(cycle).toBeGreaterThan(start);
+      expect(values.uGust - gust).toBeGreaterThan(0.05 * SPEED / 6400);
+      view.stop();
+    }
   });
 
   it('gives each grazing sheep its own head rotation and lowers the flag by night', async () => {
@@ -821,6 +854,12 @@ describe('the cabin', () => {
       expect(Math.max(x + far[0], y + far[1])).toBeLessThan(0);
       expect(x + wide - far[0]).toBeGreaterThan(w); expect(y + tall - far[1]).toBeGreaterThan(h);
       const [cx, cy, cw, ch] = box('view'), [l, t, r, b] = CABINS[cabin].glass;
+      // The glass rides with the room. Texture coordinates start at the
+      // bottom, while the stage translation is measured from the top.
+      const [dx, dy] = part(v, 'stage').transform.match(/-?[\d.]+/g).map(Number);
+      const [u, vUp] = contexts.at(-1).values.uPane;
+      expect(u * cw).toBeCloseTo(dx, 3);
+      expect(-vUp * ch).toBeCloseTo(dy, 3);
       expect(cx).toBeLessThan(x + l * wide - far[0]); expect(cy).toBeLessThan(y + t * tall - far[1]);
       expect(cx + cw).toBeGreaterThan(x + r * wide + far[0]); expect(cy + ch).toBeGreaterThan(y + b * tall + far[1]);
       v.stop();

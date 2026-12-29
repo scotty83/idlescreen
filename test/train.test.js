@@ -1133,6 +1133,32 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  it('holds the shallows under the same rock across scenery updates and clears them offshore', () => {
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', noise, winter);
+      for (const x of [6087, 33549, 6896]) { // cabin, lighthouse, wooded rock
+        s.update(x);
+        const { base, shoals, islands } = s.view;
+        const [dx, d, radius, turn] = shoals;
+        expect(Math.abs(base + dx - x)).toBeLessThan(1);
+        expect(radius).toBeGreaterThan(0);
+        if (x !== 6896) {
+          expect(base + dx).toBeCloseTo(islands[0].x);
+          expect(d).toBeCloseTo(islands[0].d);
+          expect(turn).toBeCloseTo(islands[0].sin);
+        } else expect(turn).toBe(0);
+        s.update(x + 60);
+        expect(s.view.base + s.view.shoals[0]).toBeCloseTo(base + dx);
+        expect([...s.view.shoals.slice(1, 4)]).toEqual([d, radius, turn]);
+      }
+      s.update(423320); // two near islands in adjacent cells
+      expect(s.view.shoals[2]).toBeGreaterThan(0);
+      expect(s.view.shoals[6]).toBeGreaterThan(0);
+      s.update(21030); // only a distant beacon
+      expect(s.view.shoals.every((v) => v === 0)).toBe(true);
+    }
+  });
+
   it('keeps the drying net and pots over the deck, only on islands with a landing', () => {
     const { at, islands: { cabin: { first, bare, count } } } = raiseHomes('norway');
     let net = false, pots = false;

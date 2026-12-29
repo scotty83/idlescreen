@@ -1,10 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER } from '../site/js/train/shaders.js';
+import { LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER, FALLS } from '../site/js/train/shaders.js';
 
 const engine = readFileSync('site/js/train/engine.js', 'utf8');
 
 describe('the mist on the fjord', () => {
+  it('veils the treetops, waterfalls and spray with the same clouds and sunlight as the mountain', () => {
+    expect(LAND.frag).toContain('skyLight(c, weather(');
+    for (const { vert, frag } of [SPIRES, FALLS]) {
+      expect(vert).toContain('vWeather = weather(');
+      expect(frag).toContain(', vWeather)');
+    }
+    expect(FALLS.frag).toContain('skyLight(spray, vWeather) * alpha');
+    expect(FALLS.frag).toContain('vWeather) * a, a)');
+  });
+
   it('is the same on the water as on the shore it runs up', () => {
     for (const { vert, frag } of [LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER]) {
       expect([vert, frag].filter((s) => s.includes('float ribbon(float x, float d)'))).not.toHaveLength(0);

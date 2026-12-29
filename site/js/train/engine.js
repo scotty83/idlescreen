@@ -458,7 +458,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip } = { lift: 0, tip: 0 }, spill = 0) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip, across, down }, spill, pane) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const aurora = auroraAt(clock);
@@ -511,6 +511,10 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.woods, 0, scenery.view.woodCorners * WOOD_FLOATS);
     }
     const plain = (v) => Math.min(1, Math.max(0, v));
+    // Long stretches of clear sky between banks of cloud. A snow shower
+    // brings the ceiling down, even where the summits usually catch it.
+    const cloud = Math.max(fall, plain(0.88 + 3.2 * sampleNoise(noise, x / 96000, 0.36)));
+    const ceiling = (1 - fall) * plain(3.45 * (sampleNoise(noise, x / 96000, 0.82) - 0.12));
     scenery.move(x, clock, plain((0.5 - mood.night) * 4) * plain((0.7 - fall) * 4));
     gl.bindBuffer(gl.ARRAY_BUFFER, movers.buf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.movers, 0, scenery.view.moverCount * CARD_FLOATS);
@@ -551,6 +555,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
         else gl.uniform4f(u.uPath, 0, 0, 0, 0);
       }
       if (u.uMist) gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
+      if (u.uClouds) gl.uniform2f(u.uClouds, cloud, ceiling);
       // Mist lies thickest on a winter fjord as the light comes and goes, and thinnest at noon.
       if (u.uDawn) gl.uniform1f(u.uDawn, (winter ? 1 : 0.6) * (0.22 * mood.day + mood.gold + 0.45 * mood.night));
       if (u.uMood) gl.uniform3f(u.uMood, mood.day, mood.gold, mood.night);
@@ -777,6 +782,8 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.uniform4f(u.uLights, light, first, last, bottom);
       gl.uniform2f(u.uPixel, 1 / width, 1 / height);
       gl.uniform4f(u.uWave, frac(x / 260 + clock / 210), frac(clock / 95), frac(x / 700 - clock / 330), frac(clock / 170));
+      gl.uniform1f(u.uGust, frac(x / 6400 + clock / 1800));
+      gl.uniform4fv(u.uShoals, scenery.view.shoals);
       gl.uniform3fv(u.uWater, look.water);
       gl.bindVertexArray(water.vao); gl.drawArrays(gl.TRIANGLES, 0, water.count);
     }
@@ -807,6 +814,8 @@ function createRenderer(gl, route, noise, art, winter, still) {
     gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, aim); gl.uniform2fv(u.uTip, nose);
     gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall) * (1 - cover), mood.night);
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
+    // The window moves with the cabin over the stationary canvas.
+    gl.uniform4f(u.uPane, across * pane[0], -down * pane[1], fall, frac(clock / 72));
     gl.uniform4f(u.uSmear, smear, smear / 15, 1 / width, above + sway);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Snow last: it brings its own smear, and must not take that of the hill behind.
@@ -932,6 +941,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   // The stage covers the screen at the plate's own shape, centred. Worked out
   // here rather than with container units, which the oldest boards lack.
   const stage = root.querySelector('.trainwin__stage');
+  let pane = [1, 1];
   let glass = [1716, 720], seat = null, broad = 0, lies = '';
   // The lamps: as the hour has them each time one sits down, and lit in the preview.
   let due = tour !== null || lampsDue(light, new Date());
@@ -951,6 +961,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     // Nor does what lies past the edges of the screen, but where a pixel drawn is
     // a pixel shown: there a hair fewer would blur them all.
     const spread = Math.min(1, Math.sqrt(ORDINARY / (across * down))) / (sharp > 1 ? ROOMY : 1);
+    pane = [wide / Math.max(1, over), wide / Math.max(1, deep)];
     glass = [over * spread, deep * spread];
   }
 
@@ -1122,7 +1133,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     const rock = rides(dt, x, sway);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon, passing, cover, enclosure, tunnelLight } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill);
+    const { look, sides, moon, passing, cover, enclosure, tunnelLight } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill, pane);
     const forest = wooded(x, 60);
     sound?.move(rock.lift, forest, passing, enclosure);
     pose(rock);

@@ -802,7 +802,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6 * WOOD_FLOATS), corners = new Float32Array(WOOD_ROWS.length * (WOOD_COLS + 1) * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, runs: [], homes: [], islands: [], shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, runs: [], homes: [], islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   let built = null; // the 20 m step the buffers were last written for
 
   function contents(k, i) {
@@ -879,7 +879,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
         }
       }
       // A little warmer or cooler than its neighbours, and its own beat in the wind.
-      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
+      list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, isle: !!ISLES[name], turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), put, i);
     cells[k].set(i, list);
@@ -985,6 +985,10 @@ export function createScenery(route, noise, winter = false, solid = []) {
     view.base = step * 20;
     const seen = [], homes = [];
     view.islands.length = 0;
+    // One near island per 760 m cell. At this distance only two cells
+    // can meet the window, even counting the submerged part of the rock.
+    view.shoals.fill(0);
+    let shelf = 0;
     for (const list of byKind.values()) list.length = 0;
     made.forEach((lane, k) => {
       const half = lane.reach * HALF_FOV * 1.08 + 60;
@@ -992,6 +996,10 @@ export function createScenery(route, noise, winter = false, solid = []) {
       for (const i of cells[k].keys()) if (i < from || i > to) cells[k].delete(i);
       for (let i = from; i <= to; i++) {
         for (const c of contents(k, i)) {
+          if ((c.island || c.isle) && c.d < 270 && Math.abs(c.x - view.base - 10) < 210 && shelf < view.shoals.length) {
+            view.shoals.set([c.x - view.base, c.d, c.wide * 0.46, c.island?.sin ?? 0], shelf);
+            shelf += 4;
+          }
           if (Math.abs(c.x - view.base - 10) >= c.d * HALF_FOV * 1.02 + c.wide + 12) continue;
           if (c.island) view.islands.push(c.island);
           else (c.home ? homes : c.tree ? byKind.get(c.tree) : seen).push(c);
