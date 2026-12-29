@@ -334,10 +334,10 @@ function createRenderer(gl, route, art, winter, still) {
   for (const built of [homes, fleet]) built.vao = vao(() => {
     buffer(built.at);
     [[3, 0], [3, 3], [2, 6]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, HOME_FLOATS * 4, from * 4); });
-    if (built.dusk) {
-      buffer(built.dusk);
+    if (built.lighting) {
+      buffer(built.lighting);
       gl.enableVertexAttribArray(3);
-      gl.vertexAttribPointer(3, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+      gl.vertexAttribPointer(3, 2, gl.UNSIGNED_BYTE, true, 0, 0);
     }
   });
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
@@ -705,14 +705,15 @@ function createRenderer(gl, route, art, winter, still) {
       gl.bindVertexArray(homes.vao); gl.uniform3f(u.uRide, 1, 0, 0);
       for (const h of scenery.view.homes) {
         if (mirror && h.own) continue;
-        const { first, count, bank: skirt, detail, porch } = homes.runs[h.name];
-        const extra = h.own && tex.cottage ? detail : 0;
+        const { first, count, bank: skirt, detail, porch, soffits } = homes.runs[h.name];
+        const detailed = h.own && tex.cottage && detail > 0;
+        const extra = detailed ? detail : h.own ? soffits : 0;
         gl.uniform1f(u.uEye, (h.own ? bank : above) + sway);
-        gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, extra ? 2 : h.own ? 1 : 0);
+        gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, detailed ? 2 : h.own ? 1 : 0);
         const { left, right, tint, dusk, rooms } = h.lights;
         const on = plain((look.lit - dusk) / 0.24);
         gl.uniform3f(u.uRooms, left * on, right * on, tint);
-        if (extra) gl.uniform3fv(u.uPorch, porch);
+        if (detailed) gl.uniform3fv(u.uPorch, porch);
         if (h.bank) gl.uniform2f(u.uFront, rooms ? rooms[0] : 0, rooms ? rooms[1] : 0);
         gl.drawArrays(gl.TRIANGLES, first - extra, count + extra + (h.bank ? skirt : 0));
       }

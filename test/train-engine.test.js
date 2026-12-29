@@ -886,7 +886,8 @@ describe('the cabin', () => {
 
   it('draws a cottage in one pass and falls back to its ordinary windows if the extra texture fails', async () => {
     const { raiseHomes } = await import('../site/js/train/homes.js');
-    const { first, count, detail } = raiseHomes('norway').runs.redhouse;
+    const { first, count, detail, soffits } = raiseHomes('norway').runs.redhouse;
+    expect(soffits).toBeGreaterThan(0);
     for (const missing of [false, true]) {
       HTMLImageElement.prototype.decode = async function () {
         if (missing && this.src.endsWith('/cottage-rooms.webp')) throw new Error('missing');
@@ -895,7 +896,8 @@ describe('the cabin', () => {
       const gl = contexts.at(-1);
       gl.nearDraws.length = 0;
       beat(16);
-      expect(gl.nearDraws).toEqual([missing ? [1, first, count] : [2, first - detail, count + detail]]);
+      const extra = missing ? soffits : detail;
+      expect(gl.nearDraws).toEqual([[missing ? 1 : 2, first - extra, count + extra]]);
       view.stop();
     }
   });

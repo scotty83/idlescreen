@@ -1,6 +1,6 @@
 // The buildings and the boats as triangles, unpacked from what houses.js and boats.js hold.
 import { HOUSES } from './houses.js';
-import { dressCottage } from './cottages.js';
+import { cottageSoffits, dressCottage } from './cottages.js';
 import { HARBOURS } from './harbours.js';
 import { BOATS } from './boats.js';
 
@@ -42,6 +42,9 @@ function raise({ size: [w, h], models }, under, islandSet) {
   for (const [name, model] of Object.entries(models)) {
     const start = out.length / HOME_FLOATS;
     const porch = islandSet && dressCottage(out, name, islandSet.endsWith('-winter'));
+    // Keep the soffits beside the shell even if the room texture fails.
+    const roof = out.length / HOME_FLOATS;
+    if (porch) cottageSoffits(out, name);
     const bytes = Uint8Array.from(atob(model.faces), (c) => c.charCodeAt(0)), n = new Int16Array(bytes.buffer), first = out.length / HOME_FLOATS;
     for (let i = 0; i < n.length;) {
       const ring = Array.from({ length: n[i] }, (_, k) => { const a = i + 1 + k * 5; return [n[a] / 100, n[a + 2] / 100, n[a + 1] / 100, (n[a + 3] + 32768) / 16 / w, (n[a + 4] + 32768) / 16 / h]; });
@@ -51,16 +54,28 @@ function raise({ size: [w, h], models }, under, islandSet) {
       for (let k = 2; k < ring.length; k++) for (const [x, y, z, u, v] of [ring[0], ring[k - 1], ring[k]]) out.push(x, y, z, ...up, u, v);
       i += 1 + ring.length * 5;
     }
-    runs[name] = { first, porch, detail: first - start, count: out.length / HOME_FLOATS - first };
+    runs[name] = { first, porch, detail: first - start, soffits: first - roof, count: out.length / HOME_FLOATS - first };
     out.push(...under(model));
     runs[name].bank = out.length / HOME_FLOATS - first - runs[name].count;
   }
   const lights = [];
   const islands = islandSet ? buildIslands(out, runs, islandSet.endsWith('-winter'), lights) : null;
-  // One byte per vertex lets each house light independently in a single draw.
-  const dusk = islandSet ? new Uint8Array(out.length / HOME_FLOATS) : null;
-  for (const [first, end, value] of lights) dusk.fill(value, first, end);
-  return { at: new Float32Array(out), runs, islands, dusk };
+  // Two bytes per vertex: when the lights come on, and how much sky
+  // the glass catches. Use the original height even on a raised terrace.
+  const lighting = islandSet ? new Uint8Array(2 * out.length / HOME_FLOATS) : null;
+  if (runs.darkcabin) lights.push(['darkcabin', runs.darkcabin.first, 0]);
+  for (const [name, start, dusk] of lights) {
+    const { first, count } = runs[name];
+    for (let i = 0; i < count; i++) {
+      const offset = 2 * (start + i);
+      lighting[offset] = dusk;
+      if (name === 'darkcabin') {
+        const y = out[(first + i) * HOME_FLOATS + 1];
+        lighting[offset + 1] = Math.round(255 * (0.20 + 0.055 * Math.max(0, y)));
+      }
+    }
+  }
+  return { at: new Float32Array(out), runs, islands, lighting };
 }
 
 // Bake the buildings and the skerry into one draw per island, once per ride.
@@ -274,7 +289,7 @@ function buildIslands(out, runs, winter, lights) {
     const kit = { rock, quay, house(name, x, z, ...rest) {
       const from = out.length / HOME_FLOATS;
       building(name, x, z, ...rest);
-      lights.push([from, out.length / HOME_FLOATS, 1 + Math.abs(Math.round(x * 137 + z * 79)) % 255]);
+      lights.push([name, from, 1 + Math.abs(Math.round(x * 137 + z * 79)) % 255]);
     } };
     const first = out.length / HOME_FLOATS;
     port.ridge(kit, false);

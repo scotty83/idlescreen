@@ -1249,6 +1249,31 @@ describe('the building models', () => {
     expect([file.readUInt16LE(26) & 0x3fff, file.readUInt16LE(28) & 0x3fff]).toEqual([512, 384]);
   });
 
+  it('joins the roof underside to both sloping trim edges of every visible cottage gable', () => {
+    // The red house has two ends and a front wing. The modern cabin faces the track.
+    const gables = { redhouse: 3, ochrehouse: 2, turfcabin: 2, darkcabin: 1 };
+    for (const set of ['norway', 'norway-winter']) {
+      const { at, runs } = raiseHomes(set);
+      function slopingEdges(start, count) {
+        const edges = new Set();
+        for (let i = start; i < start + count; i += 3) {
+          const points = [0, 1, 2].map(k => at.slice((i + k) * HOME_FLOATS, (i + k) * HOME_FLOATS + 3));
+          for (const [k, a] of points.entries()) {
+            const b = points[(k + 1) % 3];
+            if (a[1] !== b[1]) edges.add([a.join(), b.join()].sort().join('/'));
+          }
+        }
+        return edges;
+      }
+      for (const name of Object.keys(ENTRIES)) {
+        const { first, count, soffits } = runs[name];
+        const trim = slopingEdges(first, count);
+        const underside = slopingEdges(first - soffits, soffits);
+        expect([...underside].filter(edge => trim.has(edge)), name).toHaveLength(2 * gables[name]);
+      }
+    }
+  });
+
   it('keeps glazing out of the distant models and shingles under the winter snow', () => {
     for (const set of ['norway', 'norway-winter']) {
       const { at, runs } = raiseHomes(set);
@@ -1324,6 +1349,23 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  it('keeps the modern cabin’s sky reflection on its own panes at every terrace height', () => {
+    for (const set of ['norway', 'norway-winter']) {
+      const { lighting, runs, islands } = raiseHomes(set);
+      const sky = ({ first, count }) => lighting.slice(first * 2, (first + count) * 2)
+        .filter((value, i) => i % 2 && value);
+      const modern = sky(runs.darkcabin);
+      expect(modern.length).toBe(runs.darkcabin.count);
+      expect(new Set(modern).size).toBeGreaterThan(1);
+      for (const [name, run] of Object.entries(runs)) {
+        if (name !== 'darkcabin') expect(sky(run)).toHaveLength(0);
+      }
+      expect(sky(islands.sound)).toHaveLength(0);
+      expect(sky(islands.sound.alternate)).toEqual(modern);
+      expect(sky(islands.haven)).toEqual(modern);
+    }
+  });
+
   it('uses a different building model for each site in a fishing village, with either skyline', () => {
     for (const port of Object.values(HARBOURS)) for (const alternate of [false, true]) {
       const names = [], shelves = [];
@@ -1374,20 +1416,22 @@ describe('the islands', () => {
       }
       // At the first and last glimpse of a roof or the quay, the whole
       // island must still be in the draw list, whichever skyline was baked.
-      const { at, islands, dusk } = raiseHomes(winter ? 'norway-winter' : 'norway');
+      const { at, islands, lighting } = raiseHomes(winter ? 'norway-winter' : 'norway');
       const variants = new Map(ports.map(h => [h.name + h.alternate, h]));
       expect(variants.size).toBe(Object.keys(HARBOURS).length * 2);
       for (const h of variants.values()) {
         const model = islands[h.name], { first, count } = h.alternate ? model.alternate : model;
-        expect(new Set(dusk.subarray(first, first + count)).size).toBeGreaterThan(12);
+        const dusk = new Set();
         let left = Infinity, right = -Infinity;
         for (let j = first; j < first + count; j++) {
+          dusk.add(lighting[2 * j]);
           const a = at[j * HOME_FLOATS] * h.way, b = at[j * HOME_FLOATS + 2];
           const x = h.x + h.size * (a * h.cos - b * h.sin);
           const half = HALF_FOV * (h.d + h.size * (a * h.sin + b * h.cos));
           left = Math.min(left, x - half);
           right = Math.max(right, x + half);
         }
+        expect(dusk.size).toBeGreaterThan(12);
         for (const x of [left, right]) {
           s.update(x);
           expect(s.view.islands).toContainEqual(h);

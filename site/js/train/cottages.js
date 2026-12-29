@@ -15,6 +15,32 @@ export const ENTRIES = {
   turfcabin: [-1.9, -2.82, -3.58], darkcabin: [-3.1, -3.75, -6.35],
 };
 
+// The baked gable trim projects past the end walls. Join its lower edges
+// with shaded timber so the hillside can't show through at an oblique angle.
+// These edges stay in the same place under the winter cap.
+export function cottageSoffits(out, name) {
+  // A gable facing the train has its ridge running away from the window.
+  function roof(half, depth, eave, ridge, facing = false, cx = 0, cz = 0) {
+    const point = (x, y, z) => facing ? [cx + z, y, cz - x] : [x, y, z];
+    const rise = ridge - eave, length = Math.hypot(depth, rise);
+    for (const side of [-1, 1]) {
+      const z = side * depth, x = side * half;
+      const a = point(-x, ridge, 0), b = point(x, ridge, 0);
+      const c = point(x, eave, z), d = point(-x, eave, z);
+      const slope = -side * rise / length;
+      const normal = facing ? [slope, -depth / length, 0] : [0, -depth / length, slope];
+      for (const p of [a, b, c, a, c, d]) out.push(...p, ...normal, -7, 0.19);
+    }
+  }
+  if (name === 'redhouse') {
+    roof(5.8, 3.55, 2.86, 5.85);
+    roof(2.2, 2.65, 2.8, 5.45, true, 2.5, -2.2);
+  }
+  if (name === 'darkcabin') roof(4.65, 5.2, 2.65, 5.5, true);
+  if (name === 'ochrehouse') roof(5.8, 3.35, 2.77, 5.45);
+  if (name === 'turfcabin') roof(4.7, 3.15, 2.4, 4.15);
+}
+
 export function dressCottage(out, name, winter) {
   const red = name === 'redhouse', ochre = name === 'ochrehouse';
   const modern = name === 'darkcabin', log = name === 'turfcabin';

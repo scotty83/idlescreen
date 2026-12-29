@@ -962,8 +962,9 @@ void main() {
 export const HOUSES = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}${MIST}
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
-layout(location=3) in float aDusk;
-flat out float vDusk;
+layout(location=3) in vec2 aLighting;
+flat out float vDusk; out float vSkyGlass;
+uniform vec3 uMood;
 uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, 0 across the water / 1 nearby / 2 detailed
 uniform vec3 uRide; // facing, pitch and roll
 uniform float uWind, uHoist;
@@ -987,7 +988,8 @@ void main() {
   }
   vec3 way = vec3(uRide.x, 1.0, 1.0), p = turned(local * way) * uHome.w;
   p += vec3(-uRide.y * p.y, uRide.y * p.x + uRide.z * p.z, -uRide.z * p.y);
-  vN = turned(normal * way); vUv = aUv; vLocal = aAt; vDusk = aDusk;
+  vN = turned(normal * way); vUv = aUv; vLocal = aAt; vDusk = aLighting.x;
+  vSkyGlass = uTurn.w < 0.5 ? aLighting.y * (uMood.x + 0.55 * uMood.y) : 0.0;
   vP = uHome.xyz + p; // out from the window is away from the viewer
   vOver = 0.0; vLean = vec2(0.0); vCloud = oct(9, uHome.xz).x;
   if (aUv.x == -1.0) {
@@ -1001,7 +1003,7 @@ void main() {
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
 in vec3 vN; in vec2 vUv, vLean; in vec3 vP, vLocal; in float vOver, vCloud, vMist; out vec4 o;
-flat in float vDusk;
+flat in float vDusk; in float vSkyGlass;
 uniform sampler2D uArt, uGlow, uCottage; uniform float uHard; uniform vec4 uTurn; uniform vec3 uWall;
 uniform vec3 uPorch; // wall lantern in local coordinates
 uniform vec3 uRooms; // light on each side, colour temperature
@@ -1117,6 +1119,8 @@ void main() {
     return;
   }
   vec3 c = t * uWall * shadeAtWall;
+  // The same mask that lights the rooms after dark picks out the panes by day.
+  c = mix(c, uHaze, g.x * vSkyGlass);
   // In our own woods the snow is a little bluer, as on their floor (WOODS).
   vec3 snowBase = vUv.x < -2.5 ? vec3(0.83) : t;
   vec3 white = uTurn.w < 0.5 ? snowy(snowBase, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
