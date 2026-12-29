@@ -8,7 +8,7 @@ export function trainSound(gear, distance) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'gear gear--sound';
-  let current = null, high = 0, low = 0, body = 0;
+  let current = null, high = 0, low = 0, body = 0, rate = 1;
   function label(text) {
     button.innerHTML = current ? SOUND_ICON : MUTED_ICON;
     button.setAttribute('aria-label', text);
@@ -62,7 +62,10 @@ export function trainSound(gear, distance) {
       level.gain.value = 0;
       level.gain.setTargetAtTime(0.56, context.currentTime, 0.22);
       // Join the loop where the wheels are, including after a mute.
+      if (source.playbackRate) source.playbackRate.value = rate;
       source.start(0, (distance() / SPEED) % buffer.duration);
+      current.playbackRate = source.playbackRate;
+      current.rate = rate;
       current.high = high;
       current.low = low;
       current.body = body;
@@ -90,8 +93,9 @@ export function trainSound(gear, distance) {
   gear.before(button);
   return {
     // The same spring that lifts the view gently swells the rolling sound.
-    move(lift, forest, passing, enclosure = 0) {
+    move(lift, forest, passing, enclosure = 0, speed = 1) {
       // Keep the latest scene while muted or decoding, ready for the first sample.
+      rate = speed;
       // Let the window air recede and give up a little bass to keep level.
       high = -3.2 * forest - 5.5 * enclosure;
       low = 2.6 * passing - 1.1 * enclosure;
@@ -100,6 +104,10 @@ export function trainSound(gear, distance) {
       const now = current.context.currentTime;
       if (now < current.next) return;
       current.next = now + 0.08;
+      if (current.rate !== rate) {
+        current.playbackRate?.setTargetAtTime(rate, now, 0.09);
+        current.rate = rate;
+      }
       if (now >= current.swayAt) {
         current.level.gain.setTargetAtTime(0.56 + 0.08 * Math.min(1, Math.abs(lift)), now, 0.09);
       }

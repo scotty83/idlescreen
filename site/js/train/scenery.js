@@ -219,6 +219,48 @@ export function cabinAt(i) {
   r();
   return { x, d: 70 + r() * 4, turn: (r() - 0.5) * 0.24, name: CABINS[opening(k) - 1][nth % 4] };
 }
+
+// Plan both sides of each even kilometre together. Keep the whole approach
+// inside the section so speed is continuous when we change sections.
+const sections = new Map();
+export function railwayAt(x) {
+  const i = Math.round(x / ARM);
+  if (sections.has(i)) return sections.get(i);
+  const sites = [], r = chance(i, 0x7173);
+  let station = Infinity;
+  function place(kind, half, variant) {
+    for (let n = 0; n < 24; n++) {
+      const p = i * ARM + (r() < 0.5 ? -1 : 1) * (90 + 550 * r());
+      if (sites.some(s => Math.abs(s.x - p) < 115)) continue;
+      // On the high approaches even the far edge of the platform
+      // would slip below the dining car's sill.
+      if (kind === 'station' && lift(p) > 7) continue;
+      if (kind === 'snowFence' && wooded(p, 48) > 0.45) continue;
+      // Keep the open banks for views of the water. Put sheds beside
+      // woods or within a short walk of a station.
+      if (kind === 'maintenance' && wooded(p, 48) < 0.1 && Math.abs(p - station) > 300) continue;
+      const k = Math.floor(p / ARM), a = arm(k);
+      if (!a.none && Math.abs(p - a.x) < 340) continue;
+      const { cut, roof } = passage(k);
+      if ((cut && Math.abs(p - cut.x) < 85) || (roof && Math.abs(p - roof.x) < 85)) continue;
+      const yard = Math.round((p - 15) / YARD);
+      if (Math.abs(p - 15 - yard * YARD) < 75 && stands(yard)) continue;
+      sites.push({ kind, half, x: p, variant });
+      return p;
+    }
+  }
+  if (i % 3 === 0) station = place('station', 22, i & 1) ?? Infinity;
+  place('signal', 4, i & 1);
+  if (r() < 0.86) place('maintenance', 10, +(r() < 0.5));
+  if (r() < 0.72) place('snowFence', 19, +(r() < 0.5));
+  if (sections.size >= 8) sections.delete(sections.keys().next().value);
+  const section = { sites, station };
+  sections.set(i, section);
+  return section;
+}
+
+const nearRailway = (x, margin) => railwayAt(x).sites.find(s => Math.abs(x - s.x) < s.half + margin);
+
 let yardOf = null, yardAt = null, yard = null;
 export function woodHeight(noise, x, d) {
   const y = woodSlope(noise, x, d), i = Math.round((x - 15) / YARD);
@@ -711,7 +753,7 @@ function lanes(noise, sprites, winter) {
     // holds the foot of the wood. Both sit on the 33 to 40 m bank slope.
     { len: YARD, reach: 80, own: true, fill(x0, r, put, i) {
       const cabin = cabinAt(i), at = cabin ? cabin.x : x0 + 65 + r() * 140;
-      if (!cabin && (r() > 0.55 || wooded(at, 48) < 0.8)) return;
+      if (!cabin && (r() > 0.55 || wooded(at, 48) < 0.8 || nearRailway(at, 32))) return;
       const h = cabin ? 1.35 : 1.65, d = GATE, y = 3.3 - (d - 33) * 1.1 / 7;
       const count = 2 + Math.floor(3 * r());
       const gap = cabin && openGate(i, winter) ? 2.6 : 0;
@@ -879,6 +921,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
       // Leave the footpath open all the way through the gate, including
       // the brush in front of it. Cull after placement to keep the seed.
+      if (d < 37 && nearRailway(x, 5)) return;
       if (d >= 16 && d <= 53 && d !== GATE && inWalk(x, d, h, winter)) return;
       if (HARBOURS[name]) {
         const { cos, sin } = lane.harbour(i);
@@ -974,7 +1017,12 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     // the same seed heads would stand one behind another.
     for (const [d, y, h, p, tile] of [[24.2, 3.9, 1.1, 0.15, 9], [25.6, 3.9, 1.15, 0.5, -10.3], [27.2, 3.85, 1.2, 0.87, 8.1], [29, 3.72, 1.3, 0.27, 9.7], [31, 3.5, 1.4, 0.71, -8.7], [33.5, 3.2, 1.5, 0.43, 10.9], [36.5, 2.8, 1.6, 0.62, -9.4], [40, 2.2, 1.6, 0.1, 8.4]]) {
       const k = 0.70 + (40 - d) * 0.017;
-      strip(view.base - 60, view.base + 80, d, y, winter ? h * 0.62 : h, tile, [k * 0.92, k * 0.94, k * 0.86], p);
+      const tint = [k * 0.92, k * 0.94, k * 0.86], height = winter ? h * 0.62 : h;
+      const { site, base } = view;
+      if (site && ((site.kind === 'station' && d < 36) || (site.kind === 'maintenance' && d >= 25 && d < 33))) {
+        strip(base - 60, site.x - site.half, d, y, height, tile, tint, p);
+        strip(site.x + site.half, base + 80, d, y, height, tile, tint, p);
+      } else strip(base - 60, base + 80, d, y, height, tile, tint, p);
     }
   }
 
@@ -1064,6 +1112,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     if (step === built) { made.ahead(x); return false; }
     built = step;
     view.base = step * 20;
+    view.site = nearRailway(view.base + 10, 36);
     const seen = [], homes = [];
     view.islands.length = 0;
     // One near island per 760 m cell. At this distance only two cells
@@ -1140,12 +1189,15 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   // alone, so nothing has to be remembered between frames.
   const movers = new Float32Array(MAX_MOVERS * CARD_FLOATS);
   view.movers = movers; view.moverCount = 0; view.boats = [];
-  function move(x, clock, gulls) {
+  function move(x, clock, gulls, boatOrigin) {
+    // Keep openPass's meeting point fixed when the train eases off.
+    // Only translation follows distance. Waves and birds keep real time.
+    const sailing = boatOrigin === undefined ? clock : (x - boatOrigin) / SPEED;
     let n = 0;
     view.boats.length = 0;
     const add = (...v) => { if (n < MAX_MOVERS) movers.set(v, n++ * CARD_FLOATS); };
     for (const { len, speed, d, crafts, seed: s } of winter ? FLEET.winter : FLEET.summer) {
-      const half = d * HALF_FOV * 1.1 + 40, from = x - speed * clock;
+      const half = d * HALF_FOV * 1.1 + 40, from = x - speed * sailing;
       // Include a long wake even after the ship itself is out of sight.
       const reach = half + 100;
       for (let i = Math.floor((from - reach) / len); i <= Math.floor((from + reach) / len); i++) {

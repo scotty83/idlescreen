@@ -12,6 +12,22 @@ const POINTS = 270; // metres of line that hold one set of points
 const APART = 14; // metres between the carriage's wheels, fore and aft
 const WHEELS = [[0, 1], [APART, 0.55]]; // metres behind, how much is felt of them
 
+// Signed distances from the headland and platform centres, negative on approach.
+// Ease off through the bend, then let a station take precedence if they coincide.
+export function travel(x, headland = Infinity, station = Infinity) {
+  const t = headland / 300;
+  const bend = Math.max(0, 1 - t * t) ** 2;
+  const cruise = 1 + 0.02 * Math.sin(x / 167) + 0.012 * Math.sin(x / 69) - 0.026 * bend;
+  const platform = Math.max(0, 1 - (station / 240) ** 2) ** 2;
+  return {
+    rate: cruise + (0.885 - cruise) * platform,
+    // Under 0.0072 radians so the 2% margin at the edges still covers the turn.
+    yaw: bend ? 0.03 * t * (1 - t * t) * bend : 0,
+    // Lean with the change of heading, easing upright as the track straightens.
+    bank: bend ? 0.00125 * (1 - 7 * t * t) * bend : 0,
+  };
+}
+
 // The push at `x` metres along the line. About -1 to 1, in stretches rougher and
 // smoother, but for a jolt where there are points in the track.
 export function rough(x) {

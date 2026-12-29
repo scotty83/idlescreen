@@ -10,7 +10,7 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze'];
+  const uniforms = ['uTip', 'uSite', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [] };
   const special = {
     shaderSource: vi.fn(),
@@ -20,6 +20,8 @@ function fakeGl(canvas) {
     uniform1f: (name, v) => { if (name) gl.values[name] = v; },
     uniform2f: (name, ...v) => { if (name) gl.values[name] = v; },
     uniform2fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
+    uniform3f: (name, ...v) => { if (name) gl.values[name] = v; },
+    uniform4fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform4f: (name, ...v) => { if (name) gl.values[name] = v; },
     useProgram: () => { delete gl.values.uTurn; },
     drawArrays: (mode, first, count) => {
@@ -240,6 +242,32 @@ describe('a train view', () => {
     const still = await engine.createTrain(host(), { route: 'norway', from: roof.x });
     expect(contexts.at(-1).values.uCover).toBeUndefined();
     still.stop();
+  });
+
+  it('slows at a signed platform and honours the sway setting on bends', async () => {
+    const { railwayAt, arm } = await import('../site/js/train/scenery.js');
+    const from = railwayAt(6000).station;
+    const train = await engine.createTrain(host(), { route: 'norway', from, tour: 0 });
+    beat(1000);
+    const start = train.stats().x;
+    beat(1050);
+    expect(train.stats().x - start).toBeCloseTo(0.885 * SPEED * 0.05, 4);
+    expect(contexts.at(-1).values.uSite[0]).toBeCloseTo(from - train.stats().x);
+    expect(lettering).toEqual(['Vikstrand', 'Bjørkli']);
+    train.stop();
+    for (const sway of [true, false]) {
+      const bend = await engine.createTrain(host(), { route: 'norway', from: arm(16).x - 110, sway, tour: 0 });
+      beat(2000);
+      const [, , sine, cosine] = contexts.at(-1).values.uTip;
+      expect(Math.abs(sine) > 0.005).toBe(sway);
+      expect(sine * sine + cosine * cosine).toBeCloseTo(1);
+      bend.setSway(!sway);
+      beat(2020);
+      expect(Math.abs(contexts.at(-1).values.uTip[2] - sine)).toBeLessThan(0.0002);
+      for (let i = 1; i <= 11; i++) beat(2020 + 100 * i);
+      expect(Math.abs(contexts.at(-1).values.uTip[2]) > 0.005).toBe(!sway);
+      bend.stop();
+    }
   });
 
   it('paints a kilometre plate once per approach, even on a long ride', async () => {

@@ -15,7 +15,7 @@ describe('the mist on the fjord', () => {
   it('projects one cloud bank across the sky and terrain from either side of the water', () => {
     const [bank] = SKY.frag.match(/float cloudBank\(vec2 ray\)[\s\S]*?\n\}/);
     expect(bank).toContain('mix(uEye, -uEye, uMirror)');
-    expect(SKY.frag).toContain('(vN - uTip * vN.yx) / (1.0 - uTip.x * uTip.y)');
+    expect(SKY.frag).toContain('(vN - uTip.xy * vN.yx) / (1.0 - uTip.x * uTip.y)');
     expect(SKY.frag).toContain('if (uMirror > 0.5) s = -s;');
     expect(SKY.frag).toContain('cloudBank(vec2(at.x / uProj.x, s))');
     for (const shader of [LAND.frag, SPIRES.vert, FALLS.vert]) {

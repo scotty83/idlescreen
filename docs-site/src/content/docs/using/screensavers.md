@@ -33,6 +33,8 @@ Choose **Always dashboard** to turn the screensaver off.
 
 ![The train window screensaver: a wood-panelled cabin with green seats and a table lamp, and a fjord with boats and a village outside](../../../assets/train-window.jpeg)
 
+The train follows gentle bends around headlands and slows as it passes small stations with timber platforms and illuminated shelters. Look for signals, equipment cabinets, wooden snow fences and maintenance huts with stacks of sleepers along the line. With sound on, the wheel rhythm follows the train's speed.
+
 To see a short recording of the ride on a snowy night, open the [homepage screensaver previews](https://idlescreen.io/#screensaver) and choose **Train window: Norway**.
 
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
@@ -119,7 +121,7 @@ When you select it, three settings appear below it:
 
 - The light outside: **A day in 20 min** runs through a whole day every 20 minutes, and the cabin's lamps go off late at night and come back on in the early morning. **Local time** follows the sun at your board's location. **Always night** keeps it dark, with northern lights.
 - The snow outside: **Snow in winter** shows snow from mid-November through March. You can also choose **Snow all year** or **No snow**.
-- **Train sway** rocks the view gently. Turn it off if motion bothers you. If your device is set to reduce motion, the view stands still and updates once a minute.
+- **Train sway** rocks the view gently and lets it lean into bends. Turn it off if motion bothers you. If your device is set to reduce motion, the view stands still and updates once a minute.
 
 ### Turn on WebGL
 

@@ -2,7 +2,7 @@
 // look is a painted one, matched to painted art, not a physical one.
 //
 // The projection is written out by hand (place(), below). The window is a hole
-// in a wall that the camera never moves behind, so there is no rotation, and
+// in a wall that the camera never moves behind, and
 // the horizon sits where the plate's perspective wants it rather than mid-glass.
 
 import { HALF_SPAN } from './crossings.js';
@@ -20,7 +20,7 @@ precision highp float;
 precision highp int;
 precision highp sampler2D; // the noise carries heights; the default is low
 uniform vec3 uProj;   // x scale, y scale, y shift
-uniform vec2 uTip;    // the carriage's nose up or down: how much of y goes to x, and of x to y
+uniform vec4 uTip;    // roll in projected coordinates, sine and cosine of the bend
 uniform float uEye;
 uniform float uMirror; // 1 while drawing what the water reflects
 uniform vec3 uSun, uAmb, uHaze, uCard, uDir;
@@ -31,8 +31,10 @@ ${SEASON} // 1 with winter on the ground
 const PLACE = `
 vec4 place(float x, float y, float d) {
   float yy = mix(y, -y, uMirror);
-  vec2 at = vec2(x * uProj.x, (yy - uEye) * uProj.y - uProj.z * d);
-  return vec4(at + uTip * at.yx, d - 20.0, d); // finite at any distance
+  vec2 turned = vec2(x * uTip.w - d * uTip.z, d * uTip.w + x * uTip.z);
+  d = turned.y;
+  vec2 at = vec2(turned.x * uProj.x, (yy - uEye) * uProj.y - uProj.z * d);
+  return vec4(at + uTip.xy * at.yx, d - 20.0, d); // finite at any distance
 }`;
 
 // Distance and low mist, the depth cue the whole look leans on.
@@ -278,8 +280,10 @@ float star(vec2 p) {
   return (1.0 - smoothstep(0.0, 0.11, length(f - (vec2(a, b) - 0.5) * 0.7))) * step(0.86, m) * (0.35 + 0.65 * a);
 }
 void main() {
-  vec2 at = (vN - uTip * vN.yx) / (1.0 - uTip.x * uTip.y); // the tip of it undone
-  float s = (at.y + uProj.z) / uProj.y; // slope above the horizon
+  vec2 at = (vN - uTip.xy * vN.yx) / (1.0 - uTip.x * uTip.y); // the tip of it undone
+  float ray = at.x / uProj.x, forward = uTip.w - ray * uTip.z;
+  at.x = (ray * uTip.w + uTip.z) * uProj.x / forward;
+  float s = (at.y + uProj.z) / (uProj.y * forward); // slope above the horizon
   if (uMirror > 0.5) s = -s;
   vec2 uv = vec2(at.x * 0.5 * uSkyAt.y + uSkyAt.x, 1.0 - clamp(s / 0.42, 0.004, 0.996));
   vec3 day = texture(uDay, uv).rgb, gold = texture(uGold, uv).rgb;
@@ -585,6 +589,71 @@ vec3 footpath(vec3 c, vec2 p, float fine, float broad) {
   return c * mix(vec3(1.0), mix(vec3(1.0), packedSnow, floor_) + (0.085 + 0.12 * broad) * mound - shade * hollow, start);
 }`;
 
+// One opaque batch per station or stretch of lineside equipment. Use the
+// local metre grid for weathering so it stays fixed as the train passes.
+export const RAILWAY = {
+  vert: `${HEAD}${PLACE}
+layout(location=0) in vec3 aAt;
+layout(location=1) in vec4 aPaint;
+layout(location=2) in vec2 aLabel;
+uniform vec3 uSite;
+out vec3 vLocal;
+out vec4 vPaint;
+out vec2 vLabel;
+void main() {
+  vLocal = aAt; vPaint = aPaint; vLabel = aLabel;
+  vec3 p = aAt + uSite;
+  gl_Position = place(p.x, p.y, p.z);
+}`,
+  frag: `${HEAD}${NOISE}
+in vec3 vLocal;
+in vec4 vPaint;
+in vec2 vLabel;
+uniform sampler2D uSigns;
+uniform float uLit, uPlatform;
+out vec4 o;
+void main() {
+  // Depth increases away from us. The light vector uses positive z toward us.
+  vec3 raw = cross(dFdx(vLocal), dFdy(vLocal));
+  float len = length(raw);
+  vec3 n = len > 1e-8 ? raw / len : vec3(0.0, 0.0, 1.0);
+  n.xy = -n.xy;
+  // Grain runs vertically up walls and across the roof slopes.
+  float along = abs(n.x) > 0.7 ? vLocal.z : vLocal.x;
+  float grain = texture(uNoise, vec2(along * 0.09, vLocal.y * 0.012)).x;
+  float worn = texture(uNoise, vec2(along, vLocal.y + vLocal.z * 0.6) * 0.021).x;
+  float snow = uSnow * smoothstep(0.78, 0.88, vPaint.r) * step(vPaint.r, vPaint.b);
+  vec3 paint = vPaint.rgb * (1.0 + 0.18 * worn + 0.14 * grain * (1.0 - max(n.y, snow)));
+  // Boards on the deck run along the line. Recess the joints and taper
+  // them away as they become too fine to resolve.
+  float plank = vLocal.z * 3.8;
+  float seam = 1.0 - smoothstep(0.0, 0.16, abs(fract(plank) - 0.5));
+  float boards = uPlatform * (1.0 - smoothstep(0.28, 0.6, fwidth(plank)));
+  if (n.y > 0.95 && abs(vLocal.y - 0.55) < 0.09) {
+    paint *= mix(vec3(1.0), vec3(1.03, 0.94, 0.85) * (1.0 - 0.3 * seam), boards);
+  }
+  // Sign UVs start at zero. Take derivatives before the sign edge test.
+  vec2 dx = dFdx(vLabel), dy = dFdy(vLabel);
+  if (vLabel.x >= 0.0) {
+    paint = textureGrad(uSigns, vLabel, dx, dy).rgb;
+    snow = 0.0;
+  }
+  vec3 c = paint * (uAmb * (0.88 + 0.12 * n.y) + uSun * (0.12 + 0.78 * max(dot(n, uDir), 0.0)));
+  // Keep detail in snow under direct sun.
+  c = mix(c, paint * (uAmb * 0.86 + uSun * (0.12 + 0.46 * max(dot(n, uDir), 0.0))), snow);
+  // The canopy shelters the front wall and the back of the platform.
+  float shade = uPlatform * smoothstep(-4.0, -1.3, vLocal.z) * (1.0 - smoothstep(3.0, 3.55, vLocal.y))
+    * (1.0 - smoothstep(5.5, 8.5, abs(vLocal.x - 1.0)));
+  c *= (0.60 + 0.40 * smoothstep(0.0, 0.95, vLocal.y)) * (1.0 - 0.37 * shade);
+  // Warm spill beneath the awning and around the glazed doors.
+  c += uLit * shade * paint * vec3(0.53, 0.29, 0.095);
+  if (vLabel.x >= 0.0) c += paint * 0.28 * uLit;
+  c = mix(c, vec3(1.0, 0.79, 0.45), min(1.0, max(vPaint.a, 0.0) * 1.33) * uLit);
+  if (vPaint.a < 0.0) c = vPaint.rgb;
+  o = vec4(c, 1.0);
+}`,
+};
+
 // The near bank, on our side of the water.
 export const GROUND = {
   vert: `${HEAD}${PLACE}
@@ -594,6 +663,7 @@ void main() { vec2 p = vec2(aAt.x * aAt.y, aAt.y); vP = vec3(p, aAt.z); gl_Posit
   frag: `${HEAD}${NOISE}${AIR}${FOOTPATH}
 in vec3 vP; out vec4 o;
 uniform float uDrift;
+uniform vec2 uYard; // maintenance yard centre, orientation (zero elsewhere)
 void main() {
   float x = vP.x, d = vP.y;
   float fine = oct(8, vP.xy).x, broad = oct(6, vP.xy).x, shadow = oct(9, vP.xy).x;
@@ -603,6 +673,16 @@ void main() {
   // Match the snow between the grass rows before pressing the path into it.
   float bankSnow = uSnow * (1.0 - smoothstep(34.0, 41.0, d));
   c = footpath(mix(c, vec3(0.79, 0.85, 0.95), bankSnow), vP.xy, fine, broad);
+  if (uYard.y != 0.0) {
+    vec2 p = vec2((x - uYard.x) * uYard.y, d - 29.0);
+    float edge = max(abs(p.x) - 7.5, abs(p.y) - 2.5) + fine;
+    float grit = texture(uNoise, p * 0.16).x;
+    vec3 gravel = mix(vec3(0.39, 0.35, 0.30), vec3(0.66, 0.72, 0.8), uSnow) * (1.0 + 0.4 * grit + 0.23 * fine);
+    c = mix(c, gravel, 1.0 - smoothstep(0.0, 1.5, edge));
+    float hut = max(abs(p.x + 2.35) - 2.5, abs(p.y - 0.25) - 1.9);
+    float stack = max(abs(p.x - 3.9) - 2.4, abs(p.y) - 1.0);
+    c *= 0.47 + 0.53 * smoothstep(-0.1, 0.85, min(hut, stack));
+  }
   float shade = 0.80 + 0.40 * smoothstep(-0.20, 0.20, shadow);
   c *= uAmb + uSun * mix((0.24 + 0.36 * uDir.y) * shade, 0.46, bankSnow);
   o = vec4(air(c, d, 60.0), 1.0);
@@ -1252,8 +1332,12 @@ layout(location=1) in vec4 aAt; layout(location=2) in vec4 aMore; layout(locatio
 uniform float uShift; uniform sampler2D uNoise; uniform vec4 uPath;
 out vec2 vUv; out vec3 vM; flat out vec4 vT;
 void main() { // a ribbon of columns, taller here and shorter there: level, its top would be a ruled line
-  vec2 corner = vec2(float(gl_VertexID >> 1) / ${COLUMNS}.0, gl_VertexID & 1);
-  float x = mix(aAt.x, aAt.y, corner.x), tall = textureLod(uNoise, vec2(4.0 * aMore.w + (x - aAt.x) / 400.0, 0.21), 0.0).x + 0.8 * textureLod(uNoise, vec2(aMore.w + (x - aAt.x) / 1600.0, 0.67), 0.0).x;
+  // A site clips a 140 m strip. Keep its columns on the same world grid
+  // as the uncut grass when the origin moves forward by 20 m.
+  const float spacing = 140.0 / ${COLUMNS}.0;
+  vec2 corner = vec2(gl_VertexID >> 1, gl_VertexID & 1);
+  float x = clamp((floor(aAt.x / spacing) + corner.x) * spacing, aAt.x, aAt.y);
+  float tall = textureLod(uNoise, vec2(4.0 * aMore.w + (x - aAt.x) / 400.0, 0.21), 0.0).x + 0.8 * textureLod(uNoise, vec2(aMore.w + (x - aAt.x) / 1600.0, 0.67), 0.0).x;
   // Short grass on the approach to an open gate, including the verge
   // along the first rail. Closed pastures keep their full grass cover.
   float verge = 1.0;
@@ -1304,7 +1388,7 @@ void main() {
   vF = vec4(big, uRun.x, (0.95 - 0.05 * float(uDepth)) * clamp(big / (big + uRun.x * 0.8), 0.66, 1.0), 0.0);
   vec2 at = ((c + 0.22 + 0.56 * r.xy) * size - uAt.xy + vV + vec2(0.0, vV.x * uRun.y + 0.05 * sin(uSway + r.x * 40.0))) / d;
   at = vec2(at.x * uProj.x, at.y * uProj.y - uProj.z);
-  gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at + uTip * at.yx, 0.0, 1.0);
+  gl_Position = r.z > 0.92 * uFalling ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(at + uTip.xy * at.yx, 0.0, 1.0);
 }`,
   frag: `${HEAD}
 in vec2 vV; flat in vec4 vF; out vec4 o;
@@ -1332,7 +1416,7 @@ uniform sampler2D uSeen, uDeep;
 uniform vec4 uPane; // glass offset, snowfall, melt cycle
 uniform vec4 uSmear; // half the smear of something one metre off, its limit, a pixel, then the eye's height
 uniform vec3 uProj, uMood;
-uniform vec2 uTip;
+uniform vec4 uTip;
 float reach(vec2 uv) {
   // The depth buffer already gives inverse distance for the smear.
   float inv = (1.0 - texture(uDeep, uv).r) * 0.1;
@@ -1401,7 +1485,7 @@ void main() {
   // Settled like a photograph: deeper darks, and at golden hour the air itself
   // lit from the low sun on the left, fading to cool on the far side.
   float x = (vN.x - uTip.x * vN.y) / uProj.x, s = (vN.y - uTip.y * vN.x + uProj.z) / uProj.y;
-  float near = exp(-length(vec2(x + 0.40, (s - 0.10) * 1.5)) * 2.6);
+  float near = exp(-length(vec2(x + uTip.z + 0.40, (s - 0.10) * 1.5)) * 2.6);
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.30 * uMood.x + 0.42 * uMood.y);
   c += uMood.y * near * vec3(0.28, 0.175, 0.07) * (1.0 - c);
   c *= mix(vec3(1.0), mix(vec3(0.93, 0.97, 1.07), vec3(1.05, 1.0, 0.92), near), uMood.y);

@@ -64,7 +64,8 @@ function compare(seasons, size, noise) {
     gl.useProgram(p);
     const loc = name => gl.getUniformLocation(p, name);
     gl.uniform3f(loc('uProj'), 1.89, 3.78, 0.01);
-    gl.uniform2f(loc('uTip'), tip / 2, -tip * 2);
+    const yaw = tip > 0 ? 0.007 : 0;
+    gl.uniform4f(loc('uTip'), tip / 2, -tip * 2, Math.sin(yaw), Math.cos(yaw));
     gl.uniform1f(loc('uMirror'), mirror);
     gl.uniform1f(loc('uEye'), 21.3);
     gl.uniform1f(loc('uMist'), 0.173);
@@ -116,7 +117,22 @@ function compare(seasons, size, noise) {
   gl.endTransformFeedback();
   gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, positions);
   if (gl.getError() !== gl.NO_ERROR) throw Error('Spruce capture failed');
-  return { results, positions: Array.from(positions) };
+  // Follow the same three grass tips as the 20 m scenery origin advances.
+  // A platform clips the strip at a fixed, off-grid position on the right.
+  const grass = seasons[0].STRIPS;
+  const strip = program(grass.vert, grass.frag, 'vM');
+  gl.useProgram(strip);
+  gl.beginTransformFeedback(gl.POINTS);
+  for (const base of [0, 20]) {
+    gl.vertexAttrib4f(1, -60, 37.84 - base, 24.2, 3.9);
+    gl.vertexAttrib4f(2, 1.1, 0, 1 / 9, (base - 60) / 1600 + 0.15);
+    gl.drawArrays(gl.POINTS, 2 * ((60 - base) / 2.5) + 1, 5);
+  }
+  gl.endTransformFeedback();
+  const tips = new Float32Array(30);
+  gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, tips);
+  if (gl.getError() !== gl.NO_ERROR) throw Error('Grass capture failed');
+  return { results, positions: Array.from(positions), tips: Array.from(tips) };
 }
 
 function measure() {
@@ -156,6 +172,12 @@ describe.skipIf(!chrome)('train shaders', () => {
       // Fine streaks amplify texture interpolation differences across GPUs.
       expect(sample.rainError, JSON.stringify(sample)).toBeLessThanOrEqual(4);
     }
+  });
+
+  it('keeps grass at a platform fixed when the landscape buffers change', () => {
+    const heights = capture.tips.filter((_, i) => i % 6 === 2);
+    expect(new Set(heights.slice(0, 3)).size).toBeGreaterThan(1);
+    for (const i of [2, 8, 14]) expect(capture.tips[i]).toBeCloseTo(capture.tips[i + 15], 4);
   });
 
   it('keeps spruce tips level through a gust and still for most of the cycle', () => {
