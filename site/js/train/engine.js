@@ -91,12 +91,12 @@ function picture(name, timeout = PICTURE_MS) {
 }
 
 // Compiles in parallel where the driver can: link everything first, ask after.
-function buildPrograms(gl, sources) {
+function buildPrograms(gl, winter, sources) {
   const made = Object.entries(sources).map(([key, { vert, frag }]) => {
     const p = gl.createProgram();
     const parts = [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]].map(([type, text]) => {
       const s = gl.createShader(type);
-      gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s);
+      gl.shaderSource(s, S.inSeason(text, winter)); gl.compileShader(s); gl.attachShader(p, s);
       return s;
     });
     gl.linkProgram(p);
@@ -212,7 +212,7 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
-  const prog = buildPrograms(gl, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -273,15 +273,15 @@ function createRenderer(gl, route, noise, art, winter, still) {
   const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
 
   const models = growTrees(winter), plate = kilometrePlate(gl);
-  // The far side's trees grow in the woods on ours too, by another name.
-  const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
+  // Pine and birch share one mesh on both banks. Spruce have a separate one up close.
+  const FOREST = Object.keys(models).filter((k) => /^(pine|birch)/.test(k));
   const crossing = crossings(noise);
   let section, track;
   const kinds = [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)];
   kinds.sort((a, b) => b.startsWith('near') - a.startsWith('near'));
   const tips = {};
   if (winter) for (const [name, model] of Object.entries(models)) {
-    if (model.tips) tips[name.startsWith('near') ? name : `near-${name}`] = model.tips;
+    if (model.tips && name.startsWith('near')) tips[name] = model.tips;
   }
   const scenery = createScenery(route, noise, winter, kinds, tips);
   // At most one cottage yard is in view. Compute one head rotation per
@@ -555,7 +555,6 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.uniform3fv(u.uProj, aim); gl.uniform2fv(u.uTip, nose); gl.uniform1f(u.uEye, above + sway); gl.uniform1f(u.uMirror, mirror ? 1 : 0);
       gl.uniform3fv(u.uSun, look.sun); gl.uniform3fv(u.uAmb, look.amb); gl.uniform3fv(u.uHaze, look.haze);
       gl.uniform3fv(u.uCard, look.card); gl.uniform3fv(u.uDir, look.dir); gl.uniform1f(u.uThick, look.thick);
-      if (u.uSnow) gl.uniform1f(u.uSnow, winter ? 1 : 0);
       if (u.uFalling) gl.uniform1f(u.uFalling, fall);
       if (u.uNoise) gl.uniform1i(u.uNoise, 0);
       if (u.uOct) gl.uniform4fv(u.uOct, octaves);
@@ -747,19 +746,23 @@ function createRenderer(gl, route, noise, art, winter, still) {
     };
 
     let light = 0, first = 0, last = 0, bottom = 0;
-    if (!scenery.view.dry) {
+    // The gap in the woods covers a whole 20 m step. Until it reaches the
+    // window even a one-pixel scissor would send the whole forest to the GPU.
+    const column = (at) => Math.round(plain(0.5 + (at + shift) / (2 * BROW * HALF_FOV)) * seen.w);
+    const { dry, wet } = scenery.view;
+    const left = dry ? 0 : column(wet[0]), right = dry ? 0 : column(wet[1]);
+    if (right > left) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.raw); gl.viewport(0, 0, seen.w, seen.h);
       // Only as much as the water can show: from the near bank up to the far shore.
       const row = (slope) => Math.round((slope * aim[1] - aim[2] + 1) / 2 * seen.h);
       const low = Math.max(0, row((2.2 - bank) / 40 - 0.03)); // where our bank breaks off (`ground`)
-      const [left, right] = scenery.view.wet.map((at) => Math.round(Math.min(1, Math.max(0, 0.5 + (at + shift) / (2 * BROW * HALF_FOV))) * seen.w));
       // Keep the linear sampler inside the part refreshed this frame. A
       // narrow gap in the woods may have old reflections on either side.
-      if (mood.night > 0.7 && right > left && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing)) {
+      if (mood.night > 0.7 && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing)) {
         light = plain((mood.night - 0.7) / 0.3);
         first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }
-      gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, Math.max(1, right - left), Math.max(1, row(0.004) - low));
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, right - left, Math.max(1, row(0.004) - low));
       wipe(); wood(true); houses(true); backdrop(true); standing(true);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, seen.fbo); // still no more than the scissors let through
@@ -869,7 +872,10 @@ function createRenderer(gl, route, noise, art, winter, still) {
   // the northern lights. One look at a time, each gone before the next comes.
   function cast(shift, clock, mood, fall, aurora) {
     const look = mood.night >= 0.5 ? 'night' : mood.gold >= 0.5 ? 'gold' : 'day';
-    const much = Math.max(0, mood[look] * 2 - 1) * (1 - 0.8 * fall);
+    // Fade with the aurora on the landscape. In heavy snowfall this
+    // also lets the compositor skip the cabin's faint green overlays.
+    const transmission = look === 'night' ? 1 - fall : 1 - 0.8 * fall;
+    const much = Math.max(0, mood[look] * 2 - 1) * transmission;
     if (look === 'night') {
       const slow = (phase) => 0.5 + 0.3 * Math.sin(clock * 0.31 + phase) + 0.2 * Math.sin(clock * 0.83 + phase * 2.3);
       return { look, sides: [slow(0), slow(1.9)].map((v) => much * aurora * (0.005 + 0.035 * v)) };

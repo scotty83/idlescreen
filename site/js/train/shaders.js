@@ -8,6 +8,13 @@
 import { HALF_SPAN } from './crossings.js';
 import { ARM, BREEZE, GATE, MAX_FLOCK } from './scenery.js';
 
+// The ground's season is fixed when the ride starts. Let the driver fold
+// away the other season's shading. Falling snow still varies along the line.
+const SEASON = 'uniform float uSnow;';
+export function inSeason(source, winter) {
+  return source.replace(SEASON, `const float uSnow = ${winter ? '1.0' : '0.0'};`);
+}
+
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
@@ -18,7 +25,7 @@ uniform float uEye;
 uniform float uMirror; // 1 while drawing what the water reflects
 uniform vec3 uSun, uAmb, uHaze, uCard, uDir;
 uniform float uThick;
-uniform float uSnow; // 1 with winter on the ground
+${SEASON} // 1 with winter on the ground
 `;
 
 const PLACE = `
@@ -1389,6 +1396,7 @@ void main() {
   }
   vec3 c = sum / all;
   if (uPane.z > 0.0 && (abs(offset.x) > 0.5 - 2.0 / 47.0 || pane.y < 2.0 / 22.0)) c = melt(c, uv, pane);
+  if (uMood.x == 0.0 && uMood.y == 0.0) { o = vec4(c, 1.0); return; }
   // Settled like a photograph: deeper darks, and at golden hour the air itself
   // lit from the low sun on the left, fading to cool on the far side.
   float x = (vN.x - uTip.x * vN.y) / uProj.x, s = (vN.y - uTip.y * vN.x + uProj.z) / uProj.y;

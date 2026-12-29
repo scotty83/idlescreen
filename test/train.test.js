@@ -730,6 +730,19 @@ describe('the 3D trees', () => {
     }
   });
 
+  it('keeps every spruce tip across the water, with the extra bend only on the near bank', () => {
+    for (const { set } of all) for (let i = 1; i <= 5; i++) {
+      const far = set[`spruce${i}`], near = set[`near-spruce${i}`];
+      const ends = (model) => [...new Set(model.index)]
+        .map((v) => v * TREE_FLOATS)
+        .filter((at) => model.at[at + 11] === Math.fround(0.40))
+        .map((at) => model.at.slice(at, at + 3).join());
+      expect(ends(near).length).toBeGreaterThan(200);
+      expect(ends(far)).toEqual(ends(near));
+      expect(far.index.length).toBeLessThan(near.index.length * 0.55);
+    }
+  });
+
   it('anchors spruce trunks and crowns and releases snow from flexible branch tips', () => {
     for (const { set } of all) for (const name of ['nearspruce', 'near-mid1', 'spruce1']) {
       const { at, tips } = set[name], ends = new Set();

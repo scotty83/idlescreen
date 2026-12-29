@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SKY, LAND, TREES } from '../site/js/train/shaders.js';
+import * as shaders from '../site/js/train/shaders.js';
 import { buildNoise, SIZE } from '../site/js/train/noise.js';
 
 const chrome = process.env.CHROME_BIN || [
@@ -16,7 +16,7 @@ const chrome = process.env.CHROME_BIN || [
 
 // Runs in an isolated page. Read cloud and rain opacity, first on the sky and
 // then on two planes behind the bank, using the terrain's camera and weather.
-function compare(sky, land, size, noise, trees) {
+function compare(seasons, size, noise) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -42,6 +42,14 @@ function compare(sky, land, size, noise, trees) {
     return p;
   }
 
+  // Link the unmodified production programs too. The projections below
+  // replace part of the terrain shader to isolate cloud and rain opacity.
+  for (const season of seasons) for (const [name, { vert, frag }] of Object.entries(season)) {
+    const p = program(vert, frag);
+    if (gl.getUniformLocation(p, 'uSnow') !== null) throw Error(name + ' still needs uSnow');
+    gl.deleteProgram(p);
+  }
+  const { SKY: sky, LAND: land } = seasons[0], { TREES: trees } = seasons[1];
   const background = program(sky.vert, sky.frag.replace(/o = [^;]+;\s*}$/, 'o = vec4(bank, rain, 0.0, 1.0); }'));
   const terrain = program(land.vert.split('void main()')[0] + `
     uniform float depth;
@@ -115,7 +123,10 @@ function measure() {
   const dir = mkdtempSync(join(tmpdir(), 'train-webgl-'));
   try {
     const file = join(dir, 'check.html');
-    const args = JSON.stringify([SKY, LAND, SIZE, Buffer.from(buildNoise().buffer).toString('base64'), TREES]);
+    const seasons = [false, true].map(winter => Object.fromEntries(Object.entries(shaders)
+      .filter(([name, s]) => s.vert && (winter || name !== 'FLAKES'))
+      .map(([name, s]) => [name, { vert: shaders.inSeason(s.vert, winter), frag: shaders.inSeason(s.frag, winter) }])));
+    const args = JSON.stringify([seasons, SIZE, Buffer.from(buildNoise().buffer).toString('base64')]);
     writeFileSync(file, `<!doctype html><body><script>
       try { document.body.textContent = JSON.stringify((${compare})(...${args})); }
       catch (e) { document.body.textContent = e.message; }

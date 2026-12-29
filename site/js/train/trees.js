@@ -60,7 +60,7 @@ const facing = (r) => { // two half-edges of a sheet turned any way, but more up
 };
 
 // Spruce: whorls of boughs, each a ridge with its twigs hanging either side.
-function spruce(seed, { whorls, boughs, wide, broad = 0.50 }) {
+function spruce(seed, { whorls, boughs, wide, broad = 0.50, distant = false }) {
   const r = rng(seed), m = mesh(), tips = [];
   m.limb([[[0, -0.03, 0], 0.017], [[0, 0.5, 0], 0.010], [[0, 0.99, 0], 0.002]], CELL.bark, 5, 0);
   for (let i = 0; i < whorls; i++) {
@@ -77,6 +77,9 @@ function spruce(seed, { whorls, boughs, wide, broad = 0.50 }) {
       if (i === Math.floor(whorls * 0.43)) tips.push(ridge[2]);
       let before = null;
       ridge.forEach((p, j) => {
+        // Across the fjord, join the foot of each bough straight to its tip.
+        // Keep the ridge and both skirts, and the full bend on our own bank.
+        if (distant && j === 1) return;
         const q = [0, 0.55, 1][j];
         const deep = 0.36 + 0.64 * q, row = [-1, 0, 1].map((s) => {
           const e = s === 0 ? p : add(add(p, side, s * half * 0.72), [0, -1, 0], half * hang);
@@ -470,7 +473,6 @@ const NEAR_BARE = { ...NEAR, bare: true, sheets: 1, size: 0.046, forks: 3 };
 const FAR = { ...BIRCH, forks: 2, limbs: 9, size: 0.056, sheets: 2, thick: 0.013, trim: 0.002 };
 const BUSH = { bark: CELL.bark, leaf: CELL.broad, spread: 1.5, clear: 0.03, forks: 1, limbs: 6, size: 0.17, sheets: 3, stems: 4, thick: 0.014, dim: 0.72 };
 const SCRUB = { ...BUSH, leaf: CELL.birch, forks: 1, limbs: 4, stems: 6, spread: 1.5, size: 0.115, sheets: 3, trim: 0.004, dim: 0.86, uneven: 0.6 };
-const CONIFER = { whorls: 15, boughs: 7 };
 
 // Darker toward the foot, where it stands in its own shade: a shadow that costs nothing.
 const rooted = (model) => {
@@ -485,8 +487,11 @@ export function growTrees(winter = false) {
     nearcut1: cutting(RIDGES.nearcut1, 52), nearcut2: cutting(RIDGES.nearcut2, 85), nearcut3: cutting(RIDGES.nearcut3, 90),
     nearmarker: marker(),
     nearwall: trackside('wall'), nearfence: trackside('fence'), nearpost: trackside('post'), nearmailbox: trackside('mailbox', winter),
-    spruce1: spruce(1, { ...CONIFER, wide: 0.205 }), spruce2: spruce(2, { ...CONIFER, wide: 0.29 }), spruce3: spruce(3, { ...CONIFER, wide: 0.25, boughs: 6 }),
-    spruce4: spruce(4, { ...CONIFER, wide: 0.27 }), spruce5: spruce(5, { ...CONIFER, wide: 0.23 }),
+    ...Object.fromEntries([0.205, 0.29, 0.25, 0.27, 0.23].flatMap((wide, i) => {
+      const shape = { whorls: 15, wide, boughs: i === 2 ? 6 : 7 };
+      const name = `spruce${i + 1}`;
+      return [[name, spruce(i + 1, { ...shape, distant: true })], [`near-${name}`, spruce(i + 1, shape)]];
+    })),
     pine1: pine(11, { cushions: 13, sheets: 5 }), pine2: pine(12, { cushions: 16, sheets: 5 }), pine3: pine(13, { cushions: 14, sheets: 5 }),
     birch1: leafy(21, far), birch2: leafy(22, far), birch3: leafy(23, far), birch4: leafy(24, far),
     near1: leafy(41, near), near2: leafy(42, { ...near, stems: 2, limbs: 9 }), near3: leafy(43, { ...near, spread: 0.6 }), near4: leafy(44, { ...near, clear: 0.42 }),

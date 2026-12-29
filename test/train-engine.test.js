@@ -13,6 +13,7 @@ function fakeGl(canvas) {
   const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [] };
   const special = {
+    shaderSource: vi.fn(),
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
     getParameter: () => 'Fake GPU', getProgramParameter: (p, k) => (k === 'ACTIVE_UNIFORMS' ? uniforms.length : true),
     getActiveUniform: (p, i) => ({ name: uniforms[i] }), getUniformLocation: (p, name) => name,
@@ -267,6 +268,18 @@ describe('a train view', () => {
     view.stop();
   });
 
+  it('compiles the ground season into the shaders and leaves snowfall adjustable', async () => {
+    for (const winter of [false, true]) {
+      const view = await engine.createTrain(host(), { route: 'norway', winter });
+      const sources = contexts.at(-1).shaderSource.mock.calls.map(([, source]) => source);
+      const seasonal = sources.filter(s => s.includes('uSnow'));
+      expect(seasonal.length).toBeGreaterThan(0);
+      expect(seasonal.every(s => s.includes(`const float uSnow = ${winter ? '1.0' : '0.0'};`))).toBe(true);
+      expect(sources.some(s => s.includes('uniform float uFalling'))).toBe(true);
+      view.stop();
+    }
+  });
+
   it('varies cloud cover between fjords and lowers the ceiling in snowfall', async () => {
     const sky = async (from, winter = false) => {
       const view = await engine.createTrain(host(), { route: 'norway', from, winter, tour: 0 });
@@ -350,6 +363,36 @@ describe('a train view', () => {
       ['bridge', 1, true, false], ['falls', 1, false, true],
       ['falls', 0, false, true], ['bridge', 0, true, true],
     ]);
+    view.stop();
+  });
+
+  it('starts the reflection as the gap in the snowy woods enters the window', async () => {
+    // Both positions use the same scenery buffers. The gap first reaches
+    // the right edge about 11 m into the step.
+    const view = await engine.createTrain(host(), { route: 'norway', from: 113430, light: 'night', winter: true });
+    const gl = contexts[0];
+    gl.scissor = vi.fn();
+    beat(1000);
+    expect(gl.scissor).not.toHaveBeenCalled();
+    beat(1100);
+    beat(1200);
+    expect(gl.scissor).toHaveBeenCalledOnce();
+    expect(gl.scissor.mock.calls[0][2]).toBeGreaterThan(0);
+    view.stop();
+  });
+
+  it('stops reflecting as the last gap leaves the left edge, before the scenery rebuild', async () => {
+    const view = await engine.createTrain(host(), { route: 'norway', from: 116158.6, light: 'night', winter: true });
+    const gl = contexts[0];
+    gl.scissor = vi.fn();
+    beat(1000);
+    expect(gl.scissor).toHaveBeenCalledOnce();
+    expect(gl.scissor.mock.calls[0][0]).toBe(0);
+    gl.scissor.mockClear();
+    beat(1100);
+    beat(1200);
+    expect(gl.scissor).not.toHaveBeenCalled();
+    expect(gl.values.uLights[0]).toBe(0);
     view.stop();
   });
 
@@ -1046,6 +1089,19 @@ describe('the cabin', () => {
     expect(sides).toHaveLength(6);
     for (const part of sides) expect(Number(part.style.opacity)).toBeGreaterThan(0.18);
     view.stop();
+  });
+
+  it('hides the aurora cast in heavy snow and keeps it on a clear winter night', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(63 / 600);
+    for (const [from, fall] of [[113485, 1], [35865, 0]]) {
+      const view = await engine.createTrain(host(), { route: 'norway', from, winter: true, light: 'night' });
+      beat(1000);
+      expect(contexts.at(-1).values.uPane[2]).toBe(fall);
+      const cast = [...view.el.querySelectorAll('.trainwin__cabin--cast')];
+      expect(cast.length).toBeGreaterThan(0);
+      expect(cast.some(c => c.style.visibility === 'visible')).toBe(fall === 0);
+      view.stop();
+    }
   });
 
   it('lies in moonlight that a passing tree crosses, and only by night', async () => {
