@@ -14,6 +14,7 @@ import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, KEEPS, landHeight } from './scenery.js';
+import { WILD_FLOATS, buildWildlife, flight, headAngle } from './wildlife.js';
 import { RAIL_FLOATS, buildRailway, stationSigns } from './railway.js';
 import { SPEED, FARTHEST, ride, travel } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
@@ -227,7 +228,7 @@ function landscape(route, winter) {
   if (cached?.route === route && cached.winter === winter) return cached;
   const grid = (dimensions) => landGrid(...dimensions, LAND_FROM, LAND_TO);
   cached = {
-    route, winter, levels: mips(buildNoise()), models: growTrees(winter), railway: buildRailway(winter),
+    route, winter, levels: mips(buildNoise()), models: growTrees(winter), railway: buildRailway(winter), wildlife: buildWildlife(winter),
     homes: raiseHomes(winter ? `${route}-winter` : route), fleet: raiseBoats(),
     land: grid(LAND_GRID), mirror: grid(MIRROR_GRID),
   };
@@ -237,7 +238,7 @@ function landscape(route, winter) {
 function createRenderer(gl, route, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
   const source = landscape(route, winter), noise = source.levels[0];
-  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, source.levels),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -307,6 +308,15 @@ function createRenderer(gl, route, art, winter, still) {
     });
   });
   const railway = uploadRailway(source.railway.at);
+  const wildRuns = source.wildlife.runs;
+  const wildlife = vao(() => {
+    buffer(source.wildlife.at);
+    buffer(source.wildlife.index, gl.ELEMENT_ARRAY_BUFFER);
+    [[4, 0], [3, 4], [3, 7]].forEach(([size, offset], i) => {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, size, gl.FLOAT, false, WILD_FLOATS * 4, offset * 4);
+    });
+  });
   const models = source.models, plate = kilometrePlate(gl);
   // Pine and birch share one mesh on both banks. Spruce have a separate one up close.
   const FOREST = Object.keys(models).filter((k) => /^(pine|birch)/.test(k));
@@ -521,7 +531,9 @@ function createRenderer(gl, route, art, winter, still) {
     if (veil) for (let i = 0; i < 3; i++) look.sun[i] *= 1 - 0.25 * veil * mood.night;
     if (winter) look.water = look.water.map((v) => v * 0.8);
     const span = crossing(x), streak = !still && mood.night > 0 ? meteor(x) : null;
-    const fresh = scenery.update(x);
+    const plain = (v) => Math.min(1, Math.max(0, v));
+    const flying = plain((0.5 - mood.night) * 4) * plain((0.7 - fall) * 4);
+    const fresh = scenery.update(x, flying > 0.5);
     const cell = Math.floor(x / ARM);
     if (section !== cell) { section = cell; track = passage(cell); }
     const { roof, cut } = track;
@@ -558,13 +570,12 @@ function createRenderer(gl, route, art, winter, still) {
       upload(falls.buf, v.falls, v.fallCorners * FALL_FLOATS);
       if (v.woodCorners) upload(woods.buf, v.woods, v.woods.length);
     }
-    const plain = (v) => Math.min(1, Math.max(0, v));
     // Long stretches of clear sky between banks of cloud. A snow shower
     // brings the ceiling down, even where the summits usually catch it.
     const cloud = Math.max(fall, plain(0.88 + 3.2 * sampleNoise(noise, x / 96000, 0.36)));
     const ceiling = (1 - fall) * plain(3.45 * (sampleNoise(noise, x / 96000, 0.82) - 0.12));
     const shower = winter ? 0 : cloud * (1 - ceiling) * (1 - mood.night) * plain(5 * (sampleNoise(noise, x / 96000, 0.63) - 0.09));
-    scenery.move(x, clock, plain((0.5 - mood.night) * 4) * plain((0.7 - fall) * 4), boatOrigin);
+    scenery.move(x, clock, flying, boatOrigin);
     upload(movers.buf, scenery.view.movers, scenery.view.moverCount * CARD_FLOATS);
     armsNear(x).forEach((a, i) => arms.set([a.x - x, a.wide, a.long, a.turn], i * 4));
     // Our own bank climbs with the train, but not quite as far, so that it falls
@@ -692,6 +703,30 @@ function createRenderer(gl, route, art, winter, still) {
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
+    const animals = (mirror) => {
+      let u;
+      for (const a of scenery.view.wildlife) {
+        const grazing = a.own;
+        const bird = a.name === 'eagle', seal = a.name === 'seal';
+        // Grazers are on our bank. The eagle's reflection falls below
+        // the visible water even at the far edge of its orbit.
+        if (mirror && (grazing || bird)) continue;
+        const pose = bird ? flight(a, clock) : a;
+        if (Math.abs(pose.x - x) > pose.d * HALF_FOV * 1.10 + 9) continue;
+        if (!u) {
+          u = use(prog.wildlife, mirror);
+          gl.bindVertexArray(wildlife);
+        }
+        const angle = bird ? pose.angle : seal || grazing ? headAngle(a, clock) : 0;
+        gl.uniform1f(u.uEye, (grazing ? bank : above) + sway);
+        gl.uniform4f(u.uAnimal, pose.x - x, pose.y, pose.d, a.size);
+        gl.uniform4f(u.uPose, pose.cos, pose.sin, pose.bank ?? 0, a.lean ?? 0);
+        gl.uniform4f(u.uJoint, seal ? 0.46 : 0.43, seal ? 0.28 : 1, Math.cos(angle), Math.sin(angle));
+        if (grazing) gl.uniform2f(u.uSkull, Math.cos(-0.56 * angle), Math.sin(-0.56 * angle));
+        const { first, count } = wildRuns[a.name];
+        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, first * 2);
+      }
+    };
     const houses = (mirror) => {
       if (!scenery.view.homes.length && !scenery.view.boats.length && !scenery.view.islands.length) return;
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
@@ -810,7 +845,7 @@ function createRenderer(gl, route, art, winter, still) {
         first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, right - left, Math.max(1, row(0.004) - low));
-      wipe(); wood(true); houses(true); backdrop(true); standing(true);
+      wipe(); wood(true); animals(true); houses(true); backdrop(true); standing(true);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, seen.fbo); // still no more than the scissors let through
       gl.blitFramebuffer(0, 0, seen.w, seen.h, 0, 0, seen.w, seen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -856,6 +891,7 @@ function createRenderer(gl, route, art, winter, still) {
       drawRun(strips, scenery.view.stripCount, S.STRIP_CORNERS);
     }
     wood(false);
+    animals(false);
     houses(false);
     if (scenery.view.woodCorners) {
       const u = use(prog.woods, false);

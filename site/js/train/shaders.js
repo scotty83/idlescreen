@@ -589,6 +589,64 @@ vec3 footpath(vec3 c, vec2 p, float fine, float broad) {
   return c * mix(vec3(1.0), mix(vec3(1.0), packedSnow, floor_) + (0.085 + 0.12 * broad) * mound - shade * hollow, start);
 }`;
 
+// Solid wildlife and the seals' rock share a small vertex-lit pass.
+// Pose the head around its shoulder, or the wings about the spine.
+export const WILDLIFE = {
+  vert: `${HEAD}${PLACE}${AIR}
+layout(location=0) in vec4 aBody;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aCoat;
+uniform vec4 uAnimal; // xyz, size
+uniform vec4 uPose; // facing cosine and sine, bank, ground slope
+uniform vec4 uJoint; // pivot xy, cosine and sine
+uniform vec2 uSkull;
+out vec3 vColor;
+out float vHeight;
+mat2 turn(vec2 t) { return mat2(t, -t.y, t.x); }
+void main() {
+  vec3 p = aBody.xyz, n = aNormal;
+  if (aBody.w == 3.0) {
+    vec2 pivot = vec2(0.94, 0.47);
+    p.xy = pivot + turn(uSkull) * (p.xy - pivot);
+    n.xy = turn(uSkull) * n.xy;
+  }
+  if (aBody.w == 1.0 || aBody.w == 3.0) {
+    mat2 neck = turn(uJoint.zw);
+    p.xy = uJoint.xy + neck * (p.xy - uJoint.xy);
+    n.xy = neck * n.xy;
+  }
+  if (abs(aBody.w) == 2.0 || uPose.z != 0.0) {
+    mat2 roll = turn(vec2(cos(uPose.z), sin(uPose.z)));
+    if (abs(aBody.w) == 2.0) roll *= turn(vec2(uJoint.z, -sign(aBody.w) * uJoint.w));
+    p.yz = roll * p.yz;
+    n.yz = roll * n.yz;
+  }
+  p.y += p.x * uPose.w;
+  p.xz = turn(uPose.xy) * p.xz;
+  n.xz = turn(uPose.xy) * n.xz;
+  p = uAnimal.xyz + p * uAnimal.w;
+  float sun = smoothstep(-0.35, 1.0, dot(vec3(n.xy, -n.z), uDir));
+  vec3 light = uAmb * (0.77 + 0.22 * n.y) + uSun * (0.12 + 0.77 * sun);
+  // Feather strips are two-sided. Shade the underside softly across
+  // the turn so the wings don't flash as they pass edge-on.
+  if (abs(aBody.w) == 2.0 || aBody.w == 4.0) {
+    float facing = dot(n, vec3(-p.x, uEye - p.y, -p.z));
+    light *= mix(0.76, 1.0, smoothstep(-6.0, 6.0, facing));
+  }
+  vColor = air(aCoat * light, p.z, p.y);
+  vHeight = p.y;
+  gl_Position = place(p.x, p.y, p.z);
+}`,
+  frag: `${HEAD}
+in vec3 vColor;
+in float vHeight;
+out vec4 o;
+void main() {
+  if (uMirror > 0.5 && vHeight < 0.0) discard;
+  o = vec4(vColor, 1.0);
+}`,
+};
+
 // One opaque batch per station or stretch of lineside equipment. Use the
 // local metre grid for weathering so it stays fixed as the train passes.
 export const RAILWAY = {

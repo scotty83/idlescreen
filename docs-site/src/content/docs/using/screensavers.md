@@ -67,6 +67,10 @@ Look for red cabins, long net sheds and ochre warehouses along the timber
 quays. Fishing boats bob at their moorings. As dusk falls, the buildings
 light up at different times. Windows and quay lamps reflect in the water.
 
+In clear daylight, sea eagles sometimes circle over the fjords. Pairs of
+seals rest on low rocks near the shore. In some forest clearings, small
+groups of reindeer graze and occasionally lift their heads.
+
 In winter, a gust sometimes blows snow off a spruce branch.
 
 Stone walls and wooden fences line the tracks. Look for a mailbox

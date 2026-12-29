@@ -281,6 +281,56 @@ function floorHeight(noise, x, d) {
   return first ? a + (b - a) * u + (f - a) * v : a + (f - a) * (1 - u) + (b - a) * (1 - v);
 }
 
+// A natural clearing halfway between two possible cottage yards. Leave
+// a sightline through the trees only where a herd actually grazes.
+function clearing(i) {
+  const x = i * YARD + 135;
+  return chance(i, 0xd33)() < 0.46 && wooded(x, 76) > 0.98 && !nearRailway(x, 38);
+}
+
+// Keep whole encounters in the buffer from before the first glimpse
+// until after the last, including the eagle's entire 29 m orbit.
+export function wildlifeAt(noise, centre) {
+  const animals = [];
+  const yard = Math.floor(centre / YARD), mid = yard * YARD + 135;
+  if (Math.abs(mid - centre) < 78 && clearing(yard)) {
+    const r = chance(yard, 0xd34), n = 2 + Math.floor(3 * r());
+    for (let i = 0; i < n; i++) {
+      const x = mid + (i - (n - 1) / 2) * 4.8 + r() * 1.8 - 0.9;
+      const d = 61 + r() * 9, turn = (r() < 0.5 ? Math.PI : 0) + (r() - 0.5) * 0.86;
+      const cos = Math.cos(turn), sin = Math.sin(turn);
+      const ground = t => floorHeight(noise, x + t * cos, d + t * sin);
+      animals.push({ name: i ? 'hind' : 'stag', own: true, x, d, y: ground(0), cos, sin, lean: ground(0.5) - ground(-0.5),
+        size: i ? 0.78 + r() * 0.19 : 1.08, phase: 6.28 * r() });
+    }
+  }
+  const cell = Math.floor(centre / 900), shore = chance(cell, 0x5ea1);
+  const x = cell * 900 + 180 + 540 * shore();
+  // Inside the nearest shipping lane, well clear of the rising bank
+  // and low enough for the rocks to show above the sill.
+  const up = Math.abs(x - centre) < 97 && shore() < 0.55 ? lift(x) : Infinity;
+  if (up < 8 &&
+      !woodsNear(x).some(m => Math.abs(x - m.x) < m.half + 155) && !nearRailway(x, 48)) {
+    // As the train climbs, keep the waterline above the summer grass
+    // at 36.5 m (writeStrips), with a little margin for the moving view.
+    const eye = ROUTES.norway.eye, bank = eye + 0.4 + KEEPS * up;
+    const nearest = (eye + up) / ((bank - 4.4) / 36.5 - 0.015);
+    const d = Math.max(nearest, 87 + shore() * 18), way = shore() < 0.5 ? -1 : 1;
+    animals.push({ name: 'shelf', x, y: 0, d, size: 1, cos: way, sin: 0 });
+    for (const side of [-1, 1]) {
+      const turn = (side * way > 0 ? 0 : Math.PI) + shore() * 0.55 - 0.275;
+      animals.push({ name: 'seal', x: x + side * 1.27, y: 0.78, d: d + side * 0.29 - 0.34,
+        size: side < 0 ? 1 : 0.76 + shore() * 0.16, cos: Math.cos(turn), sin: Math.sin(turn), phase: 6.28 * shore() });
+    }
+  }
+  const i = Math.floor(centre / ARM), a = arm(i), bird = chance(i, 0xea61);
+  if (!a.none && Math.abs(centre - a.x) < 155 && bird() < 0.64) {
+    animals.push({ name: 'eagle', x: a.x, y: ROUTES.norway.eye + a.rise + 9 + bird() * 4,
+      d: 94 + bird() * 12, size: 1, way: bird() < 0.5 ? -1 : 1, phase: 6.28 * bird() });
+  }
+  return animals;
+}
+
 // The three that shape the shore here, kept from one question to the next:
 // following a stream downhill asks thousands of times about the same ones.
 let about = null, trio = null;
@@ -633,6 +683,7 @@ function lanes(noise, sprites, winter) {
     // then a cabin in one.
     { len: 30, reach: WOOD_TO, own: true, fill(x0, r, put, i) {
       if (wooded(x0 + 15, WOOD_FROM) <= 0) return;
+      const glade = mod(i, 9) === 4 && clearing(Math.floor(i / 9));
       const home = i % 9 === 0 && cabinAt(i / 9);
       if (home) {
         put(home.name, home.x, home.d, woodHeight(noise, home.x, home.d) + 0.05, 1, 1, true, home.turn);
@@ -659,7 +710,7 @@ function lanes(noise, sprites, winter) {
         const x = x0 + r() * 30, d = 43 + r() * 70, y = woodHeight(noise, x, d), birch = r() < 0.16;
         const stand = grove(noise, x, d);
         if (y < 1.2 || r() < Math.max(0.28, 0.22 - stand * 2.2)) continue;
-        if (yard(x, d)) continue;
+        if (yard(x, d) || (glade && d < 76 && Math.abs(x - x0 - 15) < 12)) continue;
         const kind = birch ? pick(r, ['birch1', 'birch2', 'birch3', 'birch4']) : pick(r, SPRUCE);
         const h = (birch ? 8 : 9) + r() * 9;
         if (cabin && against([cabin.name, cabin.x, cabin.d, 0, 1], kind, x, d, h)) continue;
@@ -673,6 +724,7 @@ function lanes(noise, sprites, winter) {
       // at the ground first. Leave the doorway and grazing strip clear in both seasons.
       // What lies there leans as the ground does from one end of it to the other.
       const strew = (name, x, d, h, deep, shade, turn, shadow = false) => {
+        if (glade && d < 74 && Math.abs(x - x0 - 15) < 11 && (d > 55 || h > 1)) return;
         let y = floorHeight(noise, x, d), lean;
         if (y <= 1.2 || (cabin && Math.abs(x - cabin.x) < 13 && d > 53 && d < 82) || (h > 1.2 && yard(x, d))) return;
         if (LIES.test(name)) {
@@ -907,10 +959,11 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array(WOOD_ROWS.length * WOOD_WIDTH * WOOD_FLOATS);
   let woodsBase = null;
-  const view = { woods, woodIndices, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodIndices, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], wildlife: [], islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   const powder = [];
   view.breeze = new Float32Array(2);
   let built = null; // the 20 m step the buffers were last written for
+  let eagleAt, soaring;
 
   function contents(k, i) {
     const lane = made[k];
@@ -1107,13 +1160,28 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   }
 
   // Bring the buffers up to track position `x`. Answers true when they changed.
-  function update(x) {
+  function update(x, flying = true) {
     const step = Math.floor(x / 20);
     if (step === built) { made.ahead(x); return false; }
     built = step;
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
+    view.wildlife = wildlifeAt(noise, view.base + 10);
+    // Decide in advance, while the whole orbit is outside the glass.
+    // A change in light or snowfall mustn't make a bird blink in or out.
+    const eagle = view.wildlife.find(a => a.name === 'eagle');
+    if (eagle?.x !== eagleAt) {
+      eagleAt = eagle?.x;
+      soaring = flying;
+    }
+    if (eagle && !soaring) view.wildlife = view.wildlife.filter(a => a !== eagle);
     const seen = [], homes = [];
+    for (const a of view.wildlife) {
+      if (!a.own) continue;
+      seen.push({ x: a.x, d: a.d, y: a.y, wide: 3 * a.size, h: 1.55 * a.size,
+        u: floorHeight(noise, a.x + 1, a.d) - a.y, v: floorHeight(noise, a.x, a.d + 1) - a.y,
+        w: 0, th: 0, shade: 1, kind: 7, hue: 0 });
+    }
     view.islands.length = 0;
     // One near island per 760 m cell. At this distance only two cells
     // can meet the window, even counting the submerged part of the rock.
