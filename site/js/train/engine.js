@@ -815,7 +815,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
     gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall) * (1 - cover), mood.night);
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
     // The window moves with the cabin over the stationary canvas.
-    gl.uniform4f(u.uPane, across * pane[0], -down * pane[1], fall, frac(clock / 72));
+    gl.uniform4f(u.uPane, across * pane[0], -down * pane[1], fall, frac(clock / 1152));
     gl.uniform4f(u.uSmear, smear, smear / 15, 1 / width, above + sway);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Snow last: it brings its own smear, and must not take that of the hill behind.

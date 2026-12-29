@@ -11,7 +11,7 @@ import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
 import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
-import { growTrees, TREE_FLOATS } from '../site/js/train/trees.js';
+import { growTrees, RIDGES, TREE_FLOATS } from '../site/js/train/trees.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
 import { HOUSES } from '../site/js/train/houses.js';
@@ -702,6 +702,13 @@ describe('the 3D trees', () => {
     expect(growTrees().near1.at).toEqual(all[0].set.near1.at);
   });
 
+  it('keeps the rock crests ordered along the moon rays, even at the narrow ends', () => {
+    for (const ridge of Object.values(RIDGES)) {
+      const skyline = ridge.map(([x, , z]) => x - 0.31 * z); // SKYLINES in engine.js
+      for (let i = 1; i < skyline.length; i++) expect(skyline[i]).toBeGreaterThan(skyline[i - 1]);
+    }
+  });
+
   it('keeps the cuttings before broad fjords, with clear approaches to the bridges', () => {
     const seen = new Set();
     for (const { route, winter, set } of all) {
@@ -1133,6 +1140,36 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  it('keeps the lighthouse cottage on its terrace and in scale with the village behind it', () => {
+    for (const set of ['norway', 'norway-winter']) {
+      const { at, islands: { beacon: { first, count } } } = raiseHomes(set);
+      const foundation = [], rim = [];
+      let roof = 0;
+      for (let i = first; i < first + count; i++) {
+        const [x, y, z, , , , u] = at.subarray(i * HOME_FLOATS);
+        if (u === -2 && y === 2) rim.push([x, z]);
+        if (u < 0) continue;
+        roof = Math.max(roof, y);
+        if (y <= 2) foundation.push([x, z]);
+      }
+      // Compare the extent of the two footprints in every direction around the rock.
+      expect(foundation.length).toBeGreaterThan(0);
+      for (let i = 0; i < 32; i++) {
+        const angle = i * Math.PI / 16;
+        const reach = (points) => Math.max(...points.map(([x, z]) => x * Math.cos(angle) + z * Math.sin(angle)));
+        expect(reach(foundation)).toBeLessThan(reach(rim));
+      }
+      // Compare projected metres, since the buildings have different numbers of floors.
+      const scale = (roof - 1.97) / HOUSES[set].models.whitehouse.top;
+      const s = createScenery('norway', noise, set.endsWith('-winter'));
+      s.update(327651);
+      const beacon = s.view.islands.find(h => h.name === 'beacon');
+      const village = s.view.homes.filter(h => !h.own && h.d > beacon.d);
+      expect(village.length).toBeGreaterThan(0);
+      for (const h of village) expect(scale * beacon.size / beacon.d).toBeGreaterThan(h.size / h.d);
+    }
+  });
+
   it('holds the shallows under the same rock across scenery updates and clears them offshore', () => {
     for (const winter of [false, true]) {
       const s = createScenery('norway', noise, winter);
@@ -1140,13 +1177,16 @@ describe('the islands', () => {
         s.update(x);
         const { base, shoals, islands } = s.view;
         const [dx, d, radius, turn] = shoals;
-        expect(Math.abs(base + dx - x)).toBeLessThan(1);
         expect(radius).toBeGreaterThan(0);
         if (x !== 6896) {
-          expect(base + dx).toBeCloseTo(islands[0].x);
-          expect(d).toBeCloseTo(islands[0].d);
-          expect(turn).toBeCloseTo(islands[0].sin);
-        } else expect(turn).toBe(0);
+          const rock = islands[0], offset = x === 33549 ? 2.5 * rock.size * rock.way : 0;
+          expect(base + dx).toBeCloseTo(rock.x + offset * rock.cos);
+          expect(d).toBeCloseTo(rock.d + offset * rock.sin);
+          expect(turn).toBeCloseTo(rock.sin);
+        } else {
+          expect(Math.abs(base + dx - x)).toBeLessThan(1);
+          expect(turn).toBe(0);
+        }
         s.update(x + 60);
         expect(s.view.base + s.view.shoals[0]).toBeCloseTo(base + dx);
         expect([...s.view.shoals.slice(1, 4)]).toEqual([d, radius, turn]);

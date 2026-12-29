@@ -4,6 +4,10 @@ import { dressCottage } from './cottages.js';
 import { BOATS } from './boats.js';
 
 export const HOME_FLOATS = 8; // position (out from the window is +z), normal, place on the sheet
+// Centre of the extended skerry along its local x axis, also used by the shallows.
+export const BEACON_OFFSET = 2.5;
+// Glass between the gallery and the cap, in metres above the water.
+export const LANTERN = { bottom: 15, top: 16.5 };
 // Local to the cabin island, alongside the outer edge of the landing.
 export const MOORING = { x: 4.5, z: -14.2, size: 0.86 };
 
@@ -159,11 +163,16 @@ function buildIslands(out, runs, winter) {
   for (const name of ['cabin', 'beacon']) {
     const first = out.length / HOME_FLOATS, cabin = name === 'cabin';
     let ring = Array(32).fill([0, 2, 0]);
-    for (const [width, depth, height, rough] of [[cabin ? 14 : 11, 5, 2, 0], [cabin ? 17 : 13, 7, 1.55, 0.45], [cabin ? 19 : 15, 8, 0.7, 0.58], [cabin ? 21 : 17, 9, -0.7, 0.45]]) {
+    // Extend the level terrace under the keeper's house and its porch.
+    // The tower and lantern keep their original position on the rock.
+    const rings = cabin
+      ? [[14, 5, 2, 0], [17, 7, 1.55, 0.45], [19, 8, 0.7, 0.58], [21, 9, -0.7, 0.45]]
+      : [[14.5, 7.25, 2, 0], [16, 8.25, 1.55, 0.33], [17.5, 9.25, 0.7, 0.45], [19, 10, -0.7, 0.40]];
+    for (const [width, depth, height, rough] of rings) {
       const next = ring.map((_, i) => {
         const t = i * Math.PI / 16, c = Math.cos(t), s = Math.sin(t);
         const radius = (1 + rough * (0.12 * Math.sin(5 * t) + 0.08 * Math.sin(11 * t))) / (c ** 4 + s ** 4) ** 0.25;
-        return [width * c * radius, height + rough * Math.cos(9 * t + depth), depth * s * radius];
+        return [(cabin ? 0 : BEACON_OFFSET) + width * c * radius, height + rough * Math.cos(9 * t + depth), depth * s * radius];
       });
       join(ring, next);
       ring = next;
@@ -175,12 +184,12 @@ function buildIslands(out, runs, winter) {
       bare = out.length / HOME_FLOATS - first;
       landing();
     } else {
-      building('whitehouse', 4.4, 0.8, 0.71, 0.20);
+      building('whitehouse', 6.85, 0.32, 1.17, 0.09);
       // Finial, conical cap, lantern, gallery, tapered striped tower and plinth.
-      let top = Array(16).fill([-4.4, 15.9, -0.5]);
-      for (const [y, radius, paint] of [[15, 0.13, 3], [13.9, 1.73, 2], [13.7, 1.38, 3],
-        [12.2, 1.38, 4], [12.1, 1.96, 3], [11.7, 1.96, 2], [11.5, 1.38, 3],
-        [9, 1.61, 1], [6.9, 1.8, 2], [2.6, 2.2, 1], [2.6, 2.45, 3], [1.9, 2.45, 3]]) {
+      let top = Array(16).fill([-4.4, 18.7, -0.5]);
+      for (const [y, radius, paint] of [[17.8, 0.13, 3], [16.7, 1.73, 2], [LANTERN.top, 1.38, 3],
+        [LANTERN.bottom, 1.38, 4], [14.9, 1.96, 3], [14.5, 1.96, 2], [14.3, 1.38, 3],
+        [11, 1.61, 1], [8.3, 1.8, 2], [2.6, 2.2, 1], [2.6, 2.45, 3], [1.9, 2.45, 3]]) {
         const next = top.map((_, i) => [-4.4 + radius * Math.cos(i * Math.PI / 8), y, -0.5 + radius * Math.sin(i * Math.PI / 8)]);
         join(top, next, paint);
         top = next;

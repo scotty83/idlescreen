@@ -9,7 +9,7 @@
 import { ATLAS } from './atlas.js';
 import { HOUSES } from './houses.js';
 import { BOATS } from './boats.js';
-import { BANK } from './homes.js';
+import { BANK, BEACON_OFFSET } from './homes.js';
 import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 import { CUT_HEIGHT, RIDGES } from './trees.js';
@@ -359,7 +359,8 @@ const mouth = (i) => armsAt(Math.floor((i + 0.5) * HAMLET / ARM)).some((a) => !a
 const farm = (i) => (i % 5 === 0 ? !mouth(i) : i % 5 === 1 && mouth(i - 1));
 export const settled = (i) => (lived(i) && !crowded(i)) || (farm(i) && [-4, -3, -2, -1, 1, 2, 3, 4].every((k) => !lived(i + k) || mouth(i + k)));
 
-// The islands by height, metres, to the top of whatever stands on them.
+// Reference heights of the atlas sprites in metres. For solid islands these
+// set the footprint checked by afloat(), independent of the tower height.
 const ISLES = { pines: 13.4, beacon: 15.9, cabin: 10.3, skerry: 6.7, spruces: 14.3, reef: 2.2, holm: 24.6 };
 const NEAR_ISLES = ['pines', 'beacon', 'cabin', 'skerry', 'spruces', 'reef', null, null, null];
 const FAR_ISLES = ['holm', 'beacon', 'spruces', 'pines', null];
@@ -525,7 +526,8 @@ function lanes(noise, sprites, winter) {
       if (x > x0 + 695) return;
       const name = turns(NEAR_ISLES, i, 0x91b);
       if (!name || (name === 'beacon' && armsAt(Math.floor(x / ARM)).some((a) => !a.none && Math.abs(a.x - x) <= 600))) return; // a fjord may have its own
-      const h = ISLES[name] * (0.85 + r() * 0.3);
+      // Keep the keeper's cottage close to the scale of the village behind it.
+      const h = ISLES[name] * (name === 'beacon' ? 1 + r() * 0.1 : 0.85 + r() * 0.3);
       // Leave room for the near face of a solid island beyond the shipping lane.
       const depth = name === 'cabin' || name === 'beacon' ? d + 21 : d;
       if (afloat(name, x, depth, h)) put(name, x, depth, -0.4, h, 1, false, r() < 0.5);
@@ -684,7 +686,7 @@ function lanes(noise, sprites, winter) {
       for (let k = 5; k < ridge.length - 5; k += 1 + Math.floor(4 * r())) {
         const [dx, y, z] = ridge[k], tree = r() < 0.18;
         // Roots take hold in hollows, just behind the lip.
-        if (y > Math.min(ridge[k - 1][1], ridge[k + 1][1]) + 0.25) continue;
+        if (y < 0.6 * CUT_HEIGHT || y > Math.min(ridge[k - 1][1], ridge[k + 1][1]) + 0.25) continue;
         put(tree ? pick(r, ['near-mid1', 'near-mid2']) : 'nearbrush', x + dx * scale, 33.42 - z * scale,
           3.2 + y * scale - 0.52, tree ? 2 + 3.8 * r() : 0.95 + 1.1 * r(), 0.89);
       }
@@ -818,7 +820,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
       if (name === 'cabin' || name === 'beacon') {
         const size = h / ISLES[name], r = chance(Math.floor(x), 0x5ea), way = flip ? -1 : 1;
         const turn = (r() - 0.5) * 0.48, cos = Math.cos(turn), sin = Math.sin(turn);
-        const wide = (name === 'cabin' ? 46 : 38) * size;
+        const wide = 46 * size;
         // The larger cabin islands have room for a landing and dinghy.
         const landing = name === 'cabin' && size >= 1;
         // Check the footprint, including the back edge, against the far bank.
@@ -997,7 +999,10 @@ export function createScenery(route, noise, winter = false, solid = []) {
       for (let i = from; i <= to; i++) {
         for (const c of contents(k, i)) {
           if ((c.island || c.isle) && c.d < 270 && Math.abs(c.x - view.base - 10) < 210 && shelf < view.shoals.length) {
-            view.shoals.set([c.x - view.base, c.d, c.wide * 0.46, c.island?.sin ?? 0], shelf);
+            const isle = c.island;
+            const offset = isle?.name === 'beacon' ? BEACON_OFFSET * isle.size * isle.way : 0;
+            const dx = offset ? offset * isle.cos : 0, dz = offset ? offset * isle.sin : 0;
+            view.shoals.set([c.x - view.base + dx, c.d + dz, c.wide * 0.46, isle?.sin ?? 0], shelf);
             shelf += 4;
           }
           if (Math.abs(c.x - view.base - 10) >= c.d * HALF_FOV * 1.02 + c.wide + 12) continue;
@@ -1086,14 +1091,20 @@ export function createScenery(route, noise, winter = false, solid = []) {
         if (island.d > 300 || r() > 0.38) continue;
         const since = (x - island.x) / SPEED + 6 + 3 * r();
         if (since < -1 || since >= 17) continue;
-        const flock = 4 + Math.floor(4 * r());
+        const flock = 4 + Math.floor(4 * r()), beacon = island.name === 'beacon';
         for (let k = 0; k < flock; k++) {
           const t = Math.max(0, since - k * 0.35 - r() * 0.55);
           const beat = 0.35 + 0.65 * (1 - smooth(2, 6, t));
           const phase = r() * 6.28, glide = t - 1 + Math.exp(-t);
-          const across = (k - flock / 2) * 1.6 + glide * (3.2 + 2.8 * r()) * island.way;
-          const high = 1.7 * island.size + t * (1.65 + 0.8 * r()) + 0.8 * Math.sin(0.8 * t);
-          const depth = island.d - 6.4 * island.size - glide * (4 + 1.5 * r());
+          // Start on the lighthouse terrace, following its turn and keeping
+          // clear of the cottage. The cabin flock starts lower on the rocks.
+          const perch = (k - flock / 2) * 1.6;
+          const along = perch + BEACON_OFFSET * island.way * island.size;
+          const x0 = beacon ? along * island.cos + 6.6 * island.size * island.sin : perch;
+          const z0 = beacon ? along * island.sin - 6.6 * island.size * island.cos : -6.4 * island.size;
+          const across = x0 + glide * (3.2 + 2.8 * r()) * island.way;
+          const high = (beacon ? 2 : 1.7) * island.size + t * (1.65 + 0.8 * r()) + 0.8 * Math.sin(0.8 * t);
+          const depth = island.d + z0 - glide * (4 + 1.5 * r());
           const spread = smooth(0, 0.4, t);
           const wings = Math.sin(phase + t * (9 + 2 * r())) * beat * spread;
           add(island.x - x + across, high - 0.38, depth, 1.08, 0, 0, 0, 0, 0.38 + 1.15 * spread,

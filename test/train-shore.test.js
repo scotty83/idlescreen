@@ -1,10 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER, FALLS } from '../site/js/train/shaders.js';
+import { SKY, LAND, SPIRES, CARDS, HOUSES, BRIDGE, WATER, FALLS } from '../site/js/train/shaders.js';
 
 const engine = readFileSync('site/js/train/engine.js', 'utf8');
 
 describe('the mist on the fjord', () => {
+  it('projects one cloud bank across the sky and terrain from either side of the water', () => {
+    const [bank] = SKY.frag.match(/float cloudBank\(vec2 ray\)[\s\S]*?\n\}/);
+    expect(bank).toContain('mix(uEye, -uEye, uMirror)');
+    expect(SKY.frag).toContain('(vN - uTip * vN.yx) / (1.0 - uTip.x * uTip.y)');
+    expect(SKY.frag).toContain('if (uMirror > 0.5) s = -s;');
+    expect(SKY.frag).toContain('cloudBank(vec2(at.x / uProj.x, s))');
+    for (const shader of [LAND.frag, SPIRES.vert, FALLS.vert]) {
+      expect(shader).toContain(bank);
+      expect(shader).toContain('cloudBank(vec2(x, y - eye) / d)');
+    }
+  });
+
   it('veils the treetops, waterfalls and spray with the same clouds and sunlight as the mountain', () => {
     expect(LAND.frag).toContain('skyLight(c, weather(');
     for (const { vert, frag } of [SPIRES, FALLS]) {

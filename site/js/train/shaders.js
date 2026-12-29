@@ -191,11 +191,35 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   return vec3(over > 0.0 ? p.y * (0.175 + room * (1.04 - ease) + 0.04 * over + crest * (r - 0.72)) : h, gLow + gWeigh * dr + gRise * q);
 }`;
 
+// Intersect the view ray with a bank in the valley. Only its opacity
+// depends on what lies behind it, so its shape continues across the skyline.
+const CLOUD_BANK = `
+uniform vec2 uClouds; // amount and height
+float cloudBank(vec2 ray) {
+  const float depth = 2450.0;
+  float eye = mix(uEye, -uEye, uMirror);
+  float altitude = eye + depth * ray.y - 250.0 * uClouds.y;
+  if (uClouds.x == 0.0 || altitude <= 65.0 || altitude >= 620.0) return 0.0;
+  // Integer turns keep the moving noise continuous when uMist wraps.
+  float s = uMist + ray.x * (depth / 36000.0);
+  float lift = textureLod(uNoise, vec2(s, 0.37), 0.0).x;
+  float h = (altitude - 310.0 - 155.0 * lift) / 144.0;
+  vec2 q = vec2(2.0 * s, h / 64.0 + 0.27);
+  float mass = textureLod(uNoise, q, 0.0).x
+             + 0.42 * textureLod(uNoise, q * 3.0, 0.0).x
+             + 0.16 * textureLod(uNoise, q * 8.0, 0.0).x;
+  float veil = smoothstep(-0.24, 0.61, mass + 0.38 * lift + 0.09 - 0.39 * abs(h));
+  return 0.54 * uClouds.x * veil * smoothstep(65.0, 175.0, altitude)
+       * (1.0 - smoothstep(450.0, 620.0, altitude));
+}`;
+
 export const SKY = {
   vert: `#version 300 es
 out vec2 vN;
 void main() { vN = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(vN, 0.99999, 1.0); }`,
   frag: `${HEAD}${NOISE}
+uniform float uMist;
+${CLOUD_BANK}
 in vec2 vN; out vec4 o;
 uniform sampler2D uDay, uGold;
 uniform vec3 uMood; uniform float uSunUp; uniform vec4 uSkyAt; // drift, aspect scale, aurora clock, aurora strength
@@ -225,9 +249,9 @@ float star(vec2 p) {
   return (1.0 - smoothstep(0.0, 0.11, length(f - (vec2(a, b) - 0.5) * 0.7))) * step(0.86, m) * (0.35 + 0.65 * a);
 }
 void main() {
-  vec2 at = vN - uTip * vN.yx; // the tip of it undone
+  vec2 at = (vN - uTip * vN.yx) / (1.0 - uTip.x * uTip.y); // the tip of it undone
   float s = (at.y + uProj.z) / uProj.y; // slope above the horizon
-  if (uMirror > 0.5) s = -s - 0.0;
+  if (uMirror > 0.5) s = -s;
   vec2 uv = vec2(at.x * 0.5 * uSkyAt.y + uSkyAt.x, 1.0 - clamp(s / 0.42, 0.004, 0.996));
   vec3 day = texture(uDay, uv).rgb, gold = texture(uGold, uv).rgb;
   float up = clamp(s / 0.28, 0.0, 1.0);
@@ -283,34 +307,22 @@ void main() {
   c = mix(c, uHaze, exp(-max(s, 0.0) * 34.0) * 0.72);
   c = mix(c, vec3(1.0, 0.97, 0.86), sunDisc);
   c = mix(c, uHaze * mix(1.0, 0.84, up), 0.90 * uFalling); // cloud down on the hills
-  o = vec4(c, 1.0);
+  float bank = cloudBank(vec2(at.x / uProj.x, s));
+  o = vec4(mix(c, uHaze + 0.14 * uSun, bank), 1.0);
 }`,
 };
 
-// Ragged cloud clings to a height on the mountainside. Sunbeams instead
-// cross the valley in front of the slopes, so their edges stay straight
-// across folds in the rock. Use the same world coordinates in the mirror.
+// The reflected camera looks from below the water. Project both views
+// onto the same bank, with the nearer slopes gradually hiding it.
 const WEATHER = `
+${CLOUD_BANK}
 uniform vec3 uMood;
 uniform float uFalling;
-uniform vec2 uClouds; // amount and height of the bank
 vec2 weather(float x, float d, float y) {
-  float far = smoothstep(850.0, 2400.0, d) * uClouds.x;
-  if (far == 0.0) return vec2(0.0);
-  // Compress height with distance, keeping the wind tied to the land.
-  float front = min(1.0, 2550.0 / d);
-  float s = x / 36000.0 + uMist;
-  float cloud = 0.0;
-  float altitude = y * mix(0.42, 1.0, front) - 470.0 * uClouds.y;
-  if (altitude > 80.0 && altitude < 660.0) {
-    float hill = textureLod(uNoise, vec2(s, d / 86000.0), 0.0).x;
-    float h = (altitude - 345.0 - 115.0 * hill) / 134.0;
-    vec2 q = vec2(2.0 * s, h / 64.0 + d / 155000.0);
-    float billow = textureLod(uNoise, q, 0.0).x + 0.40 * textureLod(uNoise, q * 3.0, 0.0).x
-                 + 0.16 * textureLod(uNoise, q * 8.0, 0.0).x;
-    cloud = smoothstep(-0.06, 0.48, billow + 0.38 * hill + 0.10 - 0.40 * abs(h))
-          * smoothstep(80.0, 165.0, altitude) * (1.0 - smoothstep(555.0, 660.0, altitude));
-  }
+  float far = smoothstep(850.0, 2400.0, d);
+  if (far == 0.0 || uClouds.x == 0.0) return vec2(0.0);
+  float eye = mix(uEye, -uEye, uMirror);
+  float cloud = cloudBank(vec2(x, y - eye) / d);
   float light = (uMood.x + uMood.y) * (1.0 - uFalling);
   float beam = 0.0;
   if (light > 0.0) {
@@ -322,7 +334,7 @@ vec2 weather(float x, float d, float y) {
     beam = light * smoothstep(0.04, 0.44, gap + 0.36 * streak)
          * (0.58 + 0.79 * streak) * (1.0 - smoothstep(0.09, 0.23, y / d));
   }
-  return far * vec2(cloud * 0.64, max(beam, 0.0) * 0.34);
+  return far * vec2(cloud, max(beam, 0.0) * 0.34 * uClouds.x);
 }`;
 const SKYLIGHT = `
 vec3 skyLight(vec3 c, vec2 layers) {
@@ -915,7 +927,7 @@ void main() {
     vec2 radial = vLocal.xz + vec2(4.4, 0.5);
     // Narrow windows in the masonry and eight mullions around the lamp.
     float angle = atan(radial.x, -radial.y + 0.0001);
-    float window_ = (1.0 - smoothstep(0.09, 0.15, abs(angle))) * (1.0 - smoothstep(0.26, 0.46, abs(vLocal.y - 10.0)));
+    float window_ = (1.0 - smoothstep(0.09, 0.15, abs(angle))) * (1.0 - smoothstep(0.26, 0.46, abs(vLocal.y - 12.5)));
     float glass = step(3.5, vUv.y) * smoothstep(0.025, 0.095, abs(fract(angle * 1.27324 + 0.5) - 0.5));
     t *= (1.0 - 0.88 * window_) * (0.64 + 0.38 * max(0.0, dot(n, uDir)));
     t += vec3(0.17, 0.22, 0.23) * glass;
@@ -1219,11 +1231,12 @@ uniform vec4 uSmear; // half the smear of something one metre off, its limit, a 
 uniform vec3 uProj, uMood;
 uniform vec2 uTip;
 float reach(vec2 uv) {
-  float w = texture(uDeep, uv).r, d = 10.0 / max(1.0 - w, 1e-6); // place(), undone
+  // The depth buffer already gives inverse distance for the smear.
+  float inv = (1.0 - texture(uDeep, uv).r) * 0.1;
   vec2 at = uv * 2.0 - 1.0;
   float s = (at.y - uTip.y * at.x + uProj.z) / uProj.y;
-  if (uSmear.w + s * d < 0.4) return 0.0; // water: what shows in it is far away
-  return min(uSmear.x / d, uSmear.y);
+  if ((uSmear.w - 0.4) * inv + s < 0.0) return 0.0; // water: what shows in it is far away
+  return min(uSmear.x * inv, uSmear.y);
 }
 // A bead gathers on the cold seal, stretches and slips a little as it
 // melts. One cell holds the whole journey, including the soft rim.
@@ -1233,27 +1246,43 @@ vec3 melt(vec3 c, vec2 uv, vec2 pane) {
   vec3 r = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
   r += dot(r, r.yzx + 33.33);
   r = fract((r.xxy + r.yzz) * r.zyx);
-  float phase = fract(r.x + uPane.w * (3.0 + floor(r.y * 4.0)));
-  float slip = smoothstep(0.42, 0.96, phase);
-  vec2 centre = vec2(0.18 + 0.64 * r.y, 0.40 + 0.39 * fract(r.z * 5.0) - 0.20 * slip);
+  // Whole cycles in 1152 seconds. Change the seed only while the cell
+  // is dry, including when the clock wraps in the middle of a drop.
+  float cycles = 48.0 + floor(r.y * 49.0);
+  float time = r.x + uPane.w * cycles, phase = fract(time);
+  float seed = floor(time) >= cycles ? 0.0 : floor(time);
   float edge = min(min(cell.x, 46.0 - cell.x), cell.y * 0.60);
+  if (fract(r.z + seed * 0.618) < 0.64 + 0.20 * edge) return c;
+  vec3 bead = fract(r + seed * vec3(0.419, 0.731, 0.287));
+  float slip = smoothstep(0.46, 0.94, phase);
   float wet = smoothstep(0.0, 0.26, phase) * (1.0 - smoothstep(0.77, 1.0, phase));
-  float rad = (0.046 + 0.074 * r.x) * (0.65 + 0.35 * wet);
+  vec2 centre = vec2(0.21 + 0.58 * bead.y, 0.44 + 0.18 * bead.z - 0.19 * slip);
+  float rad = (0.058 + 0.075 * bead.x) * (0.65 + 0.35 * wet);
   vec2 q = (fract(at) - centre) / rad;
-  q.y /= 1.1 + 0.46 * slip;
+  q.y /= 1.10 + 0.35 * slip;
   float size = dot(q, q);
-  if (size > 1.5 || r.z < 0.66 + 0.20 * edge) return c;
+  // Occasionally a smaller bead catches the first. Blend the two rims
+  // as they touch, then let the heavier drop run down the pane.
+  if (bead.x > 0.70 && phase < 0.52) {
+    float join = smoothstep(0.19, 0.52, phase);
+    vec2 other = (q - vec2(0.20, 1.72) * (1.0 - join)) / 0.56;
+    float second = dot(other, other);
+    float blend = clamp(0.5 + (size - second) * 1.5, 0.0, 1.0) * (1.0 - smoothstep(0.8, 1.0, join));
+    size = mix(size, second, blend) - 0.33 * blend * (1.0 - blend);
+    q = mix(q, other, blend);
+  }
+  if (size > 1.5) return c;
   vec3 lens = textureLod(uSeen, uv - q * vec2(0.004, 0.009), 0.0).rgb;
   float gleam = max(0.0, 1.0 - 5.0 * dot(q + vec2(0.32, -0.45), q + vec2(0.32, -0.45)));
   lens *= 1.02 - 0.29 * smoothstep(0.23, 0.86, size);
-  lens += (gleam + 0.37 * smoothstep(0.23, 0.84, -q.y)) * (0.08 + 0.62 * c.g);
+  lens += (gleam + 0.37 * smoothstep(0.23, 0.84, -q.y)) * (0.10 + 0.72 * c.g);
   return mix(c, lens, wet * sqrt(uPane.z) * (1.0 - smoothstep(0.59, 1.50, size)));
 }
 void main() {
   vec2 uv = vN * 0.5 + 0.5;
   vec2 pane = uv - uPane.xy, offset = pane - 0.5;
-  vec2 bend = smoothstep(vec2(0.34, 0.30), vec2(0.51), abs(offset));
-  uv -= offset * vec2(0.004, 0.008) * bend.x * bend.y;
+  vec2 bend = smoothstep(vec2(0.35, 0.32), vec2(0.505), abs(offset));
+  uv -= offset * vec2(0.005, 0.010) * bend.x * bend.y;
   vec3 sum = texture(uSeen, uv).rgb; float all = 1.0, own = reach(uv), px = uSmear.z;
   for (int i = 0; i < 4; i++) {
     float off = (float(i) * 2.0 - 3.0) / 3.0 * uSmear.y;
@@ -1517,7 +1546,15 @@ void main() {
   float streak = texture(uNoise, vec2(at.x / 45.0, at.y / 700.0 + 0.37)).x; // where water has run down it
 
   float grain = 0.0;
-  if (vSort < 2) {
+  if (vSort == 0) {
+    // Lay the seams across the wall so the train follows the grain.
+    // Break up the longer fractures with a second, finer cut of stone.
+    vec2 chip = at + 0.22 * swell.xy;
+    vec3 rock = texture(uRock, mat2(0.91, -0.42, 0.42, 0.91) * chip / 8.1).rgb;
+    vec3 grit = texture(uRock, mat2(0.89, 0.46, -0.46, 0.89) * at / 2.8).rgb;
+    c = (vec3(0.13, 0.13, 0.12) + 0.65 * rock) * (0.73 + 0.72 * grit);
+    n = normalize(n - 0.30 * vec3(swell.y, swell.z, 0.0));
+  } else if (vSort == 1) {
     // Skew the strata so a repeated slab never sits beside its twin.
     vec2 strata = vec2(at.x, at.y + 0.32 * at.x) + 0.32 * swell.xy;
     vec3 big = texture(uRock, strata / 8.7).rgb;
@@ -1531,23 +1568,35 @@ void main() {
     float line = (1.0 - smoothstep(0.0, 0.10 + px, min(f, 1.0 - f))) * clamp(1.0 - 1.6 * px, 0.0, 1.0);
     c = vec3(0.56, 0.55, 0.52) * (0.95 + 0.07 * fract(sin(floor(board) * 12.99) * 437.6) + 0.15 * swell.x - 0.10 * line + 0.23 * texture(uNoise, at / 4.0).x);
   }
-  // The brow is broken, and what grows on it uneven.
-  if (vSort == 1 && vDeep < clamp(1.1 * swell.x + 1.5 * grain - 0.05, -0.45, 0.45)) discard;
-  c *= 1.0 - (vSort < 2 ? 0.30 : 0.17) * smoothstep(-0.08, 0.40, streak + 0.35 * swell.x);
+  // Snow rounds off the broken edge. Its outline follows the ledge,
+  // independent of the streaks in the stone below.
+  float lip = 0.0, drift = 0.0;
+  if (vSort == 1) {
+    float broken = clamp(1.1 * swell.x + 1.5 * grain - 0.05, -0.45, 0.45);
+    float slope = abs(dFdx(y + vDeep)) / max(abs(dFdx(x)), 0.0001);
+    float chips = texture(uNoise, vec2(at.x, y) / vec2(31.0, 24.0)).x;
+    float bank = 0.36 * swell.x + 0.25 * chips;
+    drift = 0.06 + 0.23 / (1.0 + slope * slope) + bank;
+    lip = vDeep - mix(broken, 0.15 * chips - bank - 0.03, uSnow);
+    if (lip < 0.0) discard;
+  }
+  c *= 1.0 - (vSort == 1 ? 0.30 : 0.17) * smoothstep(-0.08, 0.40, streak + 0.35 * swell.x);
 
   // The light of the carriage's own windows. It goes along with the train, so it
   // rests on the wall while the rock slips by under it.
   float beside = x + uCover.x, level = (y - 8.9) / 3.4;
-  vec3 cabin = WARM * uSpill * (0.24 * uMood.x + 0.29 * uMood.y + 0.40 * uMood.z) * exp(-level * level) * (0.90 + 0.10 * cos(beside * 2.09)) * max(-n.z, 0.0);
+  vec3 cabin = WARM * uSpill * (0.24 * uMood.x + 0.29 * uMood.y + 0.40 * uMood.z) * exp(-level * level - 0.012 * beside * beside) * max(-n.z, 0.0);
 
   vec3 light, glow = vec3(0.0);
   if (vSort == 1) { // out in the weather
     float lit = smoothstep(-0.15, 1.0, dot(vec3(n.xy, -n.z), uDir));
     float turf = 1.0 - smoothstep(0.10, 0.60, vDeep - 0.25 + 1.0 * swell.x + 1.6 * grain);
     c = mix(c * vec3(0.80, 0.77, 0.72), vec3(0.27, 0.30, 0.15) * (0.9 + 0.8 * swell.x + 2.2 * grain), turf * (1.0 - uSnow));
-    float lies = uSnow * max(turf, 0.85 * smoothstep(0.16, 0.42, n.y - 0.25 + 0.8 * swell.x + 1.2 * grain));
+    float lies = uSnow * (1.0 - smoothstep(drift - 0.025, drift + 0.035, lip));
+    float edge = smoothstep(0.0, max(0.05, drift), lip);
     light = uAmb + uSun * (0.12 + 0.62 * lit);
-    c = mix(c * light + c * cabin * 0.4, snow * (0.92 + 0.3 * swell.x), lies);
+    c *= 1.0 - 0.24 * uSnow * (1.0 - smoothstep(drift, drift + 0.12, lip));
+    c = mix(c * light + c * cabin * 0.4, snow * (1.12 - 0.29 * edge + 0.10 * swell.x), lies);
   } else if (!gallery) {
     float in_ = max(inside, 0.0), end = sign(x);
     // Daylight reaches in from either end along the wall and picks out its relief.

@@ -338,7 +338,9 @@ export const CUT_HEIGHT = 13;
 function ridge(seed, shoulder, slope) {
   const r = rng(seed);
   return Array.from({ length: 69 }, (_, i) => {
-    const x = (i - 34) * 0.58 + 0.18 * r();
+    // Spend more of the same mesh on the two exposed ends of the cut.
+    const t = (i - 34) / 34;
+    const x = 19.72 * t + 1.85 * Math.sin(Math.PI * t) + 0.18 * r();
     const high = 13.6 + 0.48 * Math.sin(0.47 * x + seed) + 0.18 * Math.sin(1.3 * x + seed) + 0.32 * r();
     const edge = (x - shoulder) / (19 - Math.sign(x - shoulder) * shoulder);
     // The end of a blast breaks off in steps. Vary the shoulder on
@@ -346,7 +348,8 @@ function ridge(seed, shoulder, slope) {
     const end = Math.abs(edge);
     const broken = Math.sin(x * 1.25 + seed) + 0.45 * Math.sin(x * 3.45 - seed);
     const taper = Math.min(1, end ** (slope + 1.5 * Math.sign(edge)));
-    const y = (high + 4.9 * broken * taper) * (1 - taper) - 0.5;
+    const chips = 0.85 * Math.sin(8.6 * x + seed);
+    const y = (high + (3.7 * broken + chips) * taper) * (1 - taper) - 0.5;
     return [x, y, 0.9 * Math.sin(x * 0.68 + seed) + 0.8 * r() - 1.2];
   });
 }

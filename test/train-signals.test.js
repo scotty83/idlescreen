@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { HOME_FLOATS, raiseHomes } from '../site/js/train/homes.js';
 import { beacon } from '../site/js/train/signals.js';
 
 describe('the rotating light', () => {
@@ -7,7 +8,20 @@ describe('the rotating light', () => {
     const lamp = beacon(island, 1190, 0);
     expect(lamp.x).toBeCloseTo(10 + 1.1 * (4.4 * 0.8 + 0.5 * 0.6));
     expect(lamp.d).toBeCloseTo(260 + 1.1 * (4.4 * 0.6 - 0.5 * 0.8));
-    expect(lamp.y).toBeCloseTo(1.1 * (12.2 + 13.7) / 2);
+    for (const set of ['norway', 'norway-winter']) {
+      const { at, islands: { beacon: { first, count } } } = raiseHomes(set);
+      const glass = [];
+      let house = 0, tip = 0;
+      for (let i = first; i < first + count; i++) {
+        const [, y, , , , , u, paint] = at.subarray(i * HOME_FLOATS);
+        if (u === -3 && paint === 4) glass.push(y);
+        if (u === -3) tip = Math.max(tip, y);
+        if (u >= 0) house = Math.max(house, y);
+      }
+      expect(tip - 2).toBeCloseTo(16.7);
+      expect(Math.min(...glass)).toBeGreaterThan(house + 4);
+      expect(lamp.y).toBeCloseTo(island.size * (Math.min(...glass) + Math.max(...glass)) / 2);
+    }
     expect(beacon(island, 900, 0).fade).toBe(0);
   });
 

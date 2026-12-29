@@ -1,4 +1,5 @@
 // The lighthouse turns at the same angle in the view and its reflection.
+import { LANTERN } from './homes.js';
 import { HALF_FOV } from './scenery.js';
 
 const ease = (a, b, v) => {
@@ -18,5 +19,5 @@ export function beacon(island, train, clock) {
   // the beam gently before the island leaves the scenery buffer.
   const flash = Math.exp(38 * (facing - 1));
   const fade = 1 - ease(0.86, 1.02, Math.abs(across) / (out * HALF_FOV));
-  return { x: across, y: 12.95 * size, d: out, dx, dd, flash, fade };
+  return { x: across, y: (LANTERN.bottom + LANTERN.top) * 0.5 * size, d: out, dx, dd, flash, fade };
 }

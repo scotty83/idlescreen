@@ -42,15 +42,17 @@ Numbered kilometre posts pass close to the window. As the train passes
 the broken rock ledges at the end of a cutting, the view opens up over
 the fjord. In winter, snow settles on the ledges.
 
-Occasionally the train passes through a short tunnel. The cabin dims
-and you can see the reflections of lit lamps in the glass. With both
-lamps off, warm light from the tunnel passes over the table. In some places
+Occasionally the train passes through a short tunnel. In winter, snow
+rests on the rock ledges at each end. Inside, pools of warm light fall
+on the stone walls. The cabin dims and you can see the reflections
+of lit lamps in the glass. With both lamps off, warm light from the
+tunnel passes over the table. In some places
 an avalanche shelter covers the track. You can still see the fjord
 between its pillars.
 
-Along some stretches, low clouds curl around the mountainsides or
-brush the peaks. You may see shafts of sunlight reach into a valley
-as cloud shadows move across the hills.
+On some stretches, low clouds drift across the valleys and partly
+obscure the peaks. You can see their reflections in the fjord. Shafts
+of sunlight reach into the valleys as cloud shadows cross the hills.
 Gusts ripple the reflections on open water. In sheltered inlets the
 water stays calmer. Look for turquoise shallows around nearby islands
 in daylight.
@@ -66,7 +68,8 @@ dusk, look through the nearby cottage windows for lamps, books and plants.
 Mist drifts over the fjords, especially around sunrise and sunset. Boats
 leave trails of foam between the headlands. Look for wet rocks and driftwood
 along the shore and tree shadows on the opposite bank. As you pass the
-islands, you can see around the sides of cabins and lighthouses. On some
+islands, you can see around the sides of cabins and lighthouses. Look
+for the keeper's white cottage below the tall, striped lighthouse. On some
 islands a rowboat bobs beside a dock where fishing pots are stacked and
 a net hangs to dry. The Norwegian flag above it comes down at dusk.
 Sometimes a flock of gulls takes off from the rocks. At a narrow inlet, you
@@ -83,8 +86,9 @@ star crosses the sky.
 
 The view bends slightly at the curved corners of the glass. In winter,
 frost forms in the lower corners, condensation gathers around the edges
-and snow collects along the sill. During snowfall, tiny drops of
-meltwater slide down the glass near the window seals.
+and snow collects along the sill. During snowfall, drops of meltwater
+gather near the window seals. Sometimes two drops join and slide
+down the glass together.
 
 Snow settles on the islands and lighthouse roofs. Patches of rock
 show through the drifts above the tree line. Light from village windows

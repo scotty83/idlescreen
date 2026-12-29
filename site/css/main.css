@@ -1131,8 +1131,10 @@ body:has(.ss-preview .trainwin) :is(.topbar, #grid) { visibility: hidden; }
    dashboard to arrange, so the pencil stays hidden. */
 body.mode-ambient .gear { position: fixed; bottom: 4px; }
 body.mode-ambient .gear--edit { display: none; }
-/* The speaker sits just above Settings, outside the swipe surface. */
-body.mode-ambient .gear--sound { bottom: 72px; }
+/* Use the button's own rounded background for touch feedback. Chromium's
+   tap highlight paints a square over it, even with a 50% radius. */
+body.mode-ambient .gear--sound { bottom: 72px; -webkit-tap-highlight-color: transparent; }
+.gear--sound:active { background: rgba(255, 255, 255, 0.16); }
 .gear--sound svg { width: 28px; height: 28px; pointer-events: none; }
 
 /* ---------- settings overlay ---------- */

@@ -118,5 +118,16 @@ describe('a passing train', () => {
     });
     expect(flock(6086, 0)).toEqual([]);
     expect(flock(6200, 1)).toEqual([]);
+    for (const x of [133937, 181832]) { // opposite turns of the lighthouse island
+      const perched = flock(x, 1);
+      const rock = s.view.islands.find(i => i.name === 'beacon');
+      expect(perched.length).toBeGreaterThanOrEqual(4);
+      for (const bird of perched) {
+        const dx = x + bird[0] - rock.x, dz = bird[2] - rock.d;
+        const localZ = (dz * rock.cos - dx * rock.sin) / rock.size;
+        expect(localZ).toBeCloseTo(-6.6);
+        expect(bird[1] + bird[3] / 2).toBeGreaterThan(2 * rock.size);
+      }
+    }
   });
 });
