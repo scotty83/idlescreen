@@ -207,7 +207,22 @@ export async function loadCabin(id, picture, big, on, winter) {
     ctx.fillRect(0, 0, c.width, c.height);
   }
   const level = { wall: +on.wall, table: +on.table };
-  let dusk = 0;
+  let ambient = 0, shelter = 0, dusk = 0;
+
+  // The same lamp images as on the night plate, a little stronger against
+  // a tunnel wall. Crop the existing sheet behind the cutout with CSS so
+  // the reflections cost no more canvases or repaints of the room.
+  const glints = !art.glass ? [] : lamps.map(([x, y], i) => {
+    const lamp = SWITCHES[i], scale = lamp === 'table' ? 0.56 : 0.71;
+    const row = ORDER.indexOf(id), tile = (art.glass.naturalWidth || 480) / 3, span = 320 * scale;
+    const left = 0.5 + ((x - W / 2) * scale - span / 2) / W, top = 0.5 + ((y - H / 2) * scale - span / 2) / H;
+    const c = document.createElement('div');
+    c.className = 'trainwin__glint';
+    c.style.cssText = `position:absolute;pointer-events:none;visibility:hidden;opacity:0;will-change:opacity;
+      left:${left * 100}%;top:${top * 100}%;width:${span / W * 100}%;height:${span / H * 100}%;
+      background:url("${art.glass.src}") ${i * 50}% ${row * 50}% / 300% 300% no-repeat`;
+    return { c, lamp, left, top, span, source: [i * tile, row * tile, tile, tile] };
+  });
 
   // The cup, books or folded linen seen in the inner pane. Project just
   // the tabletop, once, and fade its edges into the existing lamp echoes.
@@ -225,6 +240,27 @@ export async function loadCabin(id, picture, big, on, winter) {
     edge.addColorStop(0, 'transparent'); edge.addColorStop(0.18, '#000');
     edge.addColorStop(0.72, '#000'); edge.addColorStop(1, 'transparent');
     ctx.fillStyle = edge; ctx.fillRect(0, 0, 448, 78);
+  }
+
+  // Light from the tunnel fixtures on the unlit table. Tint a small crop
+  // once, below the glass and behind the moving pieces, then fade it as
+  // each light passes. The day plate can stay hidden even with lamps off.
+  const pool = layer('tunnel', 1200, 280);
+  {
+    const { c, ctx } = pool, { width, height } = c;
+    const x = (W - width) / 2, y = H - height;
+    c.style.cssText = `inset:auto;left:${100 * x / W}%;bottom:0;width:${100 * width / W}%;height:${100 * height / H}%;visibility:hidden;will-change:opacity`;
+    ctx.drawImage(art.day, x * scale, y * scale, width * scale, height * scale, 0, 0, width, height);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = '#ff9a49';
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'destination-in';
+    for (const [dx, dy] of [[width, 0], [0, height]]) {
+      const edge = ctx.createLinearGradient(0, 0, dx, dy);
+      edge.addColorStop(0, 'transparent'); edge.addColorStop(0.2, '#000');
+      edge.addColorStop(0.8, '#000'); edge.addColorStop(1, 'transparent');
+      ctx.fillStyle = edge; ctx.fillRect(0, 0, width, height);
+    }
   }
 
   function paint(p) {
@@ -255,13 +291,9 @@ export async function loadCabin(id, picture, big, on, winter) {
       ctx.globalCompositeOperation = 'destination-over';
       // One row per cabin. Each tile holds the primary virtual image and its
       // faint offset outer-pane double-glazing echo, scaled with its lamp.
-      const row = ORDER.indexOf(id), tile = (art.glass.naturalWidth || 480) / 3, span = 320, half = span / 2;
-      lamps.forEach(([x, y], i) => {
-        const lamp = SWITCHES[i], scale = lamp === 'table' ? 0.56 : 0.71;
+      glints.forEach(({ lamp, source, left, top, span }) => {
         ctx.globalAlpha = 0.075 * level[lamp];
-        if (ctx.globalAlpha > 0) ctx.drawImage(art.glass, i * tile, row * tile, tile, tile,
-          (0.5 + (x - W / 2 - half) * scale / W) * w, (0.5 + (y - H / 2 - half) * scale / H) * h,
-          span * scale / W * w, span * scale / H * h);
+        if (ctx.globalAlpha > 0) ctx.drawImage(art.glass, ...source, left * w, top * h, span / W * w, span / H * h);
       });
     }
     if (art.sheen) {
@@ -282,21 +314,42 @@ export async function loadCabin(id, picture, big, on, winter) {
 
   // The loose pieces are one picture each, day and night together, so that what
   // moves is as little as can be. Dusk is slow: they are seldom redrawn.
-  let dressed = -1;
+  let dressed = -1, moonDressed = -1, warmed = -1, fixture = 0;
+  const tableLight = () => fixture * (1 - Math.max(level.wall, level.table));
   function dress(fresh) {
-    if (!hung.length || (!fresh && Math.abs(dusk - dressed) < 0.01)) return;
-    dressed = dusk;
+    const moon = ambient * (1 - shelter);
+    const warm = tableLight();
+    const all = fresh || Math.abs(dusk - dressed) >= 0.01;
+    const changed = Math.abs(warm - warmed) >= 0.01;
+    if (!all && !changed && moonDressed === moon) return;
+    if (all) dressed = dusk;
+    if (all || changed) warmed = warm;
+    moonDressed = moon;
     const lamp = BY_DAY + (1 - BY_DAY) * dusk;
-    for (const { c, ctx, from, sheet, row: tall, moonlit } of hung) {
-      const dark = moonlit ? 1 - 0.85 * Math.max(level.wall, level.table) : 1;
-      const rows = [1 - dusk, dusk * dark, level.wall * lamp, level.table * lamp];
+    for (const { c, ctx, at, from, sheet, row: tall, moonlit } of hung) {
+      // Only pieces below the sill (flowers and cup) catch the table light.
+      const onTable = at[1] >= glass[3] * H;
+      if (!all && !(changed && onTable) && !moonlit) continue;
+      const tint = onTable ? warm : 0;
+      const dark = moonlit ? moon * (1 - 0.85 * Math.max(level.wall, level.table)) : dusk;
+      const rows = [1 - dusk, dark, level.wall * lamp, level.table * lamp];
       const row = (i) => ctx.drawImage(sheet, from, i * tall, c.width, c.height, 0, 0, c.width, c.height);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'copy';
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.globalCompositeOperation = 'lighter';
-      rows.forEach((much, i) => { if (much > 0) { ctx.globalAlpha = much; row(i); } });
+      // Match the tinted layer on the table without recolouring the night art.
+      if (tint > 0) {
+        ctx.globalAlpha = tint;
+        row(0);
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#ff9a49';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.globalCompositeOperation = 'lighter';
+      }
+      rows.forEach((much, i) => { if (much > 0) { ctx.globalAlpha = much * (1 - tint); row(i); } });
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'destination-in';
       row(4);
@@ -313,6 +366,20 @@ export async function loadCabin(id, picture, big, on, winter) {
   seen();
   const leans = spring(0.45, 0.35);
   let lean;
+
+  // Shelter takes away the remaining daylight. Keep the hour separate so
+  // that even a change of light inside a tunnel is right at the far end.
+  function shade(fresh) {
+    dusk = ambient + (1 - ambient) * shelter;
+    seen();
+    if (frost) frost.style.opacity = String(0.67 - 0.36 * dusk);
+    night.c.style.opacity = String(dusk);
+    night.c.style.visibility = dusk === 0 ? 'hidden' : '';
+    // Both shade the edge of the glass, so the day's goes gently at the last.
+    day.c.style.opacity = String(Math.min(1, (1 - dusk) / 0.1));
+    day.c.style.visibility = dusk === 1 ? 'hidden' : '';
+    paint(day); paint(night); dress(fresh);
+  }
 
   // The room by day with its loose pieces in their places, but blurred if they
   // move: this lies still while they swing beneath it.
@@ -380,24 +447,16 @@ export async function loadCabin(id, picture, big, on, winter) {
   }
 
   return {
-    id, glass, plates: [...(frost ? [frost] : []), echo.c, day.c, night.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
+    // Light reaching the rock through the glass, including mid-fade.
+    get spill() { return 0.6 * level.wall + 0.4 * level.table; },
+    id, glass, plates: [...(frost ? [frost] : []), echo.c, ...glints.map((p) => p.c), day.c, night.c, pool.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
     kept: pieces.map((p) => p.full.c), // never on the page, but as large: to be let go with the rest
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
     switches: lamps.map(([x, y], i) => ({ lamp: SWITCHES[i], x: x / W, y: y / H })),
-    // How far the night plate shows. Each is a picture the size of the screen
-    // for the browser to lay over every frame, on the same GPU as the view:
-    // never one that cannot be seen.
     dim(dark) {
-      dusk = dark; seen();
-      if (frost) frost.style.opacity = String(0.67 - 0.36 * dark);
-      night.c.style.opacity = String(dark);
-      night.c.style.visibility = dark === 0 ? 'hidden' : '';
-      // Both shade the edge of the glass, so the day's goes gently at the last
-      // rather than all at once.
-      day.c.style.opacity = String(Math.min(1, (1 - dark) / 0.1));
-      day.c.style.visibility = dark === 1 ? 'hidden' : '';
-      paint(day); paint(night); dress(false);
+      ambient = dark;
+      shade(false);
     },
     // Moves on what hangs loose, `dt` seconds later and with the train at `x`.
     // Without `sway` nothing pushes it.
@@ -417,9 +476,17 @@ export async function loadCabin(id, picture, big, on, winter) {
     },
     // What the window throws in, left and right: `look` is day, gold or night,
     // the rest how strongly, 0 to 1, and `moon` the same for each column of
-    // moonlight. Nothing is drawn, only faded.
-    outside(look, sides, moon, forest = 0) {
-      throwing(look);
+    // moonlight. Shelter ranges from open air (0) to a tunnel (1).
+    outside(look, sides, moon, forest = 0, cover = 0, tunnelLight = 0) {
+      const reflect = cover || shelter;
+      const moved = fixture !== tunnelLight;
+      fixture = tunnelLight;
+      if (cover !== shelter) {
+        shelter = cover;
+        shade(cover === 0 || cover === 1);
+      } else if (moved) dress(false);
+      const open = 1 - cover;
+      if (open) throwing(look);
       const show = (piece, much) => {
         const v = Math.round(much * 1000) / 1000;
         if (piece.strength === v) return;
@@ -428,13 +495,20 @@ export async function loadCabin(id, picture, big, on, winter) {
         c.style.opacity = String(v);
         c.style.visibility = v === 0 ? 'hidden' : 'visible'; // main.css has them hidden
       };
-      const reflection = dusk * (0.046 * level.table + 0.018 * level.wall) * (0.55 + 0.60 * forest);
-      show(echo, reflection);
+      const reflection = (0.55 + 0.60 * forest) * open + 2.2 * cover;
+      show(pool, tableLight());
+      show(echo, dusk * (0.046 * level.table + 0.018 * level.wall) * reflection);
+      if (reflect) for (const p of glints) show(p, 0.085 * cover * level[p.lamp]);
       pieces.forEach((p) => {
-        if (p.stale && sides[p.side] >= 0.0005) yielding(p);
-        show(p, sides[p.side]);
+        const strength = sides[p.side] * open;
+        if (p.stale && strength >= 0.0005) yielding(p);
+        show(p, strength);
       });
-      beams.forEach((p, i) => { if (moon[i] > 0) moonrise(p); show(p, moon[i]); });
+      beams.forEach((p, i) => {
+        const strength = moon[i] * open;
+        if (strength > 0) moonrise(p);
+        show(p, strength);
+      });
     },
     // Moves the lamps toward their switches; Infinity goes all the way.
     step(dt) {
@@ -445,7 +519,10 @@ export async function loadCabin(id, picture, big, on, winter) {
         level[lamp] = to > from ? Math.min(to, from + dt / FADE_S) : Math.max(to, from - dt / FADE_S);
         moved = true;
       }
-      if (moved) { for (const p of [day, night, ...pieces, ...beams]) p.stale = true; seen(); dress(true); }
+      if (moved) {
+        for (const p of [day, night, ...pieces, ...beams]) p.stale = true;
+        seen(); dress(true);
+      }
       paint(day); paint(night);
     },
   };

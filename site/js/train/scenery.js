@@ -114,6 +114,28 @@ function spur(i) {
   return { x, h: 13.4 + 3.1 * r(), name: turns(Object.keys(RIDGES), i, 0x389) };
 }
 
+// Some cuttings run through the rock. On the exposed bank beyond a
+// fjord the railway can instead have an open-sided avalanche gallery.
+// The same route in both seasons. Keep the bridges and ferry views open.
+export function passage(i) {
+  const a = arm(i), cut = spur(i), r = chance(i, 0x3821);
+  const roll = r(), tunnel = cut && roll < 0.47;
+  let roof = null;
+  if (a.rise >= 18 && roll < 0.78) {
+    const x = tunnel ? cut.x : a.x + 155 + 125 * r();
+    if (Math.abs(x - Math.round(x / 1000) * 1000) > 48) {
+      roof = { x, length: tunnel ? 34 + 9 * r() : 36 + 8 * r(), gallery: !tunnel, seed: r() };
+    }
+  }
+  return { cut, roof };
+}
+
+// Light and sound respond to distance, including on a slow frame. One
+// window width to come into shadow and another to come back out.
+export function shelterShade(x, roof) {
+  return smooth(-7, 7, roof.length / 2 - Math.abs(x - roof.x));
+}
+
 // ---- the woods ----
 
 // Between some fjords the line leaves the water and runs through forest: the

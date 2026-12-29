@@ -1113,7 +1113,12 @@ void main() {
 }`,
   frag: `${HEAD}
 in vec2 vV; flat in vec4 vF; out vec4 o;
+uniform sampler2D uDeep;
+uniform float uSheltered;
 void main() {
+  // The shelter alone is closer than 16 metres (place maps d to 1 - 10/d).
+  // Keep the snow beyond it visible through the openings between supports.
+  if (uSheltered > 0.5 && texelFetch(uDeep, ivec2(gl_FragCoord.xy), 0).r < 0.375) discard;
   float a = (1.0 - smoothstep(0.0, vF.x, length(vec2(max(abs(vV.x) - vF.y, 0.0), vV.y)))) * vF.z;
   o = vec4(min(uAmb * 1.15 + uSun * 0.55, 1.0) * a, a);
 }`,
@@ -1296,5 +1301,182 @@ void main() {
   // reach the low strip on the water.
   if (vPart > 0 && vPart <= 10) c = mix(c, uHaze, scarf(uSpan.x + vLocal.x, uSpan.z + vLocal.z, uSpan.y + y, 0.0));
   o = vec4(c * coverage, coverage);
+}`,
+};
+
+// What the line passes through on our own side of the view: a short tunnel in the
+// rock, or an avalanche gallery with one side open to the fjord. Its heights are
+// for an eye at 9.4. The line climbs with the bank and these are built about the
+// line, so they go up with it. One instance is six quads: a box, or a strip of the
+// wall up a profile, with its corners shared.
+// Kept between 10.2 and 15.8 m off: nearer is cut away, and farther the bushes begin.
+export const SHELTER_PARTS = 47;
+export const SHELTER_APRON = 9; // metres of rock or parapet beyond either end of its length
+export const SHELTER = {
+  vert: `${HEAD}${PLACE}
+uniform vec4 uCover; // its middle from the train, its length, 0 a tunnel or 1 a gallery, its own seed
+uniform sampler2D uNoise;
+out vec3 vAt, vN; out float vDeep; flat out int vSort; // along it, height, distance; which way it faces; how far below the brow; 0 lining, 1 open rock, 2 concrete, 3 lamp
+const vec2 LINING[7] = vec2[7](vec2(13.50, 3.9), vec2(13.95, 6.6), vec2(14.05, 8.8), vec2(13.70, 10.9), vec2(12.90, 12.5), vec2(11.70, 13.5), vec2(10.60, 13.9));
+const vec2 HEADWALL[7] = vec2[7](vec2(15.7, 3.9), vec2(15.7, 6.6), vec2(15.7, 9.5), vec2(15.7, 13.0), vec2(15.7, 17.0), vec2(13.0, 17.0), vec2(10.25, 17.0));
+float rough(vec2 p) { return textureLod(uNoise, p / 64.0 + uCover.w * vec2(7.3, 3.1), 0.0).x; }
+void main() {
+  int side = gl_VertexID / 6, id = gl_VertexID % 6, part = gl_InstanceID;
+  vec2 uv = vec2(id == 1 || id == 4 || id == 5 ? 1.0 : 0.0, id == 2 || id == 3 || id == 5 ? 1.0 : 0.0);
+  vec3 q = vec3(uv * 2.0 - 1.0, side % 2 == 0 ? -1.0 : 1.0), n = vec3(0.0, 0.0, q.z), p = vec3(0.0);
+  if (side >= 4) { q = q.xzy; n = n.xzy; }
+  else if (side >= 2) { q = q.zyx; n = n.zyx; }
+  float half_ = 0.5 * uCover.y;
+  bool there = true;
+  vDeep = 9.0; vSort = 2;
+  if (uCover.z < 0.5) {
+    int row = side + int(uv.y);
+    vec2 wall = LINING[row], along = LINING[min(row + 1, 6)] - LINING[max(row - 1, 0)];
+    vec3 out_ = normalize(vec3(0.0, along.x, -along.y)); // away from the rock, to the train
+    vec2 ring = wall + 0.42 * out_.zy; ring.x = max(ring.x, 10.22);
+    if (part < 18) { // blasted rock, never quite even
+      float x = mix(-half_, half_, (float(part) + uv.x) / 18.0);
+      wall += out_.zy * 0.75 * (rough(vec2(x / 3.4, float(row) * 0.83)) - 0.05) * smoothstep(0.5, 3.5, half_ - abs(x)); // but true where it meets the concrete
+      p = vec3(x, wall.y, max(wall.x, 10.22)); n = out_; vSort = 0;
+    } else if (part < 38) { // the spur it goes through, coming down to the line at either end
+      float way = part < 28 ? -1.0 : 1.0, t = (float((part - 18) % 10) + uv.x) / 10.0, x = way * (half_ + mix(0.45, ${SHELTER_APRON}.0, t));
+      float brow = 4.6 + 12.4 * pow(1.0 - t, 1.25) + (1.7 * rough(vec2(x / 3.6, 5.5)) + 0.5 * rough(vec2(x / 1.6, 2.5))) * smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(0.6, 1.0, t));
+      float up = min(float(row) / 5.0, 1.0);
+      p = vec3(x, mix(3.7, brow + 0.5, up), 0.0); // half a metre over, for the broken edge
+      p.z = row == 6 ? 15.7 : min(13.55 + 0.11 * (p.y - 3.9) + 0.9 * rough(vec2(x / 2.1, p.y / 2.3 + 9.0)), 15.5);
+      n = normalize(vec3(way * 0.45, 0.35, -1.0)); vDeep = brow - p.y; vSort = 1;
+    } else if (part < 44) { // a concrete portal: its band, the face one comes to, and its step down to the rock
+      float way = part < 41 ? -1.0 : 1.0; int face = (part - 38) % 3;
+      if (face == 0) { p = vec3(way * (half_ + mix(-0.9, 0.5, uv.x)), ring.yx); n = out_; }
+      else if (face == 1) { p = vec3(way * (half_ + 0.5), mix(ring, HEADWALL[row], uv.x).yx); n = vec3(way, 0.0, 0.0); }
+      else { p = vec3(way * (half_ - 0.9), mix(ring, wall - 0.35 * out_.zy, uv.x).yx); p.z = max(p.z, 10.22); n = vec3(-way, 0.0, 0.0); }
+    } else { // lamps, standing clear of the roughest of the lining
+      p = vec3(float(part - 45) * 0.30 * uCover.y, 11.35, 13.15) + q * vec3(0.34, 0.085, 0.35); vSort = 3;
+    }
+  } else {
+    float bays = clamp(floor(uCover.y / 10.5 + 0.5), 3.0, 4.0);
+    if (part < 15 || (part >= 25 && part < 30)) { // posts, their haunches, and the ribs overhead from them
+      int k = part % 5;
+      there = float(k) <= bays;
+      bool last = k == 0 || float(k) == bays;
+      float wide = last ? 0.66 : 0.43, x = mix(-half_ + 0.66, half_ - 0.66, float(k) / bays);
+      if (part < 5) p = vec3(x + q.x * (wide + 0.05 * (1.0 - q.y)), mix(3.9, 10.75, 0.5 + 0.5 * q.y), 13.2 + 0.45 * q.z);
+      else if (part < 10 || part >= 25) {
+        // Both curved undersides are visible from below as a post passes.
+        // Instances 5..9 draw the front and left, 25..29 just the right.
+        if (part >= 25 && side < 3) there = false;
+        float turn = float(side % 3 + int(uv.y)) * 0.5236, way = part < 10 ? -1.0 : 1.0;
+        vec2 bend = vec2(1.0 - cos(turn), sin(turn));
+        if (side < 3) way = uv.x * 2.0 - 1.0;
+        bool outer = last && way * x > 0.0; // the ends stand flush with the beam
+        p = vec3(x + way * (wide + (outer ? 0.0 : 1.25 * bend.x)), 10.75 + 1.81 * bend.y, side < 3 ? 12.75 : mix(12.75, 13.65, uv.x));
+        n = side < 3 ? vec3(0.0, 0.0, -1.0) : outer ? vec3(way, 0.0, 0.0) : vec3(way * cos(turn), -sin(turn), 0.0);
+      } else p = vec3(x + q.x * wide * 0.8, 12.70 + 0.16 * q.y, 11.45 + 1.22 * q.z);
+    } else if (part == 15) p = vec3(q.x * half_, 12.95 + 0.40 * q.y, 13.2 + 0.56 * q.z); // the beam
+    else if (part == 16) p = vec3(q.x * (half_ + 0.25), 13.55 + 0.72 * q.y, 12.2 + 1.96 * q.z); // the roof
+    else if (part == 17) p = vec3(q.x * half_, mix(3.9, 6.90, 0.5 + 0.5 * q.y), 13.2 + 0.28 * q.z);
+    else if (part == 18) p = vec3(q.x * half_, 6.98 + 0.08 * q.y, 13.2 + 0.38 * q.z); // the parapet and its coping
+    else if (part < 23) { // running out into the bank beyond either end
+      float way = part < 21 ? -1.0 : 1.0, t = 0.5 + 0.5 * q.x, top = mix(6.90, 4.2, t * t * 0.6 + 0.4 * t);
+      p = vec3(way * (half_ + ${SHELTER_APRON}.0 * t), 0.0, 13.2);
+      if (part % 2 == 1) { p.y = mix(3.9, top, 0.5 + 0.5 * q.y); p.z += 0.28 * q.z; }
+      else { p.y = top + 0.08 + 0.08 * q.y; p.z += 0.38 * q.z; }
+      n.x *= way;
+    } else if (part == 23) p = vec3(q.x * half_, 12.44 + 0.035 * q.y, 12.70 + 0.035 * q.z); // a conduit along the beam
+    else there = false;
+  }
+  vAt = p; vN = n;
+  gl_Position = there ? place(uCover.x + p.x, p.y, p.z) : vec4(2.0, 2.0, 2.0, 1.0);
+}`,
+  frag: `${HEAD}
+uniform vec4 uCover; uniform vec3 uMood; uniform sampler2D uRock, uNoise;
+uniform float uSpill;
+in vec3 vAt, vN; in float vDeep; flat in int vSort; out vec4 o;
+const vec3 WARM = vec3(1.0, 0.77, 0.50);
+void main() {
+  float x = vAt.x, y = vAt.y, d = vAt.z, inside = 0.5 * uCover.y - abs(x);
+  bool gallery = uCover.z > 0.5;
+  vec3 sky = uAmb + uSun * 0.34, snow = vec3(0.79, 0.85, 0.95) * (uAmb + uSun * 0.46), n = normalize(vN), c;
+  // How far round the wall, so that nothing painted on it stretches under the crown.
+  vec2 at = vec2(x + 61.0 * uCover.w, y + 0.8 * (14.0 - d));
+  if (abs(n.x) > 0.7) at.x += d;
+  vec3 swell = texture(uNoise, at / vec2(110.0, 90.0)).xyz;
+  float streak = texture(uNoise, vec2(at.x / 45.0, at.y / 700.0 + 0.37)).x; // where water has run down it
+
+  float grain = 0.0;
+  if (vSort < 2) {
+    // Skew the strata so a repeated slab never sits beside its twin.
+    vec2 strata = vec2(at.x, at.y + 0.32 * at.x) + 0.32 * swell.xy;
+    vec3 big = texture(uRock, strata / 8.7).rgb;
+    float small = dot(texture(uRock, mat2(0.83, 0.56, -0.56, 0.83) * at / 2.7 + 0.31).rgb, vec3(0.35, 0.45, 0.20));
+    c = mix(big, vec3(dot(big, vec3(0.35, 0.45, 0.20))), 0.35) * (0.62 + 1.05 * small);
+    grain = small - 0.38;
+    n = normalize(n - 0.42 * vec3(swell.y, swell.z, 0.0));
+  } else {
+    // Cast against boards: each a shade of its own, with a fine line where two met.
+    float board = (abs(n.y) > 0.7 ? d : y) / 0.21, px = fwidth(board), f = fract(board);
+    float line = (1.0 - smoothstep(0.0, 0.10 + px, min(f, 1.0 - f))) * clamp(1.0 - 1.6 * px, 0.0, 1.0);
+    c = vec3(0.56, 0.55, 0.52) * (0.95 + 0.07 * fract(sin(floor(board) * 12.99) * 437.6) + 0.15 * swell.x - 0.10 * line + 0.23 * texture(uNoise, at / 4.0).x);
+  }
+  // The brow is broken, and what grows on it uneven.
+  if (vSort == 1 && vDeep < clamp(1.1 * swell.x + 1.5 * grain - 0.05, -0.45, 0.45)) discard;
+  c *= 1.0 - (vSort < 2 ? 0.30 : 0.17) * smoothstep(-0.08, 0.40, streak + 0.35 * swell.x);
+
+  // The light of the carriage's own windows. It goes along with the train, so it
+  // rests on the wall while the rock slips by under it.
+  float beside = x + uCover.x, level = (y - 8.9) / 3.4;
+  vec3 cabin = WARM * uSpill * (0.24 * uMood.x + 0.29 * uMood.y + 0.40 * uMood.z) * exp(-level * level) * (0.90 + 0.10 * cos(beside * 2.09)) * max(-n.z, 0.0);
+
+  vec3 light, glow = vec3(0.0);
+  if (vSort == 1) { // out in the weather
+    float lit = smoothstep(-0.15, 1.0, dot(vec3(n.xy, -n.z), uDir));
+    float turf = 1.0 - smoothstep(0.10, 0.60, vDeep - 0.25 + 1.0 * swell.x + 1.6 * grain);
+    c = mix(c * vec3(0.80, 0.77, 0.72), vec3(0.27, 0.30, 0.15) * (0.9 + 0.8 * swell.x + 2.2 * grain), turf * (1.0 - uSnow));
+    float lies = uSnow * max(turf, 0.85 * smoothstep(0.16, 0.42, n.y - 0.25 + 0.8 * swell.x + 1.2 * grain));
+    light = uAmb + uSun * (0.12 + 0.62 * lit);
+    c = mix(c * light + c * cabin * 0.4, snow * (0.92 + 0.3 * swell.x), lies);
+  } else if (!gallery) {
+    float in_ = max(inside, 0.0), end = sign(x);
+    // Daylight reaches in from either end along the wall and picks out its relief.
+    float graze = 0.38 + 0.95 * max(dot(n, vec3(end * 0.77, 0.10, -0.63)), 0.0);
+    light = sky * (0.92 * exp(-in_ / 2.6) + 0.10 * exp(-in_ / 9.0)) * graze;
+    if (inside < -0.45) light = sky * 0.80; // the face of the portal
+    light += vec3(0.225, 0.215, 0.21); // what is thrown back and forth in there: dark, never black
+    for (int i = -1; i <= 1; i++) {
+      vec3 to = vec3(float(i) * 0.30 * uCover.y - x, 11.35 - y, 12.60 - d);
+      float r = dot(to, to), fall = 1.0 / (1.0 + 0.20 * r);
+      glow += WARM * fall * sqrt(fall) * (0.22 + 0.78 * max(dot(n, to) * inversesqrt(r + 0.02), 0.0));
+    }
+    light += 0.82 * glow * smoothstep(-0.4, 1.5, inside) + cabin;
+    light *= mix(0.62, 1.0, smoothstep(5.2, 8.0, y)) * mix(1.0, 0.80, smoothstep(12.2, 13.4, y));
+    if (vSort == 0) {
+      // Two cables along the wall, hung a little slack from their brackets.
+      float hang = fract(x / 2.6) - 0.5, sag = 0.10 * (0.25 - hang * hang) * 4.0, wire = 1.0, hung = 9.4 + (y - 9.4) * 13.4 / d, px = fwidth(hung) + 0.004; // they hang clear of the bumps
+      for (int i = 0; i < 2; i++) {
+        float off = hung - (10.62 - 0.27 * float(i)) + sag * (1.0 - 0.3 * float(i));
+        wire *= 1.0 - 0.30 * (1.0 - smoothstep(0.02, 0.13, abs(off + 0.09))); // its shadow
+        float on = 1.0 - smoothstep(0.034 - 0.5 * px, 0.034 + px, abs(off));
+        c = mix(c, vec3(0.13) + 0.20 * smoothstep(-0.02, 0.03, off), on);
+        wire = mix(wire, 1.0, on);
+      }
+      c *= wire;
+    }
+    c *= light;
+    if (vSort == 3) c = n.z < -0.5 && abs(y - 11.35) < 0.062 ? vec3(0.98, 0.83, 0.60) : vec3(0.10);
+  } else {
+    // The day comes in under the beam: bright on what is turned to it, less and less towards us.
+    float open = smoothstep(12.3, 13.7, d), clear = 1.0 - smoothstep(-2.0, 0.6, inside);
+    float side = 0.46 + 0.52 * open, face = 0.47 + 0.08 * (1.0 - smoothstep(7.0, 12.6, y));
+    float under = 0.44 + 0.36 * smoothstep(10.8, 13.4, d);
+    float k = abs(n.x) * side + max(-n.z, 0.0) * face + max(-n.y, 0.0) * under + max(n.y, 0.0) * (0.60 + 0.34 * open);
+    k /= abs(n.x) + abs(n.y) + abs(n.z);
+    light = sky * mix(k, max(k, 0.74), clear) + vec3(0.03);
+    // Darker in the corner under the roof, and at the foot of the wall.
+    light *= mix(1.0, 0.80, smoothstep(11.6, 12.9, y) * max(-n.z, 0.0)) * mix(0.80, 1.0, smoothstep(5.6, 6.8, y));
+    if (y > 12.40 && y < 12.48 && d < 12.74) c *= 0.45;
+    c *= light + 1.15 * cabin;
+    c = mix(c, snow * (0.86 + 0.2 * swell.x), uSnow * smoothstep(0.5, 0.9, n.y) * smoothstep(13.02, 13.22, d + 0.5 * swell.x)); // blown in on the coping
+  }
+  o = vec4(c, 1.0);
 }`,
 };

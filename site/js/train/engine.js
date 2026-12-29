@@ -13,7 +13,7 @@
 import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, wood, wooded, armsNear, lift, KEEPS, landHeight } from './scenery.js';
+import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, arm, passage, shelterShade, wood, wooded, armsNear, lift, KEEPS, landHeight } from './scenery.js';
 import { SPEED, FARTHEST, ride } from './ride.js';
 import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
@@ -211,7 +211,7 @@ const frac = (v) => v - Math.floor(v);
 
 function createRenderer(gl, route, noise, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
-  const prog = buildPrograms(gl, { sky: S.SKY, bridge: S.BRIDGE, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, noise),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -275,6 +275,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
   // The far side's trees grow in the woods on ours too, by another name.
   const FOREST = Object.keys(models).filter((k) => /^(spruce|pine|birch)/.test(k));
   const crossing = crossings(noise);
+  let section, track;
   const scenery = createScenery(route, noise, winter, [...Object.keys(models), ...FOREST.map((k) => `near-${k}`)].sort((a, b) => b.startsWith('near') - a.startsWith('near')));
   // At most one cottage yard is in view. Compute one head rotation per
   // animal, keeping the trigonometry out of the shared tree shader.
@@ -457,7 +458,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip } = { lift: 0, tip: 0 }) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip } = { lift: 0, tip: 0 }, spill = 0) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const aurora = auroraAt(clock);
@@ -471,6 +472,22 @@ function createRenderer(gl, route, noise, art, winter, still) {
     if (winter) look.water = look.water.map((v) => v * 0.8);
     const span = crossing(x), streak = !still && mood.night > 0 ? meteor(x) : null;
     const fresh = scenery.update(x);
+    const cell = Math.floor(x / ARM);
+    if (section !== cell) { section = cell; track = passage(cell); }
+    const { roof, cut } = track;
+    const visible = !still && roof && Math.abs(roof.x - x) < roof.length / 2 + S.SHELTER_APRON + 12;
+    const shade = visible ? shelterShade(x, roof) : 0;
+    const cover = shade * (roof?.gallery ? 0.38 : 1);
+    // Three fixtures at the same spacing as the tunnel shader. Their
+    // overlapping pools change gently, even directly below a light.
+    let tunnelLight = 0;
+    if (cover && !roof.gallery) {
+      const offset = x - roof.x, pitch = roof.length * 0.30;
+      const glow = (dx) => 1 / (1 + 0.15 * dx * dx);
+      tunnelLight = cover * (0.18 + 0.10 * (glow(offset + pitch) + glow(offset) + glow(offset - pitch)));
+    }
+    const wall = cut ? Math.min(1, Math.max(0, (1.5 * cut.h + 7 - Math.abs(x - cut.x)) / 14)) : 0;
+    const enclosure = Math.max(wall * 0.2, shade * (roof?.gallery ? 0.52 : 1));
     const beams = look.lit ? scenery.view.islands.map((isle) =>
       isle.name === 'beacon' ? beacon(isle, x, clock) : null) : [];
     if (fresh) {
@@ -730,6 +747,15 @@ function createRenderer(gl, route, noise, art, winter, still) {
     gl.viewport(0, 0, width, height);
     // Nearest first, so the costly hillsides are not worked out behind a tree.
     wipe();
+    if (visible) {
+      const u = use(prog.shelter, false);
+      gl.uniform1f(u.uSpill, spill);
+      gl.uniform1f(u.uEye, eye + 0.4 + sway);
+      gl.uniform4f(u.uCover, roof.x - x, roof.length, +roof.gallery, roof.seed);
+      unit(1, tex.rock); gl.uniform1i(u.uRock, 1);
+      gl.bindVertexArray(empty);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, S.SHELTER_PARTS);
+    }
     if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     {
       const u = use(prog.strips, false);
@@ -779,13 +805,16 @@ function createRenderer(gl, route, noise, art, winter, still) {
     gl.useProgram(p);
     unit(1, flatView.color); unit(2, flatView.depth);
     gl.uniform1i(u.uSeen, 1); gl.uniform1i(u.uDeep, 2); gl.uniform3fv(u.uProj, aim); gl.uniform2fv(u.uTip, nose);
-    gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall), mood.night);
+    gl.uniform3f(u.uMood, mood.day * (1 - fall), mood.gold * (1 - fall) * (1 - cover), mood.night);
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
     gl.uniform4f(u.uSmear, smear, smear / 15, 1 / width, above + sway);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Snow last: it brings its own smear, and must not take that of the hill behind.
-    if (prog.flakes && fall > 0.01) {
+    if (prog.flakes && fall > 0.01 && cover < 1) {
       const u = use(prog.flakes, false);
+      // Snow is drawn after the shutter. Its resolved depth is still on unit 2.
+      gl.uniform1i(u.uDeep, 2);
+      gl.uniform1f(u.uSheltered, visible ? 1 : 0);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.uniform1f(u.uPx, 2 * HALF_FOV / width);
       // Each flake a fine line as long as it went since the last frame, so that one frame's meets the next's.
@@ -793,6 +822,8 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.uniform1f(u.uSway, (clock * 0.9) % (2 * Math.PI));
       gl.bindVertexArray(empty);
       FLAKES.forEach(([d, size], i) => {
+        if (i === 0 && visible) gl.uniform1f(u.uFalling, fall * (1 - shade));
+        if (i === 1 && visible) gl.uniform1f(u.uFalling, fall);
         const across = Math.ceil(2 / proj[0] * d / size) + 1, down = Math.ceil(2 / proj[1] * d / size) + 1;
         gl.uniform4f(u.uAt, (x + clock * WIND + 2000 + 31 * i) % (1024 * size), (clock * SINK + 2000 + 17 * i) % (1024 * size), size, d);
         gl.uniform1i(u.uAcross, across); gl.uniform1i(u.uDepth, i);
@@ -802,7 +833,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
     gl.bindVertexArray(null);
     // Let the rumble build while the other train is between the portals.
     const passing = span?.passing ? plain(Math.min(span.centre - span.portals[0] + 60, span.portals[1] - span.centre + 60) / 120) : 0;
-    return { ...cast(shift, clock, mood, fall, aurora), passing, moon: moonlight(x, above, bank, shift, mood, fall, passed, veil) };
+    return { ...cast(shift, clock, mood, fall, aurora), passing, cover, enclosure, tunnelLight, moon: moonlight(x, above, bank, shift, mood, fall, passed, veil) };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow
@@ -1040,6 +1071,12 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   const woodland = Math.random() < 0.4 ? wood(spot) : null;
   while (arm(spot).none) spot++;
   let x = from ?? (tour === null ? 20000 + Math.random() * 400000 : woodland ? woodland.x - woodland.half - 60 : arm(spot).x - arm(spot).wide - 80);
+  // Open on a view of the landscape. A still frame must never spend the
+  // whole visit in a tunnel, and a moving ride should have time to approach it.
+  if (from === null) {
+    const { roof } = passage(Math.floor(x / ARM));
+    if (roof && Math.abs(x - roof.x) < 70) x = roof.x - 75;
+  }
   let clock = Math.random() * 600, toured = tour ?? 0, last = null, mood = null, moodAsOf = -1e9, shaded = null;
   const rides = ride();
   sit(seat);
@@ -1085,12 +1122,12 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     const rock = rides(dt, x, sway);
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon, passing } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock);
+    const { look, sides, moon, passing, cover, enclosure, tunnelLight } = paint.draw(x, clock, mood, still ? 0 : SPEED * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill);
     const forest = wooded(x, 60);
-    sound?.move(rock.lift, forest, passing);
+    sound?.move(rock.lift, forest, passing, enclosure);
     pose(rock);
     if (timed) gpu.end();
-    seat.outside(look, sides, moon, forest);
+    seat.outside(look, sides, moon, forest, cover, tunnelLight);
   }
 
   // Every frame goes through here. A step down makes a new reflection target,

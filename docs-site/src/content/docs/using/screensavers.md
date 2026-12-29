@@ -42,6 +42,12 @@ Numbered kilometre posts pass close to the window. As the train comes
 out of a rock cutting, the view opens up over the fjord. In winter,
 snow settles on the ledges.
 
+Occasionally the train passes through a short tunnel. The cabin dims
+and you can see the reflections of lit lamps in the glass. With both
+lamps off, warm light from the tunnel passes over the table. In some places
+an avalanche shelter covers the track. You can still see the fjord
+between its pillars.
+
 Cloud shadows move across the hills. Look for stone walls and wooden fences
 beside the tracks. Pairs of posts mark the openings in the fences. In
 summer, the fences close where sheep and lambs graze near the cottages.
@@ -76,7 +82,7 @@ falls on the snow, and you may see smoke rising from a chimney.
 
 - **Swipe left or right** to change cabins.
 - **Tap a lamp** to turn it on or off. The wall lights switch together.
-- **Tap the speaker above Settings** to hear the train, then tap it again to mute. The sound changes slightly in the woods and when another train crosses the inlet. Each ride starts muted. Opening Settings or leaving the ride turns the sound off.
+- **Tap the speaker above Settings** to hear the train, then tap it again to mute. The wheels sound more hollow in rock cuttings, under shelters and in tunnels. The sound also changes in the woods and when another train crosses the inlet. Each ride starts muted. Opening Settings or leaving the ride turns the sound off.
 
 When you select it, three settings appear below it:
 

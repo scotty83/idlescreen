@@ -10,7 +10,7 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn'];
+  const uniforms = ['uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [] };
   const special = {
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
@@ -187,6 +187,58 @@ describe('the train speaker', () => {
 });
 
 describe('a train view', () => {
+  it('fades the light cast onto the tunnel wall with the cabin lamps', async () => {
+    const view = await engine.createTrain(host(), { route: 'norway', from: 579, tour: 36, touch: true });
+    const { values } = contexts.at(-1);
+    expect(values.uSpill).toBe(1);
+    beat(1000);
+    for (const lamp of ['wall', 'table']) view.tap(view.el.querySelector(`[data-lamp=${lamp}]`));
+    beat(1050);
+    expect(values.uSpill).toBeGreaterThan(0);
+    expect(values.uSpill).toBeLessThan(1);
+    for (let i = 2; i <= 9; i++) beat(1000 + i * 50);
+    expect(values.uSpill).toBe(0);
+    const pool = view.el.querySelector('.trainwin__cabin--tunnel');
+    const between = Number(pool.style.opacity);
+    expect(between).toBeGreaterThan(0);
+    for (let i = 10; i <= 30; i++) beat(1000 + i * 50);
+    expect(Number(pool.style.opacity)).toBeGreaterThan(between);
+    view.stop();
+  });
+
+  it('restores daylight and falling snow after the tunnel and keeps the gallery open', async () => {
+    for (const [from, gallery] of [[579, 0], [6951, 1]]) {
+      const view = await engine.createTrain(host(), { route: 'norway', from, winter: true, tour: 0 });
+      const { values } = contexts.at(-1);
+      const night = view.el.querySelector('.trainwin__cabin--night');
+      expect(values.uCover[2]).toBe(gallery);
+      expect(Number(night.style.opacity)).toBeCloseTo(gallery ? 0.38 : 1);
+      expect(values.uSheltered).toBe(gallery ? 1 : undefined);
+      const speed = vi.spyOn(await import('../site/js/train/ride.js'), 'SPEED', 'get');
+      beat(1000);
+      delete values.uCover;
+      speed.mockReturnValue(2500);
+      beat(1020);
+      speed.mockRestore();
+      expect(values.uCover).toBeUndefined();
+      expect(values.uSheltered).toBe(0);
+      expect(Number(night.style.opacity)).toBe(0);
+      view.stop();
+    }
+  });
+
+  it('never opens a random ride or a reduced-motion still inside a tunnel', async () => {
+    const { roof } = (await import('../site/js/train/scenery.js')).passage(16);
+    vi.spyOn(Math, 'random').mockReturnValue((roof.x - 20000) / 400000);
+    const moving = await engine.createTrain(host(), { route: 'norway' });
+    expect(moving.stats().x).toBeLessThan(roof.x - 70);
+    moving.stop();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const still = await engine.createTrain(host(), { route: 'norway', from: roof.x });
+    expect(contexts.at(-1).values.uCover).toBeUndefined();
+    still.stop();
+  });
+
   it('paints a kilometre plate once per approach, even on a long ride', async () => {
     for (const from of [3998, 5000, 10000, 1004000]) {
       const view = await engine.createTrain(host(), { route: 'norway', from, tour: 0 });
@@ -742,13 +794,13 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(20);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(21);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
     const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
-    expect(plates.map((c) => c.width)).toEqual(Array(20).fill(0));
+    expect(plates.map((c) => c.width)).toEqual(Array(21).fill(0));
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
   });

@@ -8,7 +8,7 @@ export function trainSound(gear, distance) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'gear gear--sound';
-  let current = null, high = 0, low = 0;
+  let current = null, high = 0, low = 0, body = 0;
   function label(text) {
     button.innerHTML = current ? SOUND_ICON : MUTED_ICON;
     button.setAttribute('aria-label', text);
@@ -47,11 +47,17 @@ export function trainSound(gear, distance) {
       const treble = context.createBiquadFilter(), rumble = context.createBiquadFilter();
       treble.type = 'highshelf'; treble.frequency.value = 820;
       rumble.type = 'peaking'; rumble.frequency.value = 155; rumble.Q.value = 0.85;
+      // The loop already has a short room tail. Emphasize the wheel and
+      // panel resonances around 286 and 391 Hz together as the walls close in.
+      const cabin = context.createBiquadFilter();
+      cabin.type = 'peaking'; cabin.frequency.value = 360; cabin.Q.value = 1.5;
       treble.gain.value = high;
       rumble.gain.value = low;
+      cabin.gain.value = body;
       source.connect(treble);
       treble.connect(rumble);
-      rumble.connect(level);
+      rumble.connect(cabin);
+      cabin.connect(level);
       level.connect(context.destination);
       level.gain.value = 0;
       level.gain.setTargetAtTime(0.56, context.currentTime, 0.22);
@@ -59,10 +65,14 @@ export function trainSound(gear, distance) {
       source.start(0, (distance() / SPEED) % buffer.duration);
       current.high = high;
       current.low = low;
+      current.body = body;
       current.level = level;
       current.treble = treble;
       current.rumble = rumble;
-      current.next = context.currentTime + 0.8;
+      current.cabin = cabin;
+      // Follow a portal even during the initial volume fade.
+      current.next = context.currentTime;
+      current.swayAt = context.currentTime + 0.8;
       label('Mute train sound');
     } catch {
       if (current?.context !== context) return;
@@ -80,22 +90,32 @@ export function trainSound(gear, distance) {
   gear.before(button);
   return {
     // The same spring that lifts the view gently swells the rolling sound.
-    move(lift, forest, passing) {
+    move(lift, forest, passing, enclosure = 0) {
       // Keep the latest scene while muted or decoding, ready for the first sample.
-      high = -3.2 * forest;
-      low = 2.6 * passing;
+      // Let the window air recede and give up a little bass to keep level.
+      high = -3.2 * forest - 5.5 * enclosure;
+      low = 2.6 * passing - 1.1 * enclosure;
+      body = 4.8 * enclosure;
       if (!current?.level) return;
       const now = current.context.currentTime;
       if (now < current.next) return;
       current.next = now + 0.08;
-      current.level.gain.setTargetAtTime(0.56 + 0.08 * Math.min(1, Math.abs(lift)), now, 0.09);
+      if (now >= current.swayAt) {
+        current.level.gain.setTargetAtTime(0.56 + 0.08 * Math.min(1, Math.abs(lift)), now, 0.09);
+      }
+      const portal = current.body !== body;
       if (current.high !== high) {
-        current.treble.gain.setTargetAtTime(high, now, 0.75);
+        current.treble.gain.setTargetAtTime(high, now, portal ? 0.14 : 0.75);
         current.high = high;
       }
       if (current.low !== low) {
-        current.rumble.gain.setTargetAtTime(low, now, 0.45);
+        current.rumble.gain.setTargetAtTime(low, now, portal ? 0.18 : 0.45);
         current.low = low;
+      }
+      if (portal) {
+        // The air opens up just before the last of the hollow sound dies away.
+        current.cabin.gain.setTargetAtTime(body, now, body > current.body ? 0.16 : 0.28);
+        current.body = body;
       }
     },
     mute,

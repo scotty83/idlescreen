@@ -1,10 +1,54 @@
 import { describe, expect, it } from 'vitest';
 import { buildNoise } from '../site/js/train/noise.js';
-import { ARM, CARD_FLOATS, HALF_FOV, createScenery, landHeight } from '../site/js/train/scenery.js';
+import { ARM, CARD_FLOATS, HALF_FOV, arm, createScenery, landHeight, passage, shelterShade, wooded } from '../site/js/train/scenery.js';
 import { SPEED } from '../site/js/train/ride.js';
 import { bridge, crossings, meteor, HALF_SPAN } from '../site/js/train/crossings.js';
 
 const noise = buildNoise();
+
+describe('sheltered stretches of track', () => {
+  it('keeps short, repeatable passages clear of bridges, woods, posts and cell boundaries', () => {
+    let tunnels = 0, galleries = 0;
+    for (let i = 0; i < 1000; i++) {
+      const { roof, cut } = passage(i);
+      if (!roof) continue;
+      expect(passage(i).roof).toEqual(roof);
+      expect(bridge(noise, i)).toBeNull();
+      expect(arm(i).rise).toBeGreaterThanOrEqual(18);
+      if (roof.gallery) {
+        galleries++;
+        expect(roof.x).toBeGreaterThan(arm(i).x + 150);
+      } else {
+        tunnels++;
+        expect(roof.x).toBe(cut.x);
+      }
+      expect(roof.length / SPEED).toBeGreaterThan(3);
+      expect(roof.length / SPEED).toBeLessThan(6);
+      expect(Math.abs(roof.x - Math.round(roof.x / 1000) * 1000)).toBeGreaterThan(48);
+      for (const edge of [roof.x - 45, roof.x + 45]) {
+        expect(Math.floor(edge / ARM)).toBe(i);
+        expect(wooded(edge, 60)).toBe(0);
+      }
+    }
+    expect(tunnels).toBeGreaterThan(100);
+    expect(galleries).toBeGreaterThan(100);
+    expect(tunnels + galleries).toBeLessThan(500);
+  });
+
+  it('fades once at each portal and holds steady between pillars', () => {
+    for (const i of [0, 3]) {
+      const { roof } = passage(i);
+      const at = (offset) => shelterShade(roof.x + offset, roof);
+      expect(at(0)).toBe(1);
+      for (const side of [-1, 1]) {
+        const edge = roof.length / 2;
+        expect(at(side * (edge + 8))).toBe(0);
+        expect(at(side * edge)).toBeCloseTo(0.5);
+        expect(at(side * (edge - 8))).toBe(1);
+      }
+    }
+  });
+});
 
 describe('a passing train', () => {
   it('crosses only a few inlets and runs into rock on both sides, with no visible cell change', () => {
