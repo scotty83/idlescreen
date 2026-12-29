@@ -188,15 +188,16 @@ function grazing(yard) {
   const flock = chance(yard * 9, 0x520);
   return flock() < 0.42 ? flock : null;
 }
-const GATE = 35;
+export const GATE = 35;
 const openGate = (i, winter) => winter || !grazing(i);
 const pathStart = (i, winter) => openGate(i, winter) ? GATE : 53;
 const stands = (i) => rng((Math.imul(i, 0x5bd1e995) ^ 0x2f1b) >>> 0)() < 0.5 && wooded(i * YARD + 15, 78) > 0.98;
 function inWalk(x, d, h, winter) {
-  const yard = Math.round((x - 15) / YARD), off = Math.abs(x - 15 - yard * YARD);
+  const yard = Math.round((x - 15) / YARD), dx = x - 15 - yard * YARD;
   // Clear the verge in front of an open gate. In a closed pasture
   // leave the verge alone, stopping where the five-metre fade begins.
-  return off < (d > GATE ? 4 : 1.6) + Math.min(1.5, h) && stands(yard) && (openGate(yard, winter) || d >= 48);
+  const clear = d > GATE ? 4 : dx < 0 ? 3 : 4.6; // mailbox on the left, bicycle on the right
+  return Math.abs(dx) < clear + Math.min(1.5, h) && stands(yard) && (openGate(yard, winter) || d >= 48);
 }
 const CABINS = [['darkcabin', 'redhouse', 'turfcabin', 'ochrehouse'], ['redhouse', 'ochrehouse', 'darkcabin', 'turfcabin'], ['ochrehouse', 'turfcabin', 'redhouse', 'darkcabin'], ['turfcabin', 'darkcabin', 'ochrehouse', 'redhouse']]; // in which order, wood by wood
 // The order of wood `k`: never that of the wood before it, however far back that is.
@@ -666,13 +667,14 @@ function lanes(noise, sprites, winter) {
       const h = cabin ? 1.35 : 1.65, d = GATE, y = 3.3 - (d - 33) * 1.1 / 7;
       const count = 2 + Math.floor(3 * r());
       const gap = cabin && openGate(i, winter) ? 2.6 : 0;
+      if (gap && !winter && chance(i, 0xb35)() < 0.35) put('nearbike', at + gap + 1.1, d, y, 1, 1, false, 0, 0);
       for (let j = -count; j < count; j++) {
         const x = at + (j + 0.5) * h * 5 + (j < 0 ? -gap : gap);
         const shade = 0.88 + r() * 0.12;
         put(cabin ? 'nearfence' : 'nearwall', x, d, y, h, shade, false, 0, 0);
         // Finish the run at the far end and again just before an open gate.
         if (cabin && (j === count - 1 || (gap && j === -1))) {
-          put('nearpost', x + 2.5 * h, d, y, h, shade, false, 0, 0);
+          put(j === -1 ? 'nearmailbox' : 'nearpost', x + 2.5 * h, d, y, h, shade, false, 0, 0);
         }
       }
     } },
@@ -778,7 +780,7 @@ const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOO
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up the same on our own side), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
-const GIRTH = { nearcut1: 3.6, nearcut2: 3.6, nearcut3: 3.6, nearmarker: 0.4, nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
+const GIRTH = { nearcut1: 3.6, nearcut2: 3.6, nearcut3: 3.6, nearmarker: 0.4, nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearmailbox: 0.35, nearbike: 1.9, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
 const LIES = /^near(rock|stone|stump)/;
 export const SOLID_TO = 620; // metres; past this a tree is too small to be seen turning, and stays a picture
 const MAX_STANDS = 1500;
@@ -816,7 +818,7 @@ export function createScenery(route, noise, winter = false, solid = []) {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
       // Leave the footpath open all the way through the gate, including
       // the brush in front of it. Cull after placement to keep the seed.
-      if (d >= 28 && d <= 53 && d !== GATE && inWalk(x, d, h, winter)) return;
+      if (d >= 16 && d <= 53 && d !== GATE && inWalk(x, d, h, winter)) return;
       if (name === 'cabin' || name === 'beacon') {
         const size = h / ISLES[name], r = chance(Math.floor(x), 0x5ea), way = flip ? -1 : 1;
         const turn = (r() - 0.5) * 0.48, cos = Math.cos(turn), sin = Math.sin(turn);

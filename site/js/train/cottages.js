@@ -3,8 +3,10 @@ import { rng } from './noise.js';
 // Only the four houses in clearings close to the train. These triangles
 // precede the ordinary shell in the same buffer, so a close pass still takes
 // one draw. Coordinates in metres, matched to the openings in houses.js.
-// Negative u selects glass (-6 + u), joinery (-7) or shingles (-9 + u).
+// Negative u selects glass (-6 + u), joinery (-7), shingles (-9 + u)
+// or a garden colour (-10).
 const IRON = 0.12, TRIM = 0.81, BRASS = -1, LANTERN = -2, WOOD = -3;
+const LEAF = 0, SAGE = 1, ROSE = 2, CREAM = 3, SOIL = 4, KALE = 5, LETTUCE = 6;
 
 // Door centre, front wall and bottom step (or deck edge), in local metres.
 // The path meets the foot of the steps even when the house is turned.
@@ -83,6 +85,63 @@ export function dressCottage(out, name, winter) {
   }
 
   const [door, facade] = ENTRIES[name], front = wall(facade);
+  function flowers(wall, centre) {
+    // Leave the sill visible behind the trough. Two uneven rows of
+    // foliage and blooms stand clear of the glass even from the side.
+    wall.board(centre, 1.04, 1.18, 0.20, 0.38, WOOD, true);
+    wall.board(centre, 1.21, 1.24, 0.06, 0.42, 0.54, true);
+    const r = rng(centre * 1000);
+    for (let i = 0; i < 15; i++) {
+      const flower = i >= 9;
+      const x = centre - 0.56 + ((flower ? i - 9 : i) + r() * 0.6) * (flower ? 0.20 : 0.13);
+      const y = 1.29 + (flower ? 0.08 : 0) + 0.055 * r(), z = (flower ? 0.40 : 0.29) + 0.08 * r();
+      const radius = (flower ? 0.065 : 0.125) * (0.8 + r() * 0.4);
+      const paint = flower ? (r() < 0.32 ? CREAM : ROSE) : (r() < 0.6 ? LEAF : SAGE);
+      const points = Array.from({ length: 5 }, (_, k) => {
+        const angle = k * 0.4 * Math.PI + i;
+        return wall.point(x + radius * Math.cos(angle), y + radius * Math.sin(angle), z);
+      });
+      wall.face(points, [0, 0, -1], Array(5).fill([-10, paint]));
+    }
+  }
+  function garden(side) {
+    // Raised beds on the level ground beside the house. Run the rows
+    // away from the track so the gaps open up as the train passes.
+    const beds = wall(1.65), r = rng(837 + side);
+    for (let row = 0; row < 3; row++) {
+      const x = side * (7 + row * 1.72), tall = row === 0;
+      beds.board(x, -0.18, 1.2, 0.42, 4, WOOD, true);
+      beds.face([[x - 0.52, 0.25, -2.27], [x + 0.52, 0.25, -2.27],
+        [x + 0.52, 0.25, 1.57], [x - 0.52, 0.25, 1.57]], [0, 1, 0], Array(4).fill([-10, SOIL]));
+      // A pair of canes for the climbing beans at the back.
+      if (tall) {
+        const frame = wall(1.16);
+        for (const s of [-1, 1]) {
+          const cane = x + s * 0.38;
+          frame.board(cane, 0.24, 0.069, 1.56, 0.07, 0.58, true);
+          for (let i = 0; i < 7; i++) {
+            const y = 0.71 + 0.13 * i, tip = cane + (i % 2 ? 1 : -1) * (0.17 + 0.14 * r());
+            frame.face([[cane, y, 1.06], [tip, y + 0.19, 1.05], [cane, y + 0.19, 1.05]],
+              [0, 0, -1], Array(3).fill([-10, i % 2 ? SAGE : LEAF]));
+          }
+        }
+        frame.board(x, 1.63, 1.05, 0.067, 0.1, WOOD);
+      }
+      for (let i = 0; i < 6; i++) {
+        const cx = x + (r() - 0.5) * 0.18, z = -1.94 + i * 0.63;
+        const height = (tall ? 0.68 : row === 1 ? 0.27 : 0.41) * (0.8 + r() * 0.4);
+        const colour = [SAGE, LETTUCE, KALE][row];
+        // Overlapping leaves cup around a darker centre.
+        for (let k = 0; k < 5; k++) {
+          const a = k * Math.PI * 0.4 + r(), dx = Math.cos(a), dz = Math.sin(a);
+          const h = height * (0.66 + r() * 0.45);
+          const leaf = (out, up, across) => [cx + dx * out - dz * across, 0.24 + h * up, z + dz * out + dx * across];
+          beds.face([leaf(0, 0, 0), leaf(0.23, 0.67, -0.17), leaf(0.36, 1, 0), leaf(0.23, 0.67, 0.17)],
+            [dx * 0.8, 0.6, dz * 0.8], Array(4).fill([-10, k === 0 ? LEAF : colour]));
+        }
+      }
+    }
+  }
   // Split ends sit just proud of the bark. At this distance only the two
   // sides of the whole stack need depth. Keep it below the sills.
   function firewood(wall, centre, base, pieces, rows) {
@@ -134,12 +193,20 @@ export function dressCottage(out, name, winter) {
     wing.pane(1.45, 1.4, 0.95, 1.3, 2);
     wing.pane(3.55, 1.4, 0.95, 1.3, 1);
     wing.pane(2.5, 3.75, 0.85, 1.1, 3);
+    if (!winter) {
+      for (const x of [1.45, 3.55]) flowers(wing, x);
+      garden(-1);
+    }
   } else {
     front.pane(-4, 1.4, 0.95, 1.25, 3);
     front.pane(-1.9, 1.4, 0.95, 1.25, 1);
     front.pane(4.1, 1.4, 0.95, 1.25, 0);
     front.door(door, 0.55, 2.05);
     firewood(front, -1.31, 0, 12, 5);
+    if (!winter) {
+      for (const x of [-4, 4.1]) flowers(front, x);
+      garden(1);
+    }
   }
   for (const s of [-1, 1]) {
     const end = wall(modern ? 4.75 : log ? 4.42 : 5.5, s);

@@ -6,7 +6,7 @@
 // the horizon sits where the plate's perspective wants it rather than mid-glass.
 
 import { HALF_SPAN } from './crossings.js';
-import { ARM, MAX_FLOCK } from './scenery.js';
+import { ARM, GATE, MAX_FLOCK } from './scenery.js';
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -522,21 +522,28 @@ vec3 footpath(vec3 c, vec2 p, float fine, float broad) {
   float side = x - uPath.z * t - bend * (1.52 * sign(uPath.z) + 0.32 * broad);
   float grit = textureLod(uNoise, mat2(0.14, 0.08, -0.08, 0.14) * vec2(x, d), min(3.0, pixel * 7.0)).x;
   float edge = abs(side) + 0.42 * grit + 0.26 * fine;
-  float worn = (1.0 - smoothstep(0.29, 0.84, edge)) * smoothstep(uPath.y - 5.0, uPath.y + 0.5, d);
   if (uSnow < 0.5) {
+    float worn = (1.0 - smoothstep(0.29, 0.84, edge)) * smoothstep(uPath.y - 5.0, uPath.y + 0.5, d);
     vec3 dirt = vec3(0.44, 0.37, 0.25) * (0.89 + 0.46 * grit + 0.33 * fine + 0.22 * c.g);
     return mix(c, dirt, worn * 0.82);
   }
-  // The low lip catches the light. Fade prints where the slope
-  // foreshortens a stride to a pixel or two.
+  // Packed snow between uneven banks. The inside edge is in shadow,
+  // the heaped snow catches light, and prints fade with foreshortening.
+  // Fade into the snow before the 36.5 m grass row can cut the path off.
+  float start = smoothstep(uPath.y + 1.5, uPath.y + 4.5, d);
   float stride = (uPath.w - d) / 0.69 + 0.44 * fine;
   float foot = mod(floor(stride), 2.0) * 2.0 - 1.0;
   float along = fract(stride) - 0.5;
   vec2 boot = vec2((side - foot * (0.125 + along * 0.043) - 0.29 * fine) / 0.098, along / 0.27);
   float dent = dot(boot, boot) + 0.52 * grit;
   float print_ = (1.0 - smoothstep(0.16, 1.62, dent)) * (1.0 - smoothstep(0.09, 0.38, pixel));
-  float ridge = smoothstep(0.38, 0.66, edge) * (1.0 - smoothstep(0.66, 0.98, edge));
-  return c * (1.0 + 0.029 * ridge * worn - worn * (0.074 + 0.083 * grit + 0.043 * fine + (0.19 - 0.46 * along) * print_));
+  float cut = abs(side) + 0.19 * grit + 0.09 * fine + 0.26 * broad;
+  float floor_ = 1.0 - smoothstep(0.51, 0.75, cut);
+  float hollow = smoothstep(0.10, 0.56, cut) * (1.0 - smoothstep(0.56, 0.75, cut));
+  float mound = smoothstep(0.58, 0.83, cut) * (1.0 - smoothstep(0.83, 1.34, edge));
+  vec3 packedSnow = vec3(0.88, 0.90, 0.94) - (0.10 * grit + 0.06 * fine + (0.17 - 0.40 * along) * print_);
+  float shade = 0.062 + 0.06 * uDir.x * clamp(side * 4.0, -1.0, 1.0);
+  return c * mix(vec3(1.0), mix(vec3(1.0), packedSnow, floor_) + (0.085 + 0.12 * broad) * mound - shade * hollow, start);
 }`;
 
 // The near bank, on our side of the water.
@@ -866,6 +873,10 @@ uniform vec3 uPorch; // wall lantern in local coordinates
 uniform vec3 uRooms; // light on each side, colour temperature
 uniform float uFlash; // the lighthouse lens turning toward the train
 uniform vec2 uFront; // centres of the front windows on houses with two rooms
+// Leaves, flowers, soil and vegetables, as numbered in cottages.js.
+const vec3 GARDEN[7] = vec3[7](vec3(0.15, 0.30, 0.09), vec3(0.33, 0.46, 0.14),
+  vec3(0.98, 0.22, 0.26), vec3(1.0, 0.88, 0.67), vec3(0.21, 0.15, 0.10),
+  vec3(0.20, 0.44, 0.29), vec3(0.53, 0.66, 0.17));
 void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
   float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058))));
@@ -881,7 +892,9 @@ void main() {
   }
   if (vUv.x < -4.5) { // fittings and glazing, only in the trackside clearings
     vec3 c;
-    if (vUv.x < -7.5) {
+    if (vUv.x < -9.5) {
+      c = GARDEN[clamp(int(vUv.y + 0.5), 0, 6)] * uWall * shadeAtWall * (0.76 + 0.36 * dot(n, uDir));
+    } else if (vUv.x < -7.5) {
       c = texture(uCottage, vUv + vec2(9.0, 0.0)).rgb * uWall * shadeAtWall;
       c *= 0.84 + 0.20 * max(0.0, dot(n, uDir));
     } else if (vUv.x < -6.5) {
@@ -911,7 +924,12 @@ void main() {
   if (uTurn.w > 1.5) g.x = 0.0; // new panes replace the low resolution glow
   if (vUv.x < -3.5) { // weathered wood, fish boxes, floats, pole and flag
     t = vUv.y < 5.5 ? vec3(0.42, 0.34, 0.26) : vec3(0.24, 0.19, 0.15);
-    if (vUv.y > 10.5) t = vec3(0.12, 0.37, 0.32); // netting on the rack and pots
+    if (vUv.y > 13.5) t = vec3(0.84, 0.63, 0.34); // hemp rope
+    else if (vUv.y > 12.5) t = vec3(0.17, 0.19, 0.20); // tarred roof
+    else if (vUv.y > 11.5) { // faded red boards, darkened at the foot
+      t = vec3(0.57, 0.27, 0.19) * (0.79 + 0.21 * smoothstep(1.52, 2.32, vLocal.y));
+      t *= 0.96 + 0.09 * sin(13.0 * (vLocal.x + vLocal.z));
+    } else if (vUv.y > 10.5) t = vec3(0.12, 0.37, 0.32); // netting on the rack and pots
     else if (vUv.y > 9.5) {
       vec2 cross_ = abs((vLocal.xy - vec2(7.8, 8.88)) / 0.12 - vec2(7.0, 8.0));
       float band = min(cross_.x, cross_.y);
@@ -1153,12 +1171,19 @@ export const STRIP_CORNERS = 2 * COLUMNS + 2;
 export const STRIPS = {
   vert: `${HEAD}${PLACE}
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aMore; layout(location=3) in vec4 aTint;
-uniform float uShift; uniform sampler2D uNoise;
+uniform float uShift; uniform sampler2D uNoise; uniform vec4 uPath;
 out vec2 vUv; out vec3 vM; flat out vec4 vT;
 void main() { // a ribbon of columns, taller here and shorter there: level, its top would be a ruled line
   vec2 corner = vec2(float(gl_VertexID >> 1) / ${COLUMNS}.0, gl_VertexID & 1);
   float x = mix(aAt.x, aAt.y, corner.x), tall = textureLod(uNoise, vec2(4.0 * aMore.w + (x - aAt.x) / 400.0, 0.21), 0.0).x + 0.8 * textureLod(uNoise, vec2(aMore.w + (x - aAt.x) / 1600.0, 0.67), 0.0).x;
-  float y = aAt.w - 0.3 + corner.y * (0.3 + aMore.x * clamp(0.92 + 0.95 * tall, 0.64, 1.38)); // its foot below the ground, or it would show over a low row before it
+  // Short grass on the approach to an open gate, including the verge
+  // along the first rail. Closed pastures keep their full grass cover.
+  float verge = 1.0;
+  if (uPath.y == ${GATE}.0) {
+    float cut = mix(0.65, 0.13, smoothstep(24.0, 33.0, aAt.z));
+    verge = mix(cut, 1.0, smoothstep(4.5, 7.4, abs(x + uShift - uPath.x)));
+  }
+  float y = aAt.w - 0.3 + corner.y * (0.3 + aMore.x * verge * clamp(0.92 + 0.95 * tall, 0.64, 1.38)); // its foot below the ground, or it would show over a low row before it
   vUv = vec2(aMore.y + (x - aAt.x) * aMore.z, 0.985 - 0.98 * corner.y); // short of its edges, where it would wrap round
   vM = vec3(aAt.z, mix(0.62, 1.0, corner.y), y);
   vT = aTint;

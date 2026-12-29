@@ -287,11 +287,56 @@ function sheep() {
   return m.done();
 }
 
+// A bicycle rests against the top rail. The tyres sit 42 cm uphill
+// toward the track on the sloping verge, just above the post foot.
+function bicycle() {
+  const m = mesh(), normal = unit([0, 0.295, 1]);
+  const point = (x, y, shade, offset = 0) => m.point([x, y + 0.063, 0.42 - 0.295 * y + offset],
+    normal, CELL.dead, 0.5, 0.5, shade, 0, 0, 0);
+  function tube(x, y, u, v, width, shade, offset = 0.04) {
+    const scale = width / (2 * Math.hypot(u - x, v - y));
+    const dx = (y - v) * scale, dy = (u - x) * scale;
+    m.quad(point(x - dx, y - dy, shade, offset), point(u - dx, v - dy, shade, offset),
+      point(x + dx, y + dy, shade, offset), point(u + dx, v + dy, shade, offset));
+  }
+  for (const x of [-0.54, 0.54]) {
+    const rim = Array.from({ length: 20 }, (_, i) => {
+      const a = TAU * i / 20;
+      const arc = (r, shade) => point(x + r * Math.cos(a), 0.35 + r * Math.sin(a), shade);
+      return [arc(0.35, 0.18), arc(0.294, 0.18), arc(0.294, 1.75), arc(0.267, 1.75)];
+    });
+    rim.forEach((p, i) => {
+      const q = rim[(i + 1) % rim.length];
+      m.quad(p[0], q[0], p[1], q[1]);
+      m.quad(p[2], q[2], p[3], q[3]);
+    });
+    for (let i = 0; i < 4; i++) {
+      const dx = 0.28 * Math.cos(i * TAU / 8), dy = 0.28 * Math.sin(i * TAU / 8);
+      tube(x - dx, 0.35 - dy, x + dx, 0.35 + dy, 0.018, 1.1, -0.01);
+    }
+  }
+  // Rear stays, seat tube, crossbar, down tube and fork.
+  tube(-0.54, 0.35, -0.07, 0.29, 0.05, 0.34);
+  tube(-0.54, 0.35, -0.22, 0.79, 0.049, 0.34);
+  tube(-0.07, 0.29, -0.25, 0.92, 0.06, 0.38);
+  tube(-0.22, 0.79, 0.34, 0.85, 0.06, 0.36);
+  tube(-0.07, 0.29, 0.39, 0.75, 0.065, 0.36);
+  tube(0.54, 0.35, 0.31, 0.96, 0.055, 0.34);
+  tube(-0.40, 0.94, -0.11, 0.92, 0.085, 0.16);
+  tube(0.31, 0.95, 0.43, 1.03, 0.05, 1.72, 0.05);
+  tube(0.46, 1.03, 0.26, 1.03, 0.06, 0.17);
+  tube(-0.07, 0.29, 0.04, 0.17, 0.04, 1.65, 0.08);
+  tube(-0.02, 0.17, 0.11, 0.17, 0.046, 0.19, 0.09);
+  return m.done();
+}
+
 // Short lengths of retaining wall and split rail fence. The same stone,
 // end grain and dead wood as the forest floor, in the near-bank batch.
-function trackside(kind) {
+function trackside(kind, winter = false) {
   const wall = kind === 'wall';
   const m = mesh(), r = rng(473);
+  // Keep the mailbox rigid without the winter brightening used for stones.
+  const motion = kind === 'mailbox' ? 0 : -1;
   function block(left, right, low, high, z, depth, cell, shade) {
     const front = z + depth, back = z - depth;
     // Crop below the moss at the top of the stone tile.
@@ -300,7 +345,7 @@ function trackside(kind) {
       m.quad(...[0, 1, 2, 3].map((i) => {
         const u = i % 2, v = i >> 1;
         const p = add(add(origin, across, u), up, v);
-        return m.point(p, normal, cell, u, start + (1 - v) * height, light * shade, snow, 0);
+        return m.point(p, normal, cell, u, start + (1 - v) * height, light * shade, snow, 0, motion);
       }));
     };
     const x = [right - left, 0, 0], y = [0, high - low, 0], out = [0, 0, 2 * depth];
@@ -323,13 +368,22 @@ function trackside(kind) {
     // Each section owns its left post. Only the last needs a post to
     // its right, so neighbouring sections never draw the same timber twice.
     const post = (x) => block(x - 0.05, x + 0.05, -0.14, 0.95 + 0.07 * r(), 0, 0.06, CELL.dead, 0.88);
-    if (kind === 'post') post(0);
+    if (kind === 'mailbox') {
+      // Mounted on the track side of the gatepost, proud of the upper rail.
+      post(0);
+      block(-0.085, 0.085, 0.72, 0.94, 0.09, 0.04, CELL.dead, 0.82);
+      block(-0.128, 0.128, 0.65, 0.96, 0.20, 0.08, CELL.dead, 0.55);
+      block(-0.145, 0.145, 0.94, 1.0, 0.21, 0.102, CELL.dead, 0.82);
+      block(-0.105, 0.105, 0.87, 0.90, 0.285, 0.008, CELL.dead, 0.20);
+      block(-0.075, 0.075, 0.76, 0.81, 0.285, 0.008, CELL.birchBark, 1.45);
+      if (winter) block(-0.151, 0.151, 1.0, 1.048, 0.21, 0.108, CELL.birchBark, 1.2);
+    } else if (kind === 'post') post(0);
     else {
       for (const x of [-2.5, -5 / 6, 5 / 6]) post(x);
       for (const y of [0.39, 0.77]) block(-2.5, 2.5, y, y + 0.095, 0.08, 0.034, CELL.dead, 1.15);
     }
   }
-  return m.done(true);
+  return m.done();
 }
 
 // The face of each cutting and the scrub on top share the same skyline.
@@ -425,10 +479,10 @@ const rooted = (model) => {
 export function growTrees(winter = false) {
   const near = winter ? NEAR_BARE : NEAR, far = winter ? { ...FAR, bare: true, forks: 2, size: 0.10, sheets: 1, trim: 0 } : FAR;
   return {
-    ...(!winter && { nearsheep: sheep() }),
+    ...(!winter && { nearsheep: sheep(), nearbike: bicycle() }),
     nearcut1: cutting(RIDGES.nearcut1, 52), nearcut2: cutting(RIDGES.nearcut2, 85), nearcut3: cutting(RIDGES.nearcut3, 90),
     nearmarker: marker(),
-    nearwall: trackside('wall'), nearfence: trackside('fence'), nearpost: trackside('post'),
+    nearwall: trackside('wall'), nearfence: trackside('fence'), nearpost: trackside('post'), nearmailbox: trackside('mailbox', winter),
     spruce1: spruce(1, { ...CONIFER, wide: 0.205 }), spruce2: spruce(2, { ...CONIFER, wide: 0.29 }), spruce3: spruce(3, { ...CONIFER, wide: 0.25, boughs: 6 }),
     spruce4: spruce(4, { ...CONIFER, wide: 0.27 }), spruce5: spruce(5, { ...CONIFER, wide: 0.23 }),
     pine1: pine(11, { cushions: 13, sheets: 5 }), pine2: pine(12, { cushions: 16, sheets: 5 }), pine3: pine(13, { cushions: 14, sheets: 5 }),

@@ -57,11 +57,16 @@ Gusts ripple the reflections on open water. In sheltered inlets the
 water stays calmer. Look for turquoise shallows around nearby islands
 in daylight.
 
-Stone walls and wooden fences line the tracks. Pairs of posts mark
-the openings in the fences. In
-summer, the fences close where sheep and lambs graze near the cottages.
-Look for stacks of firewood against the walls. In winter, boot prints
-follow the snowy paths from the gates to the front steps.
+Stone walls and wooden fences line the tracks. Look for a mailbox
+on the left post of an open cottage gate. In winter, snow caps the
+lid and boot prints follow a cleared path between banks of snow
+to the front steps.
+
+In summer, flowers spill over the window boxes on red and yellow
+cottages. Rows of vegetables grow in raised beds beside the houses.
+A bicycle leans against the fence at some open gates. Where sheep
+and lambs graze, the fence is closed.
+Look for stacks of firewood against the walls.
 The red log cabin has a shingled roof with small patches of moss. After
 dusk, look through the nearby cottage windows for lamps, books and plants.
 
@@ -70,8 +75,9 @@ leave trails of foam between the headlands. Look for wet rocks and driftwood
 along the shore and tree shadows on the opposite bank. As you pass the
 islands, you can see around the sides of cabins and lighthouses. Look
 for the keeper's white cottage below the tall, striped lighthouse. On some
-islands a rowboat bobs beside a dock where fishing pots are stacked and
-a net hangs to dry. The Norwegian flag above it comes down at dusk.
+islands a rowboat bobs beside a weathered fishing shed. A coil of rope
+hangs by the doors, fishing pots are stacked on the dock and a net
+hangs to dry. The Norwegian flag above it comes down at dusk.
 Sometimes a flock of gulls takes off from the rocks. At a narrow inlet, you
 may see another train cross in front of a waterfall and disappear into a
 tunnel.

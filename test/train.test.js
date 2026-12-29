@@ -766,7 +766,7 @@ describe('the 3D trees', () => {
       const { stands, runs } = s.view;
       const posts = [], ends = new Set();
       for (const { name, from, count } of runs) {
-        if (name !== 'nearfence' && name !== 'nearpost') continue;
+        if (!['nearfence', 'nearpost', 'nearmailbox'].includes(name)) continue;
         const { at } = set[name];
         // Front face corners at ground level identify the edges of each post.
         const feet = [], rails = new Set();
@@ -774,7 +774,7 @@ describe('the 3D trees', () => {
           const [x, y, , , , nz] = at.subarray(i);
           if (nz !== 1) continue;
           if (y < 0) feet.push(x);
-          else if (y < 0.9) rails.add(x);
+          else if (name === 'nearfence' && y < 0.9) rails.add(x);
         }
         for (let j = from; j < from + count; j++) {
           const [origin, , , size] = stands.subarray(j * STAND_FLOATS);
@@ -804,6 +804,8 @@ describe('the 3D trees', () => {
       else expect(opening).toBeCloseTo(0);
       const { path } = s.view.homes.find((h) => h.own);
       expect(path.start).toBe(winter ? 35 : 53);
+      expect(positions('nearmailbox')).toHaveLength(winter ? 1 : 0);
+      expect(positions('nearbike')).toHaveLength(0);
       const flock = positions('nearsheep');
       if (winter) expect(flock).toHaveLength(0);
       else expect(flock.length).toBeGreaterThanOrEqual(3);
@@ -812,6 +814,70 @@ describe('the 3D trees', () => {
         expect(y).toBeGreaterThan(2);
         expect(wooded(base + dx, d)).toBeGreaterThan(0);
       }
+    }
+  });
+
+  it('mounts one mailbox on the left gatepost and adds a snow cap only in winter', () => {
+    for (const { route, winter, set } of all) {
+      const s = createScenery(route, noise, winter, Object.keys(set));
+      const { x } = cabinAt(50);
+      s.update(x);
+      const { base, stands, runs } = s.view;
+      const mail = runs.filter(r => r.name === 'nearmailbox');
+      expect(mail).toHaveLength(1);
+      expect(mail[0].count).toBe(1);
+      const [dx, , d] = stands.subarray(mail[0].from * STAND_FLOATS);
+      expect(base + dx).toBeCloseTo(x - 2.6);
+      expect(d).toBe(35);
+      expect(set.nearmailbox.at.every((v, i) => i % TREE_FLOATS !== 11 || v === 0)).toBe(true);
+      const heights = set.nearmailbox.at.filter((v, i) => i % TREE_FLOATS === 1);
+      expect(Math.max(...heights)).toBeCloseTo(winter ? 1.048 : 1);
+    }
+  });
+
+  it('leaves bicycles out of closed pastures and some open summer gates', () => {
+    const s = createScenery('norway', noise, false, Object.keys(all[0].set));
+    // Yard 16 would get a bicycle if the pasture opened. Yard 96 is open
+    // but has no bicycle, so neither rule can mask a failure of the other.
+    for (const [yard, start] of [[16, 53], [96, 35]]) {
+      s.update(cabinAt(yard).x);
+      expect(s.view.homes[0].path.start).toBe(start);
+      expect(s.view.runs.some(r => r.name === 'nearbike')).toBe(false);
+    }
+  });
+
+  it('leans a summer bicycle against the first rail clear of the gate', () => {
+    for (const { route, winter, set } of all) {
+      const s = createScenery(route, noise, winter, Object.keys(set));
+      const { x } = cabinAt(50);
+      s.update(x);
+      const { base, stands, runs } = s.view;
+      const bike = runs.find(r => r.name === 'nearbike');
+      if (winter) {
+        expect(bike).toBeUndefined();
+        expect(set.nearbike).toBeUndefined();
+        continue;
+      }
+      expect(bike.count).toBe(1);
+      const [dx, , d, size, cos] = stands.subarray(bike.from * STAND_FLOATS);
+      expect([d, size, cos]).toEqual([35, 1, 1]);
+      const { at } = set.nearbike;
+      const wheels = new Set();
+      let railGap = Infinity;
+      for (let i = 0; i < at.length; i += TREE_FLOATS) {
+        const [px, y, z] = at.subarray(i);
+        const offset = base + dx + px - x;
+        expect(offset).toBeGreaterThan(2.6);
+        expect(offset).toBeLessThan(2.6 + 1.35 * 5 / 3);
+        expect(at[i + 11]).toBe(0); // no wind
+        if (y >= 1.35 * 0.77 && y <= 1.35 * 0.865) railGap = Math.min(railGap, z - 1.35 * 0.114);
+        if (y < 0.07) {
+          expect(y).toBeCloseTo(z * 1.1 / 7, 2); // both tyres touch the sloping verge
+          wheels.add(Math.sign(px));
+        }
+      }
+      expect(wheels.size).toBe(2);
+      expect(Math.abs(railGap)).toBeLessThan(0.01);
     }
   });
 
@@ -828,8 +894,14 @@ describe('the 3D trees', () => {
       expect(h.cos * h.path.dx + h.sin * dz).toBeCloseTo(door);
       expect(h.cos * dz - h.sin * h.path.dx).toBeCloseTo(foot);
       for (const { from, count } of runs) for (let i = from; i < from + count; i++) {
-        const [dx, , d] = stands.subarray(i * STAND_FLOATS);
-        if (d >= 28 && d <= 53) expect(Math.abs(base + dx - x)).toBeGreaterThan(1.5);
+        const [dx, , d, height] = stands.subarray(i * STAND_FLOATS);
+        const offset = base + dx - x;
+        if (d >= 16 && d < h.path.start) {
+          // Leave sightlines to the mailbox and to the first rail on the right.
+          const room = (offset < 0 ? 3 : 4.6) + Math.min(height, 1.5);
+          expect(Math.abs(offset)).toBeGreaterThanOrEqual(room);
+        }
+        if (d >= h.path.start && d <= 53) expect(Math.abs(offset)).toBeGreaterThan(1.5);
       }
     }
   });
@@ -1091,7 +1163,8 @@ describe('the building models', () => {
         const { first, detail, porch } = runs[name];
         expect(porch.every(Number.isFinite)).toBe(true);
         expect(detail % 3).toBe(0);
-        let panes = 0, roof = 0, logs = 0;
+        let panes = 0, roof = 0, logs = 0, flowers = 0;
+        const beds = new Set();
         for (let i = first - detail; i < first; i++) {
           const [, , , nx, ny, nz, u, v] = at.subarray(i * HOME_FLOATS);
           expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 3);
@@ -1104,7 +1177,20 @@ describe('the building models', () => {
             }
             continue;
           }
-          if (u <= -8) {
+          if (u <= -10) {
+            expect(u).toBe(-10);
+            expect(Number.isInteger(v) && v >= 0 && v <= 6).toBe(true);
+            const [x, y, z] = at.subarray(i * HOME_FLOATS);
+            if (Math.abs(x) < 6) {
+              expect(y).toBeLessThan(1.6);
+              flowers++;
+            } else {
+              expect(Math.abs(x)).toBeLessThan(12);
+              expect(Math.abs(z)).toBeLessThan(2.4);
+              expect(y).toBeGreaterThan(0.23);
+              if (v === 4) beds.add(Math.round((Math.abs(x) - 7) / 1.72));
+            }
+          } else if (u <= -8) {
             expect(u >= -9 && v >= 2 / 3 && v <= 1).toBe(true);
             roof++;
           } else {
@@ -1114,6 +1200,9 @@ describe('the building models', () => {
         }
         expect(panes).toBeGreaterThan(0);
         expect(logs).toBeGreaterThan(0);
+        const planted = set === 'norway' && ['redhouse', 'ochrehouse'].includes(name);
+        expect(flowers > 0).toBe(planted);
+        expect(beds.size).toBe(planted ? 3 : 0);
         expect(roof).toBe(name === 'turfcabin' && set === 'norway' ? 6 : 0);
       }
     }
@@ -1213,6 +1302,26 @@ describe('the islands', () => {
       else pots = true;
     }
     expect(net && pots).toBe(true);
+  });
+
+  it('keeps the shed and coiled rope on the extended landing in both seasons', () => {
+    for (const set of ['norway', 'norway-winter']) {
+      const { at, islands: { cabin: { first, bare, count } } } = raiseHomes(set);
+      const materials = new Set();
+      for (let i = first; i < first + count; i++) {
+        const [x, y, z, , ny, nz, u, v] = at.subarray(i * HOME_FLOATS);
+        if (u !== -4 || v < 12) continue;
+        expect(i).toBeGreaterThanOrEqual(first + bare);
+        expect(x).toBeGreaterThan(-8.5);
+        expect(x).toBeLessThan(-2.7);
+        expect(y).toBeGreaterThanOrEqual(1.46);
+        expect(z).toBeGreaterThan(-12);
+        if (v === 13) expect(ny).toBeGreaterThan(0.8);
+        if (v === 14) expect(nz).toBeCloseTo(-1);
+        materials.add(v);
+      }
+      expect(materials).toEqual(new Set([12, 13, 14]));
+    }
   });
 
   it('keeps the moored dinghy and its oars between the dock and the shipping lane', () => {

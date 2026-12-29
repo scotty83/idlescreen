@@ -103,6 +103,43 @@ function buildIslands(out, runs, winter) {
       face(top[0], top[2], top[1], paint);
       face(top[0], top[3], top[2], paint);
     }
+    // A fishing shed on the inshore end of the same deck. The dock,
+    // shed and gear are omitted together on the smaller skerries.
+    timber(-4.5, -11, 8.4, 2, 1.05, 1.46);
+    timber(-5.6, -7.9, 5.8, 4.2, 1.05, 1.46);
+    for (const x of [-8.3, -5.6, -2.9]) for (const z of [-11.75, -9.8, -6.1]) {
+      timber(x, z, 0.28, 0.28, -0.5, z < -11 ? 1.8 : 1.2, 6);
+    }
+    timber(-5.6, -8, 4.9, 4, 1.46, 4.18, 12);
+    for (const z of [-10, -6]) {
+      const a = [-8.05, 4.18, z], b = [-3.15, 4.18, z], ridge = [-5.6, 5.55, z];
+      if (z === -10) face(a, ridge, b, 12);
+      else face(b, ridge, a, 12);
+    }
+    for (const side of [-1, 1]) {
+      const eave = -5.6 + side * 2.76;
+      const a = [-5.6, 5.55, -10.36], b = [eave, 4.01, -10.36];
+      const c = [-5.6, 5.55, -5.7], d = [eave, 4.01, -5.7];
+      const roof = side > 0 ? [a, c, d, b] : [b, d, c, a];
+      face(roof[0], roof[1], roof[2], 13);
+      face(roof[0], roof[2], roof[3], 13);
+      const lower = ([x, y, z]) => [x, y - 0.18, z];
+      const [left, right] = side > 0 ? [a, b] : [b, a];
+      face(left, right, lower(right), 9);
+      face(left, lower(right), lower(left), 9);
+    }
+    timber(-5.2, -10.05, 2.04, 0.14, 1.46, 3.77, 6);
+    timber(-5.2, -10.16, 2.34, 0.18, 3.77, 3.93, 9);
+    for (const x of [-6.22, -4.18]) timber(x, -10.13, 0.14, 0.14, 1.46, 3.77, 9);
+    // Loops hung on a peg by the doors, with stacked fish boxes below.
+    timber(-7.14, -10.15, 0.14, 0.32, 3.56, 3.72, 6);
+    for (const r of [0.46, 0.28]) {
+      const loop = radius => Array.from({ length: 12 }, (_, i) =>
+        [-7.14 + radius * Math.cos(i * Math.PI / 6), 3.09 + 1.32 * radius * Math.sin(i * Math.PI / 6), -10.2]);
+      join(loop(r - 0.12), loop(r), 14);
+    }
+    timber(-7.3, -10.87, 1.46, 0.96, 1.46, 2.02, 7);
+    timber(-7.2, -10.82, 1.32, 0.94, 2.02, 2.53, 7);
     timber(7.8, -7.5, 1.9, 6, 1.12, 1.48);
     timber(4.5, -11, 9.6, 2, 1.05, 1.46);
     for (const x of [0, 3, 6, 9]) for (const z of [-10.2, -11.8]) {
