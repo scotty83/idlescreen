@@ -791,7 +791,8 @@ describe('the cabin', () => {
   });
 
   it('puts both wall lights on one switch, and leaves the table lamp its own', async () => {
-    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night' });
+    // Stay in open water by the harbour so a tunnel cannot repaint the cabin mid-check.
+    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'dining', touch: true, light: 'night', from: 22796 });
     expect(v.cabin).toBe('dining');
     const [left, right, table] = lamps(v);
     expect(last(true).map((d) => d.name)).toEqual(['dining-night', 'dining-lit-wall', 'dining-lit-table']);

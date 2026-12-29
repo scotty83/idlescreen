@@ -60,6 +60,11 @@ Gusts ripple the reflections on open water. In sheltered inlets the
 water stays calmer. Small waves break against the rocky shore and
 over the turquoise shallows around nearby islands.
 
+Across some of the wider fjords, fishing villages line the rocky islands.
+Look for red cabins, long net sheds and ochre warehouses along the timber
+quays. Fishing boats bob at their moorings. As dusk falls, the buildings
+light up at different times. Windows and quay lamps reflect in the water.
+
 In winter, a gust sometimes blows snow off a spruce branch.
 
 Stone walls and wooden fences line the tracks. Look for a mailbox
@@ -87,8 +92,9 @@ Sometimes a flock of gulls takes off from the rocks. At a narrow inlet, you
 may see another train cross in front of a waterfall and disappear into a
 tunnel.
 
-Village windows light up one by one at dusk. At night, you may see a
-lighthouse beam sweep across the water. Lights from houses and boats
+In the small shoreline hamlets, houses light up one by one at dusk.
+At night, you may see a lighthouse beam sweep across the water.
+Lights from houses and boats
 shimmer in the fjord. The cabin lamps cast faint double reflections in
 the glass. In the woods, you may also catch a faint reflection of the table.
 Clouds soften the moonlight. As the northern lights drift

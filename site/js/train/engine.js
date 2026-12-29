@@ -37,6 +37,7 @@ const HEAVE = 0.025; // and lifts it, in metres: felt up close
 const SPARE = [FARTHEST[0] + 0.001, FARTHEST[1] * PLATE_ASPECT + 0.001];
 const ROOMY = 1 / (1 - 2 * Math.max(...SPARE));
 const ART = 'assets/train/';
+const DINGHY = [MOORING];
 const SHARPEST = 1.25; // canvas pixels to a CSS one, at most, where the screen has them: more is lost in the motion, and costs smoothness
 // Snow hangs in the air and the train runs through it: distance and cell size,
 // metres. The near ones say how fast the train goes, the far ones how deep the air is.
@@ -298,6 +299,11 @@ function createRenderer(gl, route, noise, art, winter, still) {
   for (const built of [homes, fleet]) built.vao = vao(() => {
     buffer(built.at);
     [[3, 0], [3, 3], [2, 6]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, HOME_FLOATS * 4, from * 4); });
+    if (built.dusk) {
+      buffer(built.dusk);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+    }
   });
   const quad = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
   const instanced = (data, floats, attrs, square = true) => {
@@ -674,7 +680,8 @@ function createRenderer(gl, route, noise, art, winter, still) {
       for (let i = 0; i < scenery.view.islands.length; i++) {
         const island = scenery.view.islands[i];
         if (beams[i]) gl.uniform1f(u.uFlash, beams[i].flash);
-        const { first, bare, count } = homes.islands[island.name];
+        const model = homes.islands[island.name];
+        const { first, bare, count } = island.alternate ? model.alternate : model;
         gl.uniform4f(u.uHome, island.x - x, 0, island.d, island.size);
         gl.uniform4f(u.uTurn, island.cos, island.sin, 1, 0);
         gl.uniform3f(u.uRide, island.way, 0, 0);
@@ -682,17 +689,20 @@ function createRenderer(gl, route, noise, art, winter, still) {
       }
       // And the boats, which are built the same way.
       unit(1, tex.hulls); unit(2, tex.ports); gl.bindVertexArray(fleet.vao);
-      // A dinghy rides against the landing, in the same local frame as
-      // the jetty. It has neither a wake nor a place in the shipping lane.
+      // Moored boats share their quay's local frame and have no wake.
       for (const isle of scenery.view.islands) {
-        if (!isle.landing) continue;
-        const a = MOORING.x * isle.way, b = MOORING.z;
-        const bob = Math.sin(clock * 1.1 + isle.sin * 8);
-        gl.uniform4f(u.uHome, isle.x - x + isle.size * (a * isle.cos - b * isle.sin), 0.05 * bob,
-          isle.d + isle.size * (a * isle.sin + b * isle.cos), isle.size * MOORING.size);
-        gl.uniform4f(u.uTurn, isle.cos, isle.sin, 0.93, 0);
-        gl.uniform3f(u.uRide, isle.way, 0.008 * bob, 0.02 * Math.sin(clock * 1.24));
-        gl.drawArrays(gl.TRIANGLES, fleet.runs.rowboat.first, fleet.runs.rowboat.count);
+        const berths = isle.landing ? DINGHY : homes.islands[isle.name].berths;
+        if (!berths) continue;
+        for (const berth of berths) {
+          const a = berth.x * isle.way, b = berth.z;
+          const bob = Math.sin(clock * 1.1 + isle.sin * 8 + a);
+          gl.uniform4f(u.uHome, isle.x - x + isle.size * (a * isle.cos - b * isle.sin), 0.05 * bob,
+            isle.d + isle.size * (a * isle.sin + b * isle.cos), isle.size * berth.size);
+          gl.uniform4f(u.uTurn, isle.cos, isle.sin, 0.93, 0);
+          gl.uniform3f(u.uRide, isle.way * berth.way, 0.008 * bob, 0.02 * Math.sin(clock * 1.24 + a));
+          const hull = fleet.runs[berth.name];
+          gl.drawArrays(gl.TRIANGLES, hull.first, hull.count);
+        }
       }
       for (const b of scenery.view.boats) {
         gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform3f(u.uRide, b.way, b.pitch, b.roll);

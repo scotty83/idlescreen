@@ -874,6 +874,8 @@ void main() {
 export const HOUSES = {
   vert: `${HEAD}${NOISE}${TERRAIN}${PLACE}${MIST}
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec2 aUv;
+layout(location=3) in float aDusk;
+flat out float vDusk;
 uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, 0 across the water / 1 nearby / 2 detailed
 uniform vec3 uRide; // facing, pitch and roll
 uniform float uWind, uHoist;
@@ -897,7 +899,7 @@ void main() {
   }
   vec3 way = vec3(uRide.x, 1.0, 1.0), p = turned(local * way) * uHome.w;
   p += vec3(-uRide.y * p.y, uRide.y * p.x + uRide.z * p.z, -uRide.z * p.y);
-  vN = turned(normal * way); vUv = aUv; vLocal = aAt;
+  vN = turned(normal * way); vUv = aUv; vLocal = aAt; vDusk = aDusk;
   vP = uHome.xyz + p; // out from the window is away from the viewer
   vOver = 0.0; vLean = vec2(0.0); vCloud = oct(9, uHome.xz).x;
   if (aUv.x == -1.0) {
@@ -911,6 +913,7 @@ void main() {
 }`,
   frag: `${HEAD}${NOISE}${AIR}${SNOW}${SHORE}
 in vec3 vN; in vec2 vUv, vLean; in vec3 vP, vLocal; in float vOver, vCloud, vMist; out vec4 o;
+flat in float vDusk;
 uniform sampler2D uArt, uGlow, uCottage; uniform float uHard; uniform vec4 uTurn; uniform vec3 uWall;
 uniform vec3 uPorch; // wall lantern in local coordinates
 uniform vec3 uRooms; // light on each side, colour temperature
@@ -927,6 +930,11 @@ void main() {
   vec3 lamp = mix(vec3(1.0, 0.67, 0.28), vec3(1.0, 0.89, 0.56), uRooms.z);
   float room = vLocal.x < 0.0 ? uRooms.x : uRooms.y;
   if (vLocal.y > 3.15) room = max(uRooms.x, uRooms.y); // upstairs, including central gables
+  if (vDusk > 0.0) { // Harbour buildings share a draw, but keep their own hours.
+    float start = 0.08 + 0.54 * vDusk;
+    room = smoothstep(start, start + 0.24, room) * (0.60 + 0.40 * fract(vDusk * 7.0));
+    lamp *= mix(vec3(1.0, 0.88, 0.78), vec3(1.0, 1.08, 1.20), fract(vDusk * 3.0));
+  }
   float shadeAtWall = uTurn.z * (0.80 + 0.20 * smoothstep(-0.4, 1.4, vLocal.y)) * mix(1.0, clouds(vCloud), 0.50);
   vec3 spill = vec3(0.0);
   if (uTurn.w > 1.5) {
@@ -967,7 +975,8 @@ void main() {
   if (uTurn.w > 1.5) g.x = 0.0; // new panes replace the low resolution glow
   if (vUv.x < -3.5) { // weathered wood, fish boxes, floats, pole and flag
     t = vUv.y < 5.5 ? vec3(0.42, 0.34, 0.26) : vec3(0.24, 0.19, 0.15);
-    if (vUv.y > 13.5) t = vec3(0.84, 0.63, 0.34); // hemp rope
+    if (vUv.y > 14.5) t = vec3(0.83, 0.79, 0.65); // unlit quay lamp
+    else if (vUv.y > 13.5) t = vec3(0.84, 0.63, 0.34); // hemp rope
     else if (vUv.y > 12.5) t = vec3(0.17, 0.19, 0.20); // tarred roof
     else if (vUv.y > 11.5) { // faded red boards, darkened at the foot
       t = vec3(0.57, 0.27, 0.19) * (0.79 + 0.21 * smoothstep(1.52, 2.32, vLocal.y));
@@ -982,7 +991,7 @@ void main() {
     else if (vUv.y > 7.5) t = vec3(0.95, 0.36, 0.07);
     else if (vUv.y > 6.5) t = vec3(0.60, 0.41, 0.22) * (0.78 + 0.22 * sin(vLocal.y * 24.0));
     t *= (0.60 + 0.46 * max(0.0, dot(n, uDir))) * mix(0.48, 1.0, smoothstep(0.0, 0.9, vLocal.y));
-    g = vec2(0.0, smoothstep(0.50, 0.95, n.y));
+    g = vec2(step(14.5, vUv.y), smoothstep(0.50, 0.95, n.y)); // quay lamps
   } else if (vUv.x < -2.5) { // whitewashed tower, red bands, ironwork and lantern
     t = vUv.y < 1.5 ? vec3(0.91, 0.89, 0.81) : vUv.y < 2.5 ? vec3(0.69, 0.13, 0.08) : vec3(0.12, 0.15, 0.17);
     vec2 radial = vLocal.xz + vec2(4.4, 0.5);

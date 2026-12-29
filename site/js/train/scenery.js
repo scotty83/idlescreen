@@ -10,6 +10,7 @@ import { ATLAS } from './atlas.js';
 import { HOUSES } from './houses.js';
 import { BOATS } from './boats.js';
 import { BANK, BEACON_OFFSET } from './homes.js';
+import { HARBOURS } from './harbours.js';
 import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 import { CUT_HEIGHT, RIDGES } from './trees.js';
@@ -315,10 +316,11 @@ function meshHeight(noise, x, d, [cols, rows]) {
 
 // The buildings of a Norwegian hamlet (their sizes are with their shapes, in
 // houses.js), and those that belong on the water.
-const HOMES = HOUSES.norway.models, AFLOAT = ['boathouse', 'rorbuer', 'sauna', 'wharf'];
-// Houses with separate rooms either side of the front door. Centres of
-// their windows and, where present, a chimney along the ridge in model metres.
+const HOMES = HOUSES.norway.models, AFLOAT = ['boathouse', 'rorbuer', 'sauna', 'wharf', 'netshed', 'fishloft', 'smokehouse', 'fisherhut'];
+// Window centres either side of the door, then the chimney's x and
+// optional depth along the ridge, in model metres.
 const ROOMS = {
+  strandhouse: [-2.15, 2.15, 0, 2.3], longhouse: [-3.8, 4.98, -1.35], bunkhouse: [-4, 2.7, 2.55],
   whitehouse: [-4.3, 4.3, -3.2], yellowhouse: [-3.5, 3.5, 2.8],
   redhouse: [-3.35, 2.5, -1.6], ochrehouse: [-2.95, 4.1, -0.8],
   greenhouse: [-3.3, 3.3, 2.6], bluecabin: [-3.2, 3.3, -2.4],
@@ -330,8 +332,8 @@ const ROOMS = {
 // which leaves some for the odd ones between them. A church is a rare sight.
 // Yellow is the other colour of the fishing villages: six in ten have some, and where
 // the red one stands on the water it is the merchant's warehouse, on the quay beside it.
-const REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'];
-const YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse'];
+const REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer', 'netshed', 'bunkhouse', 'smokehouse', 'fisherhut'];
+const YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse', 'fishloft'];
 const CHURCHES = ['church', 'stavechurch'];
 export function hamlet(i) {
   const r = rng((Math.imul(i, 0x9e3779b1) ^ 0x51ed) >>> 0), n = pick(r, [1, 2, 2, 3, 3, 4, 5]);
@@ -481,6 +483,50 @@ function lanes(noise, sprites, winter) {
     const { wide, front, back } = HOMES[name], room = 0.8 + h * SPREAD[kind.slice(0, 4)];
     return Math.abs(x - hx) < wide * k + room && d > hd - front * k - room - 3 && d < hd + back * k + room;
   };
+  // Every four arms include one grand fjord. Alternate waterfronts at
+  // the sites that fit, and reverse the view across the group boundary.
+  // If none were picked, try the grand one to break up a long empty run.
+  const harbours = new Map(), names = Object.keys(HARBOURS);
+  function harbour(i) {
+    const group = Math.floor(i / 4), start = group * 4;
+    if (!harbours.has(group)) {
+      if (harbours.size >= 3) harbours.delete(harbours.keys().next().value);
+      const sites = Array.from({ length: 4 }, (_, k) => locate(start + k));
+      if (!sites.some(Boolean)) {
+        const grand = sites.findIndex((_, k) => arm(start + k).rise === 22);
+        sites[grand] = locate(start + grand, true);
+      }
+      let choice = Math.floor(chance(group, 0x8c9)() * names.length);
+      for (const site of sites) if (site) {
+        site.name = names[choice++ % names.length];
+        site.flip = group % 2 !== 0;
+      }
+      harbours.set(group, sites);
+    }
+    return harbours.get(group)[i - start];
+  }
+  function locate(i, fallback = false) {
+    const a = arm(i), port = chance(i, 0x2d35);
+    if (a.rise < 18 || (port() > 0.76 && !fallback)) return;
+    const d = 398 + 65 * port(), roof = passage(i).roof;
+    const side = roof ? Math.sign(a.x - roof.x) : port() < 0.5 ? 1 : -1;
+    const offset = side * (0.68 * (a.wide - 170) + 22 * port());
+    const size = 1.1 + port() * 0.16;
+    const turn = (chance(i, 0x18e)() - 0.5) * 0.56, cos = Math.cos(turn), sin = Math.sin(turn);
+    // Leave a channel all around the rotated island. If a point of land
+    // intrudes, try the other bank or ease in toward the middle. Keep
+    // clear of the tunnel or gallery on the other side of the fjord.
+    const clear = x => {
+      for (let u = -120; u <= 120; u += 15) for (let v = -48; v <= 48; v += 16) {
+        if (ground(x + size * (cos * u - sin * v), d + size * (sin * u + cos * v)) > -2) return false;
+      }
+      return true;
+    };
+    const middle = armMiddle(a, d);
+    for (const dx of roof ? [offset, offset * 0.35] : [offset, -offset, 0]) {
+      if (clear(middle + dx)) return { x: middle + dx, d, size, cos, sin };
+    }
+  }
   const all = [
     // Forest along the far shore and up the first slopes.
     { len: 60, reach: 1300, fill(x0, r, put) {
@@ -534,10 +580,12 @@ function lanes(noise, sprites, winter) {
       if (afloat(name, x, depth, h)) put(name, x, depth, -0.4, h, 1, false, r() < 0.5);
     } },
     // And something far out in most fjords, to give them their size.
-    { len: ARM, reach: 1500, fill(x0, r, put, i) {
+    { len: ARM, reach: 1500, harbour, fill(x0, r, put, i) {
       const a = arm(i), d = 620 + r() * 420, x = armMiddle(a, d) + (r() - 0.5) * a.wide * 0.9;
       const flip = r() < 0.5, name = turns(FAR_ISLES, i, 0x3a7);
       if (name && !a.none && afloat(name, x, d, ISLES[name])) put(name, x, d, -0.4, ISLES[name], 1, false, flip);
+      const site = harbour(i);
+      if (site) put(site.name, site.x, site.d, 0, site.size, 1, false, site.flip);
     } },
     // The woods on our own side: thick in stands, with clearings, and now and
     // then a cabin in one.
@@ -823,6 +871,16 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       // Leave the footpath open all the way through the gate, including
       // the brush in front of it. Cull after placement to keep the seed.
       if (d >= 16 && d <= 53 && d !== GATE && inWalk(x, d, h, winter)) return;
+      if (HARBOURS[name]) {
+        const { cos, sin } = lane.harbour(i);
+        const way = flip ? -1 : 1;
+        const alternate = chance(i, 0x793)() < (name === 'haven' ? 0.28 : 0.5);
+        list.push({ x, d, wide: 150 * h, island: { name, x, d, size: h, way, cos, sin, alternate } });
+        for (const [tree, a, b, level, tall] of HARBOURS[name].trees) {
+          put(tree, x + h * (a * way * cos - b * sin), d + h * (a * way * sin + b * cos), (level - 0.25) * h, tall * h, 0.90);
+        }
+        return;
+      }
       if (name === 'cabin' || name === 'beacon') {
         const size = h / ISLES[name], r = chance(Math.floor(x), 0x5ea), way = flip ? -1 : 1;
         const turn = (r() - 0.5) * 0.48, cos = Math.cos(turn), sin = Math.sin(turn);
@@ -854,8 +912,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
         const lights = { left, right, tint: r(), dusk: 0.07 + 0.49 * r(), rooms };
         const cos = Math.cos(flip), sin = Math.sin(flip);
         if (winter && rooms?.[2] != null && !own && r() < 0.36) {
-          const chimney = rooms[2] * h;
-          list.push({ x: x + cos * chimney, d: d + sin * chimney, y: y + top * h, h: 8 * h, wide: 10 * h,
+          const [, , across, back = 0] = rooms;
+          list.push({ x: x + h * (cos * across - sin * back), d: d + h * (sin * across + cos * back),
+            y: y + HOUSES['norway-winter'].models[name].top * h, h: 8 * h, wide: 10 * h,
             u: 0, v: 0, w: 0, th: 0, shade: 1, kind: 1, hue: r() });
         }
         let path;

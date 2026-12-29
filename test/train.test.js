@@ -8,12 +8,13 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
-import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO } from '../site/js/train/scenery.js';
+import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO, HALF_FOV } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, RIDGES, TREE_FLOATS } from '../site/js/train/trees.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
+import { HARBOURS } from '../site/js/train/harbours.js';
 import { HOUSES } from '../site/js/train/houses.js';
 import { BOATS } from '../site/js/train/boats.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from '../site/js/train/homes.js';
@@ -489,11 +490,11 @@ describe('buildings', () => {
     for (let i = -300; i < 300; i++) {
       const pair = [...hamlet(i), ...hamlet(i + 1)];
       expect(hamlet(i).length).toBeGreaterThanOrEqual(1);
-      expect(hamlet(i).some((n) => ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'].includes(n))).toBe(true);
+      expect(hamlet(i).some((n) => ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer', 'netshed', 'bunkhouse', 'smokehouse', 'fisherhut'].includes(n))).toBe(true);
       expect(new Set(pair).size).toBe(pair.length);
       pair.forEach((name) => met.add(name));
     }
-    expect(met.size).toBe(17);
+    expect(met).toEqual(new Set(Object.keys(HOUSES.norway.models)));
     for (const name of met) for (const set of ['norway', 'norway-winter']) expect(HOUSES[set].models[name], name).toBeDefined();
   });
 });
@@ -1037,7 +1038,7 @@ describe('the spruces on the hills', () => {
 });
 
 describe('the hamlets', () => {
-  const MODELS = HOUSES.norway.models, REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer'];
+  const MODELS = HOUSES.norway.models, REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer', 'netshed', 'bunkhouse', 'smokehouse', 'fisherhut'];
   // Every building met along the line, by where it stands.
   const ride = (s, to, step = 150, each = () => {}, from = 0) => {
     const seen = new Map();
@@ -1061,26 +1062,35 @@ describe('the hamlets', () => {
   });
 
   it('anchors winter smoke to a real chimney and clears it in summer', () => {
-    const noise = buildNoise();
+    const noise = buildNoise(), mesh = raiseHomes('norway-winter');
     for (const winter of [true, false]) {
       const { update, view } = createScenery('norway', noise, winter);
-      let smoke = 0;
-      for (const x of [5800, 9200, 48600, 78600]) {
+      const smoke = new Set();
+      for (const x of [5800, 9200, 48600, 63000, 78600]) {
         update(x);
         for (let i = 0; i < view.cardCount; i++) {
           const at = i * CARD_FLOATS;
           if (view.cards[at + 10] !== 1) continue;
           const [dx, y, d] = view.cards.subarray(at, at + 3);
-          const house = view.homes.find((h) => {
-            const offset = h.lights.rooms?.[2] * h.size;
-            return Math.abs(h.x + h.cos * offset - view.base - dx) < 0.001 && Math.abs(h.d + h.sin * offset - d) < 0.001;
-          });
-          expect(house).toBeDefined();
-          expect(y).toBeCloseTo(house.y + MODELS[house.name].top * house.size, 3);
-          smoke++;
+          // Work backwards into the model and check against the actual chimney cap.
+          const house = view.homes.find(h => Math.hypot(h.x - view.base - dx, h.d - d) < 6);
+          expect(house?.lights.rooms?.[2]).toBeDefined();
+          const { first, count } = mesh.runs[house.name];
+          const u = (view.base + dx - house.x) / house.size, v = (d - house.d) / house.size;
+          const a0 = u * house.cos + v * house.sin, c0 = v * house.cos - u * house.sin;
+          const cap = []; // Some houses have two chimneys. Only count the one under the smoke.
+          for (let j = first; j < first + count; j++) {
+            const [a, b, c] = mesh.at.subarray(j * HOME_FLOATS, j * HOME_FLOATS + 3);
+            if (Math.abs(house.y + b * house.size - y) < 0.001 && Math.hypot(a - a0, c - c0) < 1) cap.push([a, c]);
+          }
+          const centre = axis => (Math.min(...cap.map(p => p[axis])) + Math.max(...cap.map(p => p[axis]))) / 2;
+          expect(a0).toBeCloseTo(centre(0), 3);
+          expect(c0).toBeCloseTo(centre(1), 3);
+          smoke.add(house.name);
         }
       }
-      expect(smoke > 0).toBe(winter);
+      expect(smoke.has('strandhouse')).toBe(winter);
+      if (!winter) expect(smoke.size).toBe(0);
     }
   });
 
@@ -1160,7 +1170,7 @@ describe('the hamlets', () => {
   }, 30000);
 
   it('have some yellow in six out of ten, the warehouse beside a red house on the water, and red the most common still', () => {
-    const cells = new Map(), YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse'], count = (names) => [...cells.values()].flat().filter((h) => names.includes(h.name)).length;
+    const cells = new Map(), YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse', 'fishloft'], count = (names) => [...cells.values()].flat().filter((h) => names.includes(h.name)).length;
     for (const h of ride(createScenery('norway', buildNoise()), 300000, 200)) if (!h.own) cells.set(Math.floor(h.x / 430), [...cells.get(Math.floor(h.x / 430)) ?? [], h]);
     const share = [...cells.values()].filter((stood) => stood.some((h) => [...YELLOWS, 'rorbuer'].includes(h.name))).length / cells.size; // one cabin of the rorbuer is yellow
     expect(share).toBeGreaterThan(0.53); expect(share).toBeLessThan(0.68);
@@ -1301,6 +1311,86 @@ describe('the building models', () => {
 });
 
 describe('the islands', () => {
+  it('uses a different building model for each site in a fishing village, with either skyline', () => {
+    for (const port of Object.values(HARBOURS)) for (const alternate of [false, true]) {
+      const names = [], shelves = [];
+      const kit = { house: (name) => names.push(name), rock: (...args) => shelves.push(args), quay() {} };
+      port.build(kit);
+      port.ridge(kit, alternate);
+      expect(names.length).toBeGreaterThanOrEqual(18);
+      expect(new Set(names).size).toBe(names.length);
+      for (const [, x, z, level] of port.trees) {
+        expect(shelves.some(([cx, cz, w, d, y]) =>
+          y === level && ((x - cx) / w) ** 6 + ((z - cz) / d) ** 6 < 1)).toBe(true);
+      }
+    }
+  });
+
+  it('keeps the fishing boats alongside the quays with room to roll', () => {
+    const { at, runs } = raiseBoats();
+    for (const port of Object.values(HARBOURS)) {
+      const quays = [];
+      port.build({ house() {}, rock() {}, quay: (...args) => quays.push(args) });
+      for (const berth of port.berths) {
+        const [, , edge] = quays.find(([left, right]) => berth.x >= left && berth.x <= right);
+        const { first, count } = runs[berth.name];
+        let nearest = -Infinity;
+        for (let i = first; i < first + count; i++) nearest = Math.max(nearest, at[i * HOME_FLOATS + 2]);
+        const gap = edge - (berth.z + nearest * berth.size);
+        expect(gap).toBeGreaterThan(0.3);
+        expect(gap).toBeLessThan(3);
+      }
+    }
+  });
+
+  it('varies the waterfront between fjords and keeps each village in open water in both seasons', () => {
+    const noise = buildNoise();
+    function visit(winter) {
+      const s = createScenery('norway', noise, winter), ports = [];
+      for (let i = 0; i < 50; i++) {
+        const a = arm(i);
+        s.update(a.x);
+        for (const h of s.view.islands) if (HARBOURS[h.name]) {
+          expect(a.rise).toBeGreaterThanOrEqual(18);
+          for (const x of [-100, 0, 100]) for (const z of [-40, 0, 40]) {
+            expect(landHeight(noise, h.x + h.size * (x * h.cos - z * h.sin),
+              h.d + h.size * (x * h.sin + z * h.cos))).toBeLessThan(0);
+          }
+          ports.push(h);
+        }
+      }
+      // At the first and last glimpse of a roof or the quay, the whole
+      // island must still be in the draw list, whichever skyline was baked.
+      const { at, islands, dusk } = raiseHomes(winter ? 'norway-winter' : 'norway');
+      const variants = new Map(ports.map(h => [h.name + h.alternate, h]));
+      expect(variants.size).toBe(Object.keys(HARBOURS).length * 2);
+      for (const h of variants.values()) {
+        const model = islands[h.name], { first, count } = h.alternate ? model.alternate : model;
+        expect(new Set(dusk.subarray(first, first + count)).size).toBeGreaterThan(12);
+        let left = Infinity, right = -Infinity;
+        for (let j = first; j < first + count; j++) {
+          const a = at[j * HOME_FLOATS] * h.way, b = at[j * HOME_FLOATS + 2];
+          const x = h.x + h.size * (a * h.cos - b * h.sin);
+          const half = HALF_FOV * (h.d + h.size * (a * h.sin + b * h.cos));
+          left = Math.min(left, x - half);
+          right = Math.max(right, x + half);
+        }
+        for (const x of [left, right]) {
+          s.update(x);
+          expect(s.view.islands).toContainEqual(h);
+        }
+      }
+      return ports;
+    }
+    const summer = visit(false);
+    expect(visit(true)).toEqual(summer);
+    expect(summer.length).toBeGreaterThanOrEqual(18);
+    for (let i = 1; i < summer.length; i++) {
+      const a = summer[i - 1], b = summer[i];
+      expect(a.name === b.name && a.way === b.way).toBe(false);
+    }
+  });
+
   it('keeps the lighthouse cottage on its terrace and in scale with the village behind it', () => {
     for (const set of ['norway', 'norway-winter']) {
       const { at, islands: { beacon: { first, count } } } = raiseHomes(set);
@@ -1471,7 +1561,7 @@ describe('the islands', () => {
     for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1]).toBeGreaterThan(60);
     expect(met.length).toBeGreaterThan(40);
     expect(met.filter((name, i) => name === met[i - 1])).toEqual([]);
-    expect(new Set(far.values()).size).toBe(4);
+    expect(new Set(far.values())).toEqual(new Set(['holm', 'beacon', 'spruces', 'pines', ...Object.keys(HARBOURS)]));
   }, 30000);
 });
 
@@ -1640,14 +1730,16 @@ describe('the far shore', () => {
       for (const { from, count } of s.view.runs) for (let i = from; i < from + count; i++) {
         const [at, y, d] = s.view.stands.subarray(i * STAND_FLOATS, (i + 1) * STAND_FLOATS);
         if (d < 160) continue; // on our own side
-        // On the cabin island the supporting ground is the terrace, not LAND.
+        // Island trees grow on the rock terraces above the water.
         const island = s.view.islands.find((h) => {
           const dx = s.view.base + at - h.x, dz = d - h.d;
           const a = (dx * h.cos + dz * h.sin) / h.size, b = (dz * h.cos - dx * h.sin) / h.size;
+          if (HARBOURS[h.name]) return HARBOURS[h.name].trees.some(([, x, z, level]) =>
+            Math.abs(a * h.way - x) < 0.001 && Math.abs(b - z) < 0.001 && Math.abs(y / h.size - level + 0.25) < 0.001);
           return h.name === 'cabin' && (a / 14) ** 4 + (b / 5) ** 4 < 1;
         });
         if (island) {
-          expect(y / island.size).toBeCloseTo(1.75);
+          if (island.name === 'cabin') expect(y / island.size).toBeCloseTo(1.75);
           onRock++;
           continue;
         }

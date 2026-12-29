@@ -1,6 +1,7 @@
 // The buildings and the boats as triangles, unpacked from what houses.js and boats.js hold.
 import { HOUSES } from './houses.js';
 import { dressCottage } from './cottages.js';
+import { HARBOURS } from './harbours.js';
 import { BOATS } from './boats.js';
 
 export const HOME_FLOATS = 8; // position (out from the window is +z), normal, place on the sheet
@@ -9,7 +10,7 @@ export const BEACON_OFFSET = 2.5;
 // Glass between the gallery and the cap, in metres above the water.
 export const LANTERN = { bottom: 15, top: 16.5 };
 // Local to the cabin island, alongside the outer edge of the landing.
-export const MOORING = { x: 4.5, z: -14.2, size: 0.86 };
+export const MOORING = { name: 'rowboat', x: 4.5, z: -14.2, size: 0.86, way: 1 };
 
 // The bank of earth a building on a slope stands on: level under it, and all round
 // it running out into the slope, whose height the shader knows. Its place on the
@@ -54,21 +55,25 @@ function raise({ size: [w, h], models }, under, islandSet) {
     out.push(...under(model));
     runs[name].bank = out.length / HOME_FLOATS - first - runs[name].count;
   }
-  const islands = islandSet ? buildIslands(out, runs, islandSet.endsWith('-winter')) : null;
-  return { at: new Float32Array(out), runs, islands };
+  const lights = [];
+  const islands = islandSet ? buildIslands(out, runs, islandSet.endsWith('-winter'), lights) : null;
+  // One byte per vertex lets each house light independently in a single draw.
+  const dusk = islandSet ? new Uint8Array(out.length / HOME_FLOATS) : null;
+  for (const [first, end, value] of lights) dusk.fill(value, first, end);
+  return { at: new Float32Array(out), runs, islands, dusk };
 }
 
 // Bake the buildings and the skerry into one draw per island, once per ride.
 // The terrace is level at y=2. Its outer rings dip below the water. Negative
 // texture coordinates identify rock (-2), lighthouse paint (-3) and the landing (-4).
-function buildIslands(out, runs, winter) {
+function buildIslands(out, runs, winter, lights) {
   const islands = {};
   const snow = new Map();
-  function building(name, x, z, size, turn) {
+  function building(name, x, z, size, turn, floor = 2) {
     const { first, count } = runs[name], c = Math.cos(turn), s = Math.sin(turn);
     for (let i = first * HOME_FLOATS; i < (first + count) * HOME_FLOATS; i += HOME_FLOATS) {
       const [a, y, b, nx, ny, nz, u, v] = out.slice(i, i + HOME_FLOATS);
-      out.push(x + size * (c * a - s * b), 1.97 + size * y, z + size * (s * a + c * b),
+      out.push(x + size * (c * a - s * b), floor - 0.03 + size * y, z + size * (s * a + c * b),
         c * nx - s * nz, ny, s * nx + c * nz, u, v);
     }
   }
@@ -95,14 +100,14 @@ function buildIslands(out, runs, winter) {
   }
   // A landing on piles, with a pair of slatted fish boxes and cork floats.
   // The top of each post stands proud of the decking, even under snow.
+  function timber(x, z, width, depth, low, high, paint = 5) {
+    const ring = (y) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * width / 2, y, z + b * depth / 2]);
+    const top = ring(high);
+    join(top, ring(low), paint);
+    face(top[0], top[2], top[1], paint);
+    face(top[0], top[3], top[2], paint);
+  }
   function landing() {
-    function timber(x, z, width, depth, low, high, paint = 5) {
-      const ring = (y) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * width / 2, y, z + b * depth / 2]);
-      const top = ring(high);
-      join(top, ring(low), paint);
-      face(top[0], top[2], top[1], paint);
-      face(top[0], top[3], top[2], paint);
-    }
     // A fishing shed on the inshore end of the same deck. The dock,
     // shed and gear are omitted together on the smaller skerries.
     timber(-4.5, -11, 8.4, 2, 1.05, 1.46);
@@ -233,6 +238,52 @@ function buildIslands(out, runs, winter) {
       }
     }
     islands[name] = { first, bare, count: out.length / HOME_FLOATS - first };
+  }
+  // Group the entire settlement in one run. The shelf under each group
+  // of houses is level, with a broken rock skirt down to the water.
+  function rock(x, z, width, depth, y) {
+    let ring = Array(32).fill([x, y, z]);
+    for (const [outward, high, rough] of [[0, y, 0], [3, y * 0.76, 0.6], [6, y * 0.33, 1], [9, -1, 0.8]]) {
+      const next = ring.map((_, i) => {
+        const t = i * Math.PI / 16, c = Math.cos(t), s = Math.sin(t);
+        const rim = 1 / (c ** 6 + s ** 6) ** (1 / 6);
+        const edge = (y > 4 ? 0.4 : 0.76) * (outward + rough * (1.5 * Math.cos(7 * t + x) + Math.sin(11 * t + z)));
+        return [x + (width + edge) * c * rim, high + rough * Math.cos(9 * t + z), z + (depth + edge) * s * rim];
+      });
+      join(ring, next);
+      ring = next;
+    }
+  }
+  function quay(left, right, z, access) {
+    timber((left + right) / 2, z + 1.9, right - left, 3.8, 1.21, 1.63);
+    timber(access, z + 11.9, 1.8, 16.2, 1.24, 1.64);
+    for (let i = 5; i < 20; i += 3.5) timber(access, z + i, 0.42, 0.42, -0.4, 1.38, 6);
+    const bays = Math.ceil((right - left) / 3);
+    for (let i = 0; i <= bays; i++) {
+      const x = left + (right - left) * i / bays;
+      timber(x, z + 0.1, 0.34, 0.34, -0.4, i % 3 ? 1.5 : 2.1, 6);
+      if (i % 9 === 1) {
+        timber(x, z + 0.5, 0.17, 0.17, 1.63, 5.6, 6);
+        timber(x, z + 0.5, 0.48, 0.48, 5.6, 6.2, 15);
+      }
+    }
+  }
+  for (const [name, port] of Object.entries(HARBOURS)) {
+    // Put a different skyline at either end of the shared waterfront.
+    // Both views are contiguous, so either can be drawn in one call.
+    const kit = { rock, quay, house(name, x, z, ...rest) {
+      const from = out.length / HOME_FLOATS;
+      building(name, x, z, ...rest);
+      lights.push([from, out.length / HOME_FLOATS, 1 + Math.abs(Math.round(x * 137 + z * 79)) % 255]);
+    } };
+    const first = out.length / HOME_FLOATS;
+    port.ridge(kit, false);
+    const start = out.length / HOME_FLOATS;
+    port.build(kit);
+    const count = out.length / HOME_FLOATS - first;
+    port.ridge(kit, true);
+    const alternate = { first: start, count: out.length / HOME_FLOATS - start };
+    islands[name] = { first, count, alternate, berths: port.berths };
   }
   for (const corners of snow.values()) {
     let x = 0, y = 0, z = 0;
