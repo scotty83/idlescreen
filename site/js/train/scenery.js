@@ -825,6 +825,14 @@ const COVER = 0.45; // the most of the view one 30 m stretch's trees may fill, a
 const WOOD_COLS = 48; // 5 m each
 const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
 
+// The triangles stay connected the same way as the grid advances.
+const WOOD_WIDTH = WOOD_COLS + 1;
+const woodIndices = new Uint16Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6);
+for (let r = 0; r + 1 < WOOD_ROWS.length; r++) for (let c = 0; c < WOOD_COLS; c++) {
+  const a = r * WOOD_WIDTH + c, far = a + WOOD_WIDTH;
+  woodIndices.set([a, a + 1, far, far, a + 1, far + 1], (r * WOOD_COLS + c) * 6);
+}
+
 // Shared by the tree shader and snow released at the peak of a gust.
 export const BREEZE = { along: 144, across: 240, period: 36 };
 export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up on our own side, 10 loose snow), hue
@@ -855,8 +863,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   const stands = new Float32Array(MAX_STANDS * STAND_FLOATS);
   const byKind = new Map(solid.map((name) => [name, []]));
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
-  const woods = new Float32Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6 * WOOD_FLOATS), corners = new Float32Array(WOOD_ROWS.length * (WOOD_COLS + 1) * WOOD_FLOATS);
-  const view = { woods, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, runs: [], homes: [], islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const woods = new Float32Array(WOOD_ROWS.length * WOOD_WIDTH * WOOD_FLOATS);
+  let woodsBase = null;
+  const view = { woods, woodIndices, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   const powder = [];
   view.breeze = new Float32Array(2);
   let built = null; // the 20 m step the buffers were last written for
@@ -969,26 +978,31 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     }
   }
 
-  // The ground of the woods: a small grid fixed to the land, written afresh with
-  // each step. Empty when there is none about.
+  // The forest floor is fixed in world space. Walking forward one step
+  // brings just four new columns into view. Rebase the others exactly.
   function writeWoods(x) {
-    let n = 0;
-    if ([-140, -70, 0, 70, 140].some((o) => wooded(x + o, WOOD_FROM) > 0)) {
-      const wide = WOOD_COLS + 1;
-      // No shade on the open ground before a cabin.
-      const open = Array.from({ length: wide }, (_, c) => { const px = view.base - 110 + c * 5, home = cabinAt(Math.round((px - 15) / YARD)); return home ? smooth(12, 24, Math.abs(px - home.x)) : 1; });
-      WOOD_ROWS.forEach((d, r) => {
-        for (let c = 0; c < wide; c++) {
-          const px = view.base - 110 + c * 5, y = woodHeight(noise, px, d);
-          corners.set([px - view.base, y, d, smooth(-0.24, 0.06, grove(noise, px, d)) * open[c], (woodHeight(noise, px + 3, d) - y) / 3, (woodHeight(noise, px, d + 3) - y) / 3, sampleNoise(noise, px / 2600, d / 1500 + 0.3)], (r * wide + c) * WOOD_FLOATS);
+    const present = [-140, -70, 0, 70, 140].some((o) => wooded(x + o, WOOD_FROM) > 0);
+    const kept = woodsBase !== null && view.base === woodsBase + 20 ? WOOD_WIDTH - 4 : 0;
+    woodsBase = present ? view.base : null;
+    view.woodCorners = present ? woodIndices.length : 0;
+    if (present) {
+      if (kept) for (let r = 0; r < WOOD_ROWS.length; r++) {
+        const start = r * WOOD_WIDTH * WOOD_FLOATS;
+        woods.copyWithin(start, start + 4 * WOOD_FLOATS, start + WOOD_WIDTH * WOOD_FLOATS);
+        for (let i = start; i < start + kept * WOOD_FLOATS; i += WOOD_FLOATS) woods[i] -= 20;
+      }
+      for (let c = kept; c < WOOD_WIDTH; c++) {
+        const dx = c * 5 - 110, px = view.base + dx;
+        const home = cabinAt(Math.round((px - 15) / YARD));
+        const open = home ? smooth(12, 24, Math.abs(px - home.x)) : 1;
+        for (let r = 0; r < WOOD_ROWS.length; r++) {
+          const d = WOOD_ROWS[r], y = woodHeight(noise, px, d);
+          woods.set([dx, y, d, smooth(-0.24, 0.06, grove(noise, px, d)) * open,
+            (woodHeight(noise, px + 3, d) - y) / 3, (woodHeight(noise, px, d + 3) - y) / 3,
+            sampleNoise(noise, px / 2600, d / 1500 + 0.3)], (r * WOOD_WIDTH + c) * WOOD_FLOATS);
         }
-      });
-      for (let r = 0; r + 1 < WOOD_ROWS.length; r++) for (let c = 0; c < WOOD_COLS; c++) {
-        const a = r * wide + c, far = a + wide;
-        for (const k of [a, a + 1, far, far, a + 1, far + 1]) woods.set(corners.subarray(k * WOOD_FLOATS, (k + 1) * WOOD_FLOATS), n++ * WOOD_FLOATS);
       }
     }
-    view.woodCorners = n;
     // Between which points of their brow, from `base`, the water still shows, with
     // some to spare: only there is anything reflected, and nothing if they hide it all.
     const open = Array.from({ length: 16 }, (_, k) => k * 10 - 65).filter((at) => woodHeight(noise, view.base + at, BROW) <= 9.6);
@@ -1114,6 +1128,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       }
       if (n > from) view.runs.push({ name, from, count: n - from, d: stands[from * STAND_FLOATS + 2] });
     }
+    view.standCount = n;
     view.runs.sort((a, b) => a.d - b.d);
     writeStrips();
     writeFalls(x);

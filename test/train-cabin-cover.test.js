@@ -9,7 +9,7 @@ beforeEach(() => {
     const canvas = this;
     return {
       fillRect() {}, createLinearGradient: () => ({ addColorStop() {} }),
-      drawImage(image, x, y) { drawn.push({ canvas, name: image.name, x, y, alpha: this.globalAlpha }); },
+      drawImage(image, x, y) { drawn.push({ canvas, name: image.name, x, y, alpha: this.globalAlpha, op: this.globalCompositeOperation }); },
     };
   });
 });
@@ -21,6 +21,51 @@ const glints = (seat) => seat.plates.filter((p) => p.className === 'trainwin__gl
 const opacity = (p) => Number(p.style.opacity);
 const lighting = (seat) => [...seat.plates, seat.steam].map((p) => [p.style.opacity, p.style.visibility]);
 const outside = (seat, cover, look = 'day') => seat.outside(look, [0.4, 0.2], Array(MOON_COLUMNS).fill(0.8), 1, cover);
+
+it.each(Object.keys(CABINS))('blends %s once at steady golden hour and restores both layers for fades', async (id) => {
+  const on = { wall: true, table: true };
+  const seat = await loadCabin(id, picture, true, on, true);
+  const [day] = layers(seat, 'day'), [night] = layers(seat, 'night');
+  const settle = () => { for (let i = 0; i < 12; i++) seat.step(0.1, true); };
+  seat.dim(0.22);
+  seat.step(0.1, true);
+  expect(night.style.visibility).not.toBe('hidden');
+  drawn.length = 0;
+  settle();
+  expect(drawn.filter((p) => p.canvas === day).map((p) => p.alpha)).toEqual([0.22]);
+  expect(night.style.visibility).toBe('hidden');
+  expect(day.width).toBe(3840);
+
+  outside(seat, 0.5, 'gold');
+  expect(night.style.visibility).not.toBe('hidden');
+  expect(opacity(night)).toBeCloseTo(0.61);
+  outside(seat, 0.8, 'gold');
+  settle();
+  expect(drawn.filter((p) => p.canvas === day && p.op === 'copy')).toHaveLength(1);
+  expect(night.style.visibility).not.toBe('hidden');
+  outside(seat, 0, 'gold');
+  settle();
+  expect(night.style.visibility).toBe('hidden');
+  on.table = false;
+  seat.step(0.01, true);
+  expect(night.style.visibility).not.toBe('hidden');
+  seat.step(Infinity);
+  settle();
+  expect(night.style.visibility).toBe('hidden');
+  seat.dim(0.225);
+  expect(night.style.visibility).not.toBe('hidden');
+  expect(opacity(night)).toBeCloseTo(0.225);
+  seat.dim(0.95);
+  settle();
+  expect(opacity(day)).toBeCloseTo(0.5);
+  expect(night.style.visibility).not.toBe('hidden');
+});
+
+it('does not allocate any cabin canvas for a swipe that expired while its images decoded', async () => {
+  const contexts = HTMLCanvasElement.prototype.getContext;
+  expect(await loadCabin('oak', picture, true, {}, true, () => true)).toBeNull();
+  expect(contexts).not.toHaveBeenCalled();
+});
 
 it.each(Object.keys(CABINS))('shades %s through a shed and a tunnel without repainting the plates', async (id) => {
   const seat = await loadCabin(id, picture, true, { wall: false, table: false }, true);

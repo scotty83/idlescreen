@@ -161,10 +161,10 @@ function kilometrePlate(gl) {
   };
 }
 
-function noiseTexture(gl, noise) {
+function noiseTexture(gl, levels) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  mips(noise).forEach((data, level) =>
+  levels.forEach((data, level) =>
     gl.texImage2D(gl.TEXTURE_2D, level, gl.RGBA16F, SIZE >> level, SIZE >> level, 0, gl.RGBA, gl.FLOAT, data));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -173,29 +173,34 @@ function noiseTexture(gl, noise) {
 }
 
 export { gridSpacing, GRID_PERIOD };
+const LAND_PAD = 0.04;
 // Neighbouring rows share columns only at one spacing, so where it widens a new
 // band starts, two rows early: the overlap is the same land and leaves no gap.
 export function landGrid(cols, rows, near, far) {
   const out = (r) => near * (far / near) ** (r / rows);
   const gapAt = (r) => landGap(out(r), cols);
-  const at = [], index = [];
+  const at = [], index = [], outer = [];
   let lines = 0;
   for (let r = 0; r <= rows;) {
     const gap = gapAt(r), start = Math.max(0, r - 2);
     let end = r;
     while (end < rows && gapAt(end + 1) === gap) end++;
     for (let q = start; q <= end; q++, lines++) {
-      const d = out(q);
+      const d = out(q), edge = out(q + 1) * HALF_FOV * (1 + LAND_PAD);
       for (let c = 0; c <= cols; c++) {
         at.push(c - cols / 2 + 1, d, gap);
         if (q === end || c === cols) continue;
         const a = lines * (cols + 1) + c, b = a + cols + 1;
-        index.push(a, b, a + 1, a + 1, b, b + 1);
+        // The whole quad can slide left by one spacing (mod in LAND).
+        // Keep both triangles if either can reach the wider, farther row.
+        const x = (c - cols / 2 + 1) * gap;
+        const list = x + gap < -edge || x - gap > edge ? outer : index;
+        list.push(a, b, a + 1, a + 1, b, b + 1);
       }
     }
     r = end + 1;
   }
-  return { at: new Float32Array(at), index: new Uint32Array(index) };
+  return { at: new Float32Array(at), index: new Uint32Array(index.concat(outer)), count: index.length };
 }
 
 // A sheet running straight out from the window: rows of (distance, height).
@@ -210,11 +215,30 @@ function sheet(profile) {
 
 const frac = (v) => v - Math.floor(v);
 
-function createRenderer(gl, route, noise, art, winter, still) {
+// Only one season of immutable CPU data, shared by preview and live rides.
+// Every WebGL object and all moving scenery still belong to a single view.
+let cached = null, releaseCache;
+function landscape(route, winter) {
+  // Cover quick restarts and preview handoffs without pinning the upload
+  // buffers for the lifetime of an all-day ride.
+  clearTimeout(releaseCache);
+  releaseCache = setTimeout(() => { cached = null; }, 60000);
+  if (cached?.route === route && cached.winter === winter) return cached;
+  const grid = (dimensions) => landGrid(...dimensions, LAND_FROM, LAND_TO);
+  cached = {
+    route, winter, levels: mips(buildNoise()), models: growTrees(winter),
+    homes: raiseHomes(winter ? `${route}-winter` : route), fleet: raiseBoats(),
+    land: grid(LAND_GRID), mirror: grid(MIRROR_GRID),
+  };
+  return cached;
+}
+
+function createRenderer(gl, route, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
+  const source = landscape(route, winter), noise = source.levels[0];
   const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
-    noise: noiseTexture(gl, noise),
+    noise: noiseTexture(gl, source.levels),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
     atlas: imageTexture(gl, art.atlas, { premultiply: true }), glow: imageTexture(gl, art.glow),
     foliage: imageTexture(gl, art.foliage), canopy: imageTexture(gl, art.canopy, { repeat: true, both: true }),
@@ -251,9 +275,8 @@ function createRenderer(gl, route, noise, art, winter, still) {
   const flatNoise = gl.createSampler();
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.samplerParameteri(flatNoise, k, v);
   const empty = gl.createVertexArray();
-  const slopes = (cols, rows) => {
-    const { at, index } = landGrid(cols, rows, LAND_FROM, LAND_TO);
-    return { count: index.length, vao: vao(() => {
+  const slopes = ({ at, index, count }) => {
+    return { count, full: index.length, vao: vao(() => {
       buffer(at); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       buffer(index, gl.ELEMENT_ARRAY_BUFFER);
     }) };
@@ -268,11 +291,11 @@ function createRenderer(gl, route, noise, art, winter, still) {
     }
     return { count: at.length / 3, vao: vao(() => { buffer(new Float32Array(at)); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1); }) };
   })();
-  const land = slopes(...LAND_GRID), landSeen = slopes(...MIRROR_GRID); // ripples hide the difference
+  const land = slopes(source.land), landSeen = slopes(source.mirror); // ripples hide the difference
   const ground = flat([[18, 3.9], [27, 3.9], [33, 3.3], [40, 2.2], [47, -0.6]]);
   const water = flat([[40, 0], [160, 0], [640, 0], [9400, 0]]);
 
-  const models = growTrees(winter), plate = kilometrePlate(gl);
+  const models = source.models, plate = kilometrePlate(gl);
   // Pine and birch share one mesh on both banks. Spruce have a separate one up close.
   const FOREST = Object.keys(models).filter((k) => /^(pine|birch)/.test(k));
   const crossing = crossings(noise);
@@ -295,7 +318,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
     for (const i of [4, 5]) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
   }) }]));
   for (const k of FOREST) trees[`near-${k}`] = trees[k];
-  const homes = raiseHomes(winter ? `${route}-winter` : route), fleet = raiseBoats();
+  const homes = { ...source.homes }, fleet = { ...source.fleet };
   for (const built of [homes, fleet]) built.vao = vao(() => {
     buffer(built.at);
     [[3, 0], [3, 3], [2, 6]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, HOME_FLOATS * 4, from * 4); });
@@ -319,15 +342,17 @@ function createRenderer(gl, route, noise, art, winter, still) {
     });
     return live;
   };
-  // Draw a run of instances from partway into a buffer, which WebGL2 can only
-  // do by pointing the attributes there first.
-  const drawRun = (live, floats, attrs, from, count, corners = 4) => {
+  // Cards and strips always start at zero. Their VAOs already point there.
+  const drawRun = (live, count, corners = 4) => {
     if (count <= 0) return;
     gl.bindVertexArray(live.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, live.buf);
-    for (let i = 0; i < attrs; i++) gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, floats * 4, (from * floats + i * 4) * 4);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, corners, count);
   };
+  function upload(buf, data, length) {
+    if (!length) return; // WebGL2 takes zero to mean the entire array
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, length);
+  }
   const cards = instanced(scenery.view.cards, CARD_FLOATS, 3);
   const falls = { };
   falls.vao = vao(() => {
@@ -336,6 +361,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
   });
   const woods = { };
   woods.vao = vao(() => {
+    buffer(scenery.view.woodIndices, gl.ELEMENT_ARRAY_BUFFER);
     woods.buf = buffer(scenery.view.woods, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, WOOD_FLOATS * 4, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, WOOD_FLOATS * 4, 16);
@@ -509,18 +535,12 @@ function createRenderer(gl, route, noise, art, winter, still) {
         gl.activeTexture(gl.TEXTURE0 + 1);
         tex.marker = plate(Math.round(x / 1000));
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, cards.buf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.cards, 0, scenery.view.cardCount * CARD_FLOATS);
-      gl.bindBuffer(gl.ARRAY_BUFFER, strips.buf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.strips, 0, scenery.view.stripCount * STRIP_FLOATS);
-    }
-    if (fresh) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.stands);
-      gl.bindBuffer(gl.ARRAY_BUFFER, falls.buf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.falls, 0, scenery.view.fallCorners * FALL_FLOATS);
-      gl.bindBuffer(gl.ARRAY_BUFFER, woods.buf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.woods, 0, scenery.view.woodCorners * WOOD_FLOATS);
+      const v = scenery.view;
+      upload(cards.buf, v.cards, v.cardCount * CARD_FLOATS);
+      upload(strips.buf, v.strips, v.stripCount * STRIP_FLOATS);
+      upload(standing3d, v.stands, v.standCount * STAND_FLOATS);
+      upload(falls.buf, v.falls, v.fallCorners * FALL_FLOATS);
+      if (v.woodCorners) upload(woods.buf, v.woods, v.woods.length);
     }
     const plain = (v) => Math.min(1, Math.max(0, v));
     // Long stretches of clear sky between banks of cloud. A snow shower
@@ -529,8 +549,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
     const ceiling = (1 - fall) * plain(3.45 * (sampleNoise(noise, x / 96000, 0.82) - 0.12));
     const shower = winter ? 0 : cloud * (1 - ceiling) * (1 - mood.night) * plain(5 * (sampleNoise(noise, x / 96000, 0.63) - 0.09));
     scenery.move(x, clock, plain((0.5 - mood.night) * 4) * plain((0.7 - fall) * 4));
-    gl.bindBuffer(gl.ARRAY_BUFFER, movers.buf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, scenery.view.movers, 0, scenery.view.moverCount * CARD_FLOATS);
+    upload(movers.buf, scenery.view.movers, scenery.view.moverCount * CARD_FLOATS);
     armsNear(x).forEach((a, i) => arms.set([a.x - x, a.wide, a.long, a.turn], i * 4));
     // Our own bank climbs with the train, but not quite as far, so that it falls
     // away enough to show the boats below.
@@ -595,9 +614,11 @@ function createRenderer(gl, route, noise, art, winter, still) {
       gl.bindSampler(0, flatNoise);
       gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
       gl.uniform1f(u.uStreaks, 2 * frac(x / 2600));
-      const { vao: grid, count } = mirror ? landSeen : land;
+      // Inverting place() bounds the visible horizontal extent by
+      // (1 + abs(uTip.x)) / (1 + tip²). Fall back on an exceptional roll.
+      const { vao: grid, count, full } = mirror ? landSeen : land;
       gl.bindVertexArray(grid);
-      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+      gl.drawElements(gl.TRIANGLES, Math.abs(nose[0]) < LAND_PAD ? count : full, gl.UNSIGNED_INT, 0);
       gl.bindSampler(0, null);
       sky(mirror);
       if (span) {
@@ -642,10 +663,15 @@ function createRenderer(gl, route, noise, art, winter, still) {
           }
           gl.uniform2fv(u.uNod, nods);
         }
-        gl.bindVertexArray(trees[name].vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
-        for (const i of [0, 1]) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, STAND_FLOATS * 4, (from * STAND_FLOATS + i * 4) * 4);
-        gl.drawElementsInstanced(gl.TRIANGLES, trees[name].count, gl.UNSIGNED_INT, 0, count);
+        // Shared near and far models also share the last instance offset.
+        const tree = trees[name];
+        gl.bindVertexArray(tree.vao);
+        if (tree.from !== from) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, standing3d);
+          for (const i of [0, 1]) gl.vertexAttribPointer(4 + i, 4, gl.FLOAT, false, STAND_FLOATS * 4, (from * STAND_FLOATS + i * 4) * 4);
+          tree.from = from;
+        }
+        gl.drawElementsInstanced(gl.TRIANGLES, tree.count, gl.UNSIGNED_INT, 0, count);
         if (skin !== tex.foliage) unit(1, tex.foliage);
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
@@ -740,9 +766,9 @@ function createRenderer(gl, route, noise, art, winter, still) {
       const u = use(prog.cards, mirror);
       unit(1, tex.atlas); unit(2, tex.glow);
       gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uSmoke, frac(clock / 16)); gl.uniform1f(u.uRaise, above - bank);
-      drawRun(cards, CARD_FLOATS, 3, 0, scenery.view.cardCount);
+      drawRun(cards, scenery.view.cardCount);
       gl.uniform1f(u.uShift, 0); // these are placed from the train itself
-      drawRun(movers, CARD_FLOATS, 3, 0, scenery.view.moverCount);
+      drawRun(movers, scenery.view.moverCount);
     };
 
     let light = 0, first = 0, last = 0, bottom = 0;
@@ -793,7 +819,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
       const u = use(prog.strips, false);
       gl.uniform1f(u.uEye, bank + sway);
       unit(1, tex.grass); gl.uniform1i(u.uArt, 1);
-      drawRun(strips, STRIP_FLOATS, 3, 0, scenery.view.stripCount, S.STRIP_CORNERS);
+      drawRun(strips, scenery.view.stripCount, S.STRIP_CORNERS);
     }
     wood(false);
     houses(false);
@@ -801,7 +827,7 @@ function createRenderer(gl, route, noise, art, winter, still) {
       const u = use(prog.woods, false);
       gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uFloor, frac(x / 24)); gl.uniform1f(u.uAwash, Math.max(0, bank - above));
       unit(1, tex.berry); gl.uniform1i(u.uBerry, 1); unit(2, tex.heath); gl.uniform1i(u.uHeath, 2);
-      gl.bindVertexArray(woods.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.woodCorners);
+      gl.bindVertexArray(woods.vao); gl.drawElements(gl.TRIANGLES, scenery.view.woodCorners, gl.UNSIGNED_SHORT, 0);
     }
     {
       const u = use(prog.water, false);
@@ -968,7 +994,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   // here rather than with container units, which the oldest boards lack.
   const stage = root.querySelector('.trainwin__stage');
   let pane = [1, 1];
-  let glass = [1716, 720], seat = null, broad = 0, lies = '';
+  let glass = [1716, 720], seat = null, pendingSeat = null, turnId = 0, broad = 0, lies = '';
   // The lamps: as the hour has them each time one sits down, and lit in the preview.
   let due = tour !== null || lampsDue(light, new Date());
   const on = { wall: due, table: due };
@@ -1042,6 +1068,8 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     gl?.getExtension('WEBGL_lose_context')?.loseContext(); // frees every buffer and texture at once
     root.remove();
     clear(seat);
+    clear(pendingSeat);
+    pendingSeat = null;
     const i = running.indexOf(view);
     if (i < 0) return;
     running.splice(i, 1);
@@ -1066,15 +1094,17 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
     const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, hulls: 'boats', ports: 'boats-lit', grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
-    const [first, cottage, ...pictures] = await Promise.all([
-      loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on, winter),
+    const [, cottage, ...pictures] = await Promise.all([
+      loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on, winter, gone).then((first) => {
+        // Give stop() ownership even if a scenery picture fails later.
+        if (dead) clear(first); else seat = first;
+      }),
       picture('cottage-rooms', 2000).catch(() => null), // the ordinary shell still has windows
       ...Object.entries(names).map(async ([k, n]) => [k, await picture(n)]),
     ]);
     const art = { ...Object.fromEntries(pictures), cottage };
-    seat = first;
     // Asked again: another view may have lost its context during the wait.
-    if (gone() || blocked || Date.now() < calmAt) { stop(); return null; }
+    if (!seat || gone() || blocked || Date.now() < calmAt) { stop(); return null; }
     // Only now, with nothing left to wait for: someone leaving while the
     // pictures load must not leave a context behind for each visit.
     const opened = openContext(canvas);
@@ -1085,7 +1115,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     }
     ({ gl, name } = opened);
     canvas.addEventListener('webglcontextlost', lost);
-    paint = createRenderer(gl, route, buildNoise(), art, winter, still);
+    paint = createRenderer(gl, route, art, winter, still);
     // The settings preview draws over another view and can be much busier.
     // Let it adapt locally without teaching the live ride a slower pace.
     pacer = front ? createPacer(sharp, pace) : createPacer(sharp, pace,
@@ -1158,7 +1188,9 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     last = now;
     x += dt * SPEED; clock += dt; toured += dt;
     relight(now); size();
-    seat.step(still ? Infinity : dt); // standing still, no frame would come for a while to finish it
+    // Finish fades immediately when still. Only cache the full golden hour,
+    // never a passing mix of daylight and gold.
+    seat.step(still ? Infinity : dt, mood.gold === 1);
     seat.swing(dt, x, sway);
     const rock = rides(dt, x, sway);
     const timed = gpu.begin();
@@ -1209,8 +1241,21 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   view.setSway = (to = true) => { sway = to; }; // what is swinging comes to rest by itself
   // Another cabin, fetched and ready, or null if its pictures would not come;
   // and the change of seat itself. Apart, so the caller can fade in between.
-  view.fetchCabin = (id) => loadCabin(id, picture, big, on, winter).catch(() => null);
-  view.sit = (next) => { if (!dead) { sit(next); last = null; pacer.rest(); show(performance.now()); } };
+  view.fetchCabin = async (id, expired = () => false) => {
+    const turn = ++turnId;
+    clear(pendingSeat);
+    pendingSeat = null;
+    const cancelled = () => dead || turn !== turnId || expired();
+    const next = await loadCabin(id, picture, big, on, winter, cancelled).catch(() => null);
+    if (cancelled()) { clear(next); return null; }
+    pendingSeat = next;
+    return next;
+  };
+  view.sit = (next) => {
+    if (dead || !next || next !== pendingSeat) return;
+    pendingSeat = null;
+    sit(next); last = null; pacer.rest(); show(performance.now());
+  };
   // Switch whichever lamp was tapped, if one was.
   view.tap = (target) => {
     const lamp = target?.closest?.('.trainwin__lamp')?.dataset.lamp;

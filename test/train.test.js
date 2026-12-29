@@ -1859,10 +1859,24 @@ describe('the woods', () => {
 });
 
 describe('what lies in the woods', () => {
+  it('reuses the same forest floor as a fresh build through steps, gaps and jumps', () => {
+    const noise = buildNoise(), s = createScenery('norway', noise);
+    for (const x of [35840, 35860, 35880, 9078, 113440, 113460, 113480, 113440, 35860]) {
+      s.update(x);
+      const fresh = createScenery('norway', noise);
+      fresh.update(x);
+      expect(s.view.woodCorners).toBe(fresh.view.woodCorners);
+      if (!s.view.woodCorners) continue;
+      expect(s.view.woods).toEqual(fresh.view.woods);
+      expect(s.view.woodIndices.length).toBe(s.view.woodCorners);
+      expect(Math.max(...s.view.woodIndices)).toBe(s.view.woods.length / WOOD_FLOATS - 1);
+    }
+  });
+
   // The floor as it is drawn, which is not quite the ground it is drawn from: its triangles.
   const floor = (v, x, d) => {
     for (let i = 0; i < v.woodCorners; i += 3) {
-      const [a, b, c] = [0, 1, 2].map((k) => v.woods.subarray((i + k) * WOOD_FLOATS, (i + k) * WOOD_FLOATS + 3));
+      const [a, b, c] = [0, 1, 2].map((k) => v.woods.subarray(v.woodIndices[i + k] * WOOD_FLOATS, v.woodIndices[i + k] * WOOD_FLOATS + 3));
       const all = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
       const p = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (d - c[2])) / all, q = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (d - c[2])) / all;
       if (p >= 0 && q >= 0 && p + q <= 1) return p * a[1] + q * b[1] + (1 - p - q) * c[1];

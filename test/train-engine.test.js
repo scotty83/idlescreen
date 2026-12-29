@@ -467,6 +467,40 @@ describe('a train view', () => {
     expect(engine.trainBlocked()).toBeNull();
   });
 
+  it('releases the loaded cabin if a required scenery image fails later', async () => {
+    let fail;
+    HTMLImageElement.prototype.decode = async function () {
+      if (this.src.endsWith('/rock.webp')) return new Promise((_, reject) => { fail = reject; });
+    };
+    const get = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    const pending = engine.createTrain(host(), { route: 'norway' });
+    await flush();
+    const plates = get.mock.contexts.filter((c) => /__cabin--(day|night)$/.test(c.className));
+    expect(plates).toHaveLength(2);
+    expect(plates.every((p) => p.width > 0)).toBe(true);
+    fail(new Error('missing'));
+    expect(await pending).toBeNull();
+    expect(plates.every((p) => !p.width && !p.height)).toBe(true);
+    expect(contexts).toHaveLength(0);
+  });
+
+  it('reuses a season for quick starts and expires it even during a ride', async () => {
+    const grow = vi.spyOn(await import('../site/js/train/trees.js'), 'growTrees');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const start = (winter) => engine.createTrain(host(), { route: 'norway', winter });
+    try {
+      const live = await start(true);
+      (await start(true)).stop();
+      expect(grow).toHaveBeenCalledTimes(1);
+      (await start(false)).stop();
+      expect(grow).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60001);
+      (await start(false)).stop();
+      expect(grow).toHaveBeenCalledTimes(3);
+      live.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('a frame the GPU refuses later on hands the screen back', async () => {
     const onFail = vi.fn();
     const view = await engine.createTrain(host(), { route: 'norway', onFail });
@@ -477,6 +511,37 @@ describe('a train view', () => {
     expect(onFail).toHaveBeenCalledExactlyOnceWith('refused');
     expect(live()).toBe(0);
     expect(beat(at + 40)).toBe(0);
+  });
+
+  it('omits only terrain quads outside the rolled view for the whole grid slide', async () => {
+    const { LAND_GRID, MIRROR_GRID, LAND_FROM, LAND_TO, HALF_FOV } = await import('../site/js/train/scenery.js');
+    // Undo place() at all four clip corners. The x extrema bound every
+    // visible point regardless of its height or reflection.
+    let reach = 0;
+    for (const aspect of [1, 2, 2.5]) for (const roll of [-0.03999, 0, 0.03999]) {
+      const tip = roll * aspect;
+      for (const x of [-1, 1]) for (const y of [-1, 1]) {
+        reach = Math.max(reach, Math.abs((x - roll * y) / (1 + tip * tip)));
+      }
+    }
+    for (const dims of [LAND_GRID, MIRROR_GRID]) {
+      const { at, index, count } = engine.landGrid(...dims, LAND_FROM, LAND_TO);
+      expect(count % 6).toBe(0);
+      expect(count).toBeLessThan(index.length * 0.9);
+      let nearest = Infinity;
+      for (let i = count; i < index.length; i += 3) {
+        const side = Math.sign(at[index[i] * 3]);
+        for (let j = i; j < i + 3; j++) {
+          const v = index[j] * 3;
+          // The projection moves linearly between the ends of a grid slide.
+          for (const slide of [0, 1]) {
+            const x = (at[v] - slide) * at[v + 2];
+            nearest = Math.min(nearest, side * x / (at[v + 1] * HALF_FOV));
+          }
+        }
+      }
+      expect(nearest).toBeGreaterThan(reach);
+    }
   });
 
   it('no triangle of the land joins two spacings, and nothing is left uncovered', () => {
@@ -940,6 +1005,19 @@ describe('the cabin', () => {
     night.tap(lamps(night)[2]);
     expect(moonlit()).toEqual([1, 0]);
     night.stop();
+  });
+
+  it('releases a superseded seat before the next swipe lands, keeping the live cabin intact', async () => {
+    const v = await engine.createTrain(host(), { route: 'norway', cabin: 'oak' });
+    const first = await v.fetchCabin('dining');
+    const loading = v.fetchCabin('heritage');
+    expect(first.kept.every((p) => !p.width)).toBe(true);
+    v.sit(first);
+    expect(v.cabin).toBe('oak');
+    const second = await loading;
+    expect(second.kept.every((p) => p.width > 0)).toBe(true);
+    v.stop();
+    expect(second.kept.every((p) => !p.width)).toBe(true);
   });
 
   it('keeps the lamps as they were when the cabin changes, and stays put when one will not load', async () => {

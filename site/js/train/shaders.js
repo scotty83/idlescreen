@@ -388,6 +388,7 @@ void main() {
 in vec4 vP; in vec4 vA, vB, vC, vD; out vec4 o;
 uniform sampler2D uCanopy;
 uniform float uStreaks, uSurf;
+const bool reflected = ${mirror ? 'true' : 'false'};
 void main() {
   float y = vP.z, d = vP.y;
   ${mirror ? 'if (y < 0.0) discard;' : ''}
@@ -439,7 +440,7 @@ void main() {
     // A painted rock face, hung as the treetops are, so it never leans.
     // On a wall that runs away from the line it goes by the distance instead, or it
     // would be drawn out into bands there.
-    float turned = abs(t.y) / (abs(t.y) + abs(t.z) + 1e-4); turned = uMirror > 0.5 ? step(0.5, turned) : smoothstep(0.35, 0.65, turned); vec3 face = vec3(0.0);
+    float turned = abs(t.y) / (abs(t.y) + abs(t.z) + 1e-4); turned = reflected ? step(0.5, turned) : smoothstep(0.35, 0.65, turned); vec3 face = vec3(0.0);
     if (turned < 1.0) face = textureGrad(uRock, vec2(vP.x / 1300.0 + uStreaks, -y / 1050.0), vec2(px.x / 1300.0, -hx / 1050.0), vec2(py.x / 1300.0, -hy / 1050.0)).rgb;
     if (turned > 0.0) face = mix(face, textureGrad(uRock, vec2(d / 1300.0, 0.37 - y / 1050.0), vec2(px.y / 1300.0, -hx / 1050.0), vec2(py.y / 1300.0, -hy / 1050.0)).rgb, turned);
     // Nearly level ground draws a row of it out into streaks, like the grain of a plank: there it fades to one grey.
@@ -449,7 +450,7 @@ void main() {
     among = smoothstep(0.42, 0.61, hold + 0.10 * (0.45 - rough)) * high; hold += 0.24 * (0.45 - rough); trees = smoothstep(0.50, 0.70, hold) * high;
     // The picture is for walls a kilometre off: nearer, it is there again four times as fine, and the large one shades it.
     float close = (1.0 - smoothstep(900.0, 2500.0, d)) * (1.0 - level);
-    if (close > 0.0 && trees < 0.85 && uMirror < 0.5) { // where it will show
+    if (!reflected && close > 0.0 && trees < 0.85) { // where it will show
       vec2 k = vec2(4.0 / 1300.0, -4.0 / 1050.0);
       vec4 run = turned < 0.5 ? vec4(vP.x * k.x + 4.0 * uStreaks, px.x, py.x, 0.0) : vec4(d * k.x, px.y, py.y, 0.0);
       face = mix(face, textureGrad(uRock, vec2(run.x, y * k.y), vec2(run.y, hx) * k, vec2(run.z, hy) * k).rgb * (0.62 + 0.80 * face.g), close);
@@ -516,7 +517,7 @@ void main() {
   }
   c = mix(c, powder, cover * uSnow * smoothstep(0.15, 0.75, (y - reach) / 1.7 + 1.1 * (0.45 - rough) + 0.5 * g2));
   // Here and there a log the sea has left above it, bleached grey, none of them alike.
-  if (y > 0.5 && y < 4.5 && d < 650.0 && uMirror < 0.5) {
+  if (!reflected && y > 0.5 && y < 4.5 && d < 650.0) {
     float place = 8.0 * grainX, cell = mod(floor(place), 8.0), kind = fract(sin(cell * 12.9898 + 1.7) * 43758.5453);
     float along = (fract(place) - 0.5) * 36.25 + 14.0 * (kind - 0.5), half_ = 2.0 + 2.6 * kind;
     float off = abs(y - 0.45 - 0.95 * reach - (kind - 0.84) * 0.7 * along), girth = 0.26 * (1.0 - 0.45 * smoothstep(-half_, half_, along));
@@ -532,7 +533,7 @@ void main() {
   c *= 1.0 + alpine * (0.38 * (lit - 0.68) + 0.24 * (rough - 0.45) + 0.14 * g1);
   // A little wash climbs the rock and drains back. Keep it broken up
   // along the coast and let it disappear before the lip gets subpixel.
-  if (y < 1.3 && d < 820.0 && uMirror < 0.5) {
+  if (!reflected && y < 1.3 && d < 820.0) {
     float surge = sin(6.2831853 * (uSurf + 6.0 * grainX) + 3.0 * broad);
     float runup = 0.23 + 0.28 * surge + 0.40 * g1 + 0.24 * g2;
     float wash = (1.0 - smoothstep(runup - 0.12, runup + 0.28, y)) * smoothstep(-0.15, 0.29, fine + 0.72 * g2 + 0.2 * surge);

@@ -604,8 +604,10 @@ export function step(dir) {
 function stepCabin(dir) {
   const view = train, id = nextCabin(cabinAim ?? view.cabin, dir), turn = ++cabinTurn;
   cabinAim = id;
-  const late = new Promise((r) => { setTimeout(() => r(null), CABIN_MS); });
-  swipeFadeThrough(view.el, Promise.race([view.fetchCabin(id), late]), (seat) => {
+  let expired = false, timer;
+  const late = new Promise((r) => { timer = setTimeout(() => { expired = true; r(null); }, CABIN_MS); });
+  const ready = view.fetchCabin(id, () => expired).finally(() => clearTimeout(timer));
+  swipeFadeThrough(view.el, Promise.race([ready, late]), (seat) => {
     if (train !== view || turn !== cabinTurn) return; // taken down, or swiped on from
     cabinAim = null;
     if (!seat) return;

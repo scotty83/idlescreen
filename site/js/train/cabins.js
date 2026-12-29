@@ -5,8 +5,8 @@
 // The same room was pictured three times: by the window's light alone, by the
 // wall lights alone and by the table lamp alone. Light adds up, so a plate is
 // the first of these plus whichever lamps are on, each with the shadows it
-// really casts. The plates are only redrawn while a lamp is on its way on or
-// off, so a lamp costs nothing the rest of the time.
+// really casts. The plates are redrawn during lamp fades and when entering
+// or leaving the cached golden hour blend.
 //
 // A few more pictures round the window carry what moves outside into the room
 // (`outside`): how strongly they show is all that changes, but for the pool
@@ -129,7 +129,7 @@ export const MOON_COLUMNS = 7;
 // Loads a cabin's pictures (`picture` answers a decoded image for a name) and
 // answers it ready to sit in. `on` holds which lamps are lit; it belongs to the
 // view, so a dark cabin is followed by a dark one.
-export async function loadCabin(id, picture, big, on, winter) {
+export async function loadCabin(id, picture, big, on, winter, stale = () => false) {
   const { glass, lamps, cup, loose, drink } = CABINS[id];
   const names = ['day', 'night', 'lit-wall', 'lit-table'];
   const art = Object.fromEntries(await Promise.all([
@@ -137,6 +137,7 @@ export async function loadCabin(id, picture, big, on, winter) {
     ...names.map(async (n) => [n, await picture(`cabin-${id}-${n}${big ? '-4k' : ''}`)]),
     ...['near', 'pool', 'moon', 'cup', ...(loose ? ['loose'] : [])].map(async (n) => [n, await picture(`cabin-${id}-${n}`)]),
   ]));
+  if (stale()) return null; // a swipe superseded during decode needs no canvases
   const layer = (kind, w, h) => {
     const c = document.createElement('canvas');
     c.className = `trainwin__cabin trainwin__cabin--${kind}`;
@@ -367,16 +368,30 @@ export async function loadCabin(id, picture, big, on, winter) {
   const leans = spring(0.45, 0.35);
   let lean;
 
+  // During steady golden hour the browser would blend two 4K images on
+  // every frame. Reuse the day canvas, keeping the original art for the
+  // next fade. A third full-size surface would cost another 32 MiB.
+  const dayFade = 0.1; // final part of dusk when the day plate itself fades
+  let settled = 0, blended = false;
+  function separate() {
+    settled = 0;
+    if (!blended) return;
+    blended = false;
+    day.stale = true;
+    night.c.style.visibility = '';
+  }
+
   // Shelter takes away the remaining daylight. Keep the hour separate so
   // that even a change of light inside a tunnel is right at the far end.
   function shade(fresh) {
+    separate();
     dusk = ambient + (1 - ambient) * shelter;
     seen();
     if (frost) frost.style.opacity = String(0.67 - 0.36 * dusk);
     night.c.style.opacity = String(dusk);
     night.c.style.visibility = dusk === 0 ? 'hidden' : '';
     // Both shade the edge of the glass, so the day's goes gently at the last.
-    day.c.style.opacity = String(Math.min(1, (1 - dusk) / 0.1));
+    day.c.style.opacity = String(Math.min(1, (1 - dusk) / dayFade));
     day.c.style.visibility = dusk === 1 ? 'hidden' : '';
     paint(day); paint(night); dress(fresh);
   }
@@ -511,7 +526,7 @@ export async function loadCabin(id, picture, big, on, winter) {
       });
     },
     // Moves the lamps toward their switches; Infinity goes all the way.
-    step(dt) {
+    step(dt, golden = false) {
       let moved = false;
       for (const lamp of ['wall', 'table']) {
         const to = +on[lamp], from = level[lamp];
@@ -520,10 +535,24 @@ export async function loadCabin(id, picture, big, on, winter) {
         moved = true;
       }
       if (moved) {
+        separate();
         for (const p of [day, night, ...pieces, ...beams]) p.stale = true;
         seen(); dress(true);
       }
       paint(day); paint(night);
+      // Source-over is equivalent only while the day layer is at full opacity.
+      if (!golden) settled = 0;
+      if (big && golden && !shelter && !moved && !blended && dusk > 0 && 1 - dusk >= dayFade && Number.isFinite(dt)) {
+        settled += dt;
+        if (settled >= 0.5) {
+          day.ctx.globalCompositeOperation = 'source-over';
+          day.ctx.globalAlpha = dusk;
+          day.ctx.drawImage(night.c, 0, 0);
+          day.ctx.globalAlpha = 1;
+          night.c.style.visibility = 'hidden';
+          blended = true;
+        }
+      }
     },
   };
 }
