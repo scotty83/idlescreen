@@ -1454,10 +1454,15 @@ export const SHELTER = {
   vert: `${HEAD}${PLACE}
 uniform vec4 uCover; // its middle from the train, its length, 0 a tunnel or 1 a gallery, its own seed
 uniform sampler2D uNoise;
+out vec2 vLedge; // position within a strip and curvature at its ends
 out vec3 vAt, vN; out float vDeep; flat out int vSort; // along it, height, distance; which way it faces; how far below the brow; 0 lining, 1 open rock, 2 concrete, 3 lamp
 const vec2 LINING[7] = vec2[7](vec2(13.50, 3.9), vec2(13.95, 6.6), vec2(14.05, 8.8), vec2(13.70, 10.9), vec2(12.90, 12.5), vec2(11.70, 13.5), vec2(10.60, 13.9));
 const vec2 HEADWALL[7] = vec2[7](vec2(15.7, 3.9), vec2(15.7, 6.6), vec2(15.7, 9.5), vec2(15.7, 13.0), vec2(15.7, 17.0), vec2(13.0, 17.0), vec2(10.25, 17.0));
 float rough(vec2 p) { return textureLod(uNoise, p / 64.0 + uCover.w * vec2(7.3, 3.1), 0.0).x; }
+float crest(float x, float t, float slope) {
+  float ledge = 3.2 * rough(vec2(x / 2.6, 5.5)) + 1.6 * rough(vec2(x / 1.1, 2.5));
+  return 4.6 + max(0.0, 12.4 * pow(1.0 - t, slope) + ledge * (4.0 * t * (1.0 - t)));
+}
 void main() {
   int side = gl_VertexID / 6, id = gl_VertexID % 6, part = gl_InstanceID;
   vec2 uv = vec2(id == 1 || id == 4 || id == 5 ? 1.0 : 0.0, id == 2 || id == 3 || id == 5 ? 1.0 : 0.0);
@@ -1466,7 +1471,7 @@ void main() {
   else if (side >= 2) { q = q.zyx; n = n.zyx; }
   float half_ = 0.5 * uCover.y;
   bool there = true;
-  vDeep = 9.0; vSort = 2;
+  vDeep = 9.0; vSort = 2; vLedge = vec2(0.0);
   if (uCover.z < 0.5) {
     int row = side + int(uv.y);
     vec2 wall = LINING[row], along = LINING[min(row + 1, 6)] - LINING[max(row - 1, 0)];
@@ -1481,8 +1486,14 @@ void main() {
       // Keep the join flush at the portal and the toe buried. Different
       // beds of rock break away on the two approaches.
       float slope = 0.86 + 0.88 * fract(uCover.w * 7.0 + way * 0.23);
-      float ledge = 3.2 * rough(vec2(x / 2.6, 5.5)) + 1.6 * rough(vec2(x / 1.1, 2.5));
-      float brow = 4.6 + max(0.0, 12.4 * pow(1.0 - t, slope) + ledge * (4.0 * t * (1.0 - t)));
+      float brow = crest(x, t, slope);
+      // Bend the snow between the same rock vertices. The neighbouring
+      // heights give both strips the same tangent at their shared edge.
+      vLedge.x = uv.x;
+      if (uSnow > 0.0 && t > 0.0 && t < 1.0) {
+        float dx = way * (${SHELTER_APRON}.0 - 0.45) / 10.0;
+        vLedge.y = brow - 0.5 * (crest(x - dx, t - 0.1, slope) + crest(x + dx, t + 0.1, slope));
+      }
       float up = min(float(row) / 5.0, 1.0);
       p = vec3(x, mix(3.7, brow + 0.5, up), 0.0); // half a metre over, for the broken edge
       p.z = row == 6 ? 15.7 : min(13.55 + 0.11 * (p.y - 3.9) + 0.9 * rough(vec2(x / 2.1, p.y / 2.3 + 9.0)), 15.5);
@@ -1533,6 +1544,7 @@ void main() {
   frag: `${HEAD}
 uniform vec4 uCover; uniform vec3 uMood; uniform sampler2D uRock, uNoise;
 uniform float uSpill;
+in vec2 vLedge;
 in vec3 vAt, vN; in float vDeep; flat in int vSort; out vec4 o;
 const vec3 WARM = vec3(1.0, 0.77, 0.50);
 void main() {
@@ -1573,11 +1585,13 @@ void main() {
   float lip = 0.0, drift = 0.0;
   if (vSort == 1) {
     float broken = clamp(1.1 * swell.x + 1.5 * grain - 0.05, -0.45, 0.45);
-    float slope = abs(dFdx(y + vDeep)) / max(abs(dFdx(x)), 0.0001);
+    float curve = vLedge.x * (1.0 - vLedge.x) * vLedge.y;
+    float slope = abs(dFdx(y + vDeep + curve)) / max(abs(dFdx(x)), 0.0001);
     float chips = texture(uNoise, vec2(at.x, y) / vec2(31.0, 24.0)).x;
     float bank = 0.36 * swell.x + 0.25 * chips;
     drift = 0.06 + 0.23 / (1.0 + slope * slope) + bank;
-    lip = vDeep - mix(broken, 0.15 * chips - bank - 0.03, uSnow);
+    // Stay within the half metre of spare mesh above the rock.
+    lip = vDeep - mix(broken, max(-0.45, 0.15 * chips - bank - 0.03 - curve), uSnow);
     if (lip < 0.0) discard;
   }
   c *= 1.0 - (vSort == 1 ? 0.30 : 0.17) * smoothstep(-0.08, 0.40, streak + 0.35 * swell.x);
@@ -1592,10 +1606,11 @@ void main() {
     float lit = smoothstep(-0.15, 1.0, dot(vec3(n.xy, -n.z), uDir));
     float turf = 1.0 - smoothstep(0.10, 0.60, vDeep - 0.25 + 1.0 * swell.x + 1.6 * grain);
     c = mix(c * vec3(0.80, 0.77, 0.72), vec3(0.27, 0.30, 0.15) * (0.9 + 0.8 * swell.x + 2.2 * grain), turf * (1.0 - uSnow));
-    float lies = uSnow * (1.0 - smoothstep(drift - 0.025, drift + 0.035, lip));
+    float cover = uSnow * smoothstep(0.0, 0.05, drift);
+    float lies = cover * (1.0 - smoothstep(drift - 0.025, drift + 0.035, lip));
     float edge = smoothstep(0.0, max(0.05, drift), lip);
     light = uAmb + uSun * (0.12 + 0.62 * lit);
-    c *= 1.0 - 0.24 * uSnow * (1.0 - smoothstep(drift, drift + 0.12, lip));
+    c *= 1.0 - 0.24 * cover * (1.0 - smoothstep(drift, drift + 0.12, lip));
     c = mix(c * light + c * cabin * 0.4, snow * (1.12 - 0.29 * edge + 0.10 * swell.x), lies);
   } else if (!gallery) {
     float in_ = max(inside, 0.0), end = sign(x);

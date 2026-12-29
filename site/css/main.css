@@ -1129,12 +1129,12 @@ body:has(.ss-preview .trainwin) :is(.topbar, #grid) { visibility: hidden; }
    the identical place, while a Navigator stops stranding it 160px above the
    band it is supposed to sit on. The Edit-layout pencil hides: there's no
    dashboard to arrange, so the pencil stays hidden. */
-body.mode-ambient .gear { position: fixed; bottom: 4px; }
+/* Use the circular background for Settings and sound. Chromium's native
+   tap highlight paints a square over the button even with a 50% radius. */
+body.mode-ambient .gear { position: fixed; bottom: 4px; -webkit-tap-highlight-color: transparent; }
+body.mode-ambient .gear:active { background: rgba(255, 255, 255, 0.16); }
 body.mode-ambient .gear--edit { display: none; }
-/* Use the button's own rounded background for touch feedback. Chromium's
-   tap highlight paints a square over it, even with a 50% radius. */
-body.mode-ambient .gear--sound { bottom: 72px; -webkit-tap-highlight-color: transparent; }
-.gear--sound:active { background: rgba(255, 255, 255, 0.16); }
+body.mode-ambient .gear--sound { bottom: 72px; }
 .gear--sound svg { width: 28px; height: 28px; pointer-events: none; }
 
 /* ---------- settings overlay ---------- */

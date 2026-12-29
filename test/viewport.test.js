@@ -326,6 +326,12 @@ describe('full-bleed contexts are fixed to the real viewport', () => {
     expect(decl('body.mode-ambient .gear', 'position')).toBe('fixed');
   });
 
+  it('keeps tap feedback round on both Settings and the train speaker', () => {
+    expect(decl('.gear', 'border-radius')).toBe('50%');
+    expect(decl('body.mode-ambient .gear', '-webkit-tap-highlight-color')).toBe('transparent');
+    expect(decl('body.mode-ambient .gear:active', 'background')).not.toBe(decl('.gear', 'background'));
+  });
+
   it('leaves the caption clear of the band instead of under it', () => {
     // Both are measured off the same bottom now; before the .ambient fix the
     // caption was on the page and the band on the... also page, but lifted, so

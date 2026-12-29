@@ -43,12 +43,12 @@ the broken rock ledges at the end of a cutting, the view opens up over
 the fjord. In winter, snow settles on the ledges.
 
 Occasionally the train passes through a short tunnel. In winter, snow
-rests on the rock ledges at each end. Inside, pools of warm light fall
-on the stone walls. The cabin dims and you can see the reflections
-of lit lamps in the glass. With both lamps off, warm light from the
-tunnel passes over the table. In some places
-an avalanche shelter covers the track. You can still see the fjord
-between its pillars.
+collects on the ledges at each end and thins out on steeper rock.
+Inside, pools of warm light fall on the stone walls. The cabin dims
+and you can see the reflections of lit lamps in the glass. With both
+lamps off, warm light from the tunnel passes over the table. In some
+places an avalanche shelter covers the track. You can still see the
+fjord between its pillars.
 
 On some stretches, low clouds drift across the valleys and partly
 obscure the peaks. You can see their reflections in the fjord. Shafts
