@@ -43,6 +43,7 @@ const host = () => document.body.appendChild(document.createElement('section'));
 
 beforeEach(async () => {
   contexts = []; frames = new Map();
+  window.localStorage?.clear(); // a pace saved by one test must not slow the next
   let id = 0;
   vi.stubGlobal('requestAnimationFrame', (f) => { frames.set(++id, f); return id; });
   vi.stubGlobal('cancelAnimationFrame', (i) => frames.delete(i));
