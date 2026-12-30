@@ -6,6 +6,7 @@
 // the horizon sits where the plate's perspective wants it rather than mid-glass.
 
 import { HALF_SPAN } from './crossings.js';
+import { SIZE as NOISE_SIZE } from './noise.js';
 import { ARM, GRID_PERIOD, BREEZE, GATE, MAX_FLOCK } from './scenery.js';
 
 // The ground's season is fixed when the ride starts. Let the driver fold
@@ -837,6 +838,10 @@ void main() {
   if (vLabel.x >= 0.0) {
     paint = textureGrad(uSigns, vLabel, dx, dy).rgb;
     snow = 0.0;
+  } else if (vLabel.y < -0.5) {
+    // The hut snow carries smooth normals in place of tile coordinates.
+    vec2 slope = vLabel + 2.0;
+    n = vec3(slope.x, sqrt(max(0.0, 1.0 - dot(slope, slope))), -slope.y);
   } else if (vLabel.x < -1.5) {
     // Stagger the joints and soften the overlapping lips as the roof recedes.
     vec2 footprint = abs(dx) + abs(dy);
@@ -1022,7 +1027,11 @@ void main() {
   float a = texture(uNoise, vec2(p.x / 260.0, p.y / 96.0) + uWave.xy).x;
   float b = texture(uNoise, vec2(p.x / 700.0, p.y / 210.0) + uWave.zw).x;
   vec2 wind = vec2(uGust + x / 6400.0, d / 1550.0);
-  float gust = texture(uNoise, wind).x + 0.38 * texture(uNoise, wind * 3.0).x;
+  // In the distance a single row spans metres of water. Average the wind
+  // over a few rows before it changes the reflection strength, or a small
+  // tilt flashes a whole stripe. The fine pattern repeats three times faster.
+  float lodWind = log2(max(0.01, 2.5 * ${NOISE_SIZE}.0 * fwidth(wind.y)));
+  float gust = textureLod(uNoise, wind, lodWind).x + 0.38 * textureLod(uNoise, wind * 3.0, lodWind + log2(3.0)).x;
   // Leave the main channel exposed. Beyond the mouth, follow the bend
   // and taper of the inlet, fading before the next cell can take over.
   vec4 arm = uArm[clamp(armIndex(x), 0, 6)];
@@ -1379,7 +1388,14 @@ void main() {
       else if (vUv.y < 0.0) c = vec3(0.83, 0.64, 0.35); // brass
       c *= uWall * shadeAtWall * (0.65 + 0.36 * max(0.0, dot(n, uDir)));
       if (vUv.y < -1.5 && vUv.y > -2.5) c = mix(c, lamp, max(uRooms.x, uRooms.y));
-      if (vUv.y > 0.95) c = vec3(0.78, 0.84, 0.95) * (uAmb * 0.92 + uSun * 0.36);
+      if (vUv.y > 0.95) {
+        c = vec3(0.78, 0.84, 0.95) * (uAmb * 0.92 + uSun * 0.36);
+        if (vUv.y > 1.5) { // log cabin roof
+          float powder = textureLod(uNoise, vLocal.xz * 0.018, 0.0).x;
+          float sun = 0.13 + 0.39 * max(0.0, dot(normalize(n), uDir));
+          c = vec3(0.78, 0.84, 0.95) * (1.02 + 0.055 * powder) * (uAmb * 0.92 + uSun * sun);
+        }
+      }
     } else {
       // Slide the view into the room behind the fixed frame. Keep the
       // offset inside the spare border of each room even at a grazing angle.

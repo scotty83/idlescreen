@@ -1308,11 +1308,16 @@ describe('the building models', () => {
         expect(porch.every(Number.isFinite)).toBe(true);
         expect(detail % 3).toBe(0);
         let panes = 0, roof = 0, logs = 0, flowers = 0;
+        const snowLip = new Set();
         const beds = new Set();
         for (let i = first - detail; i < first; i++) {
           const [, , , nx, ny, nz, u, v] = at.subarray(i * HOME_FLOATS);
           expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 3);
           if (u === -7) {
+            if (v === 2) {
+              const [, , z] = at.subarray(i * HOME_FLOATS);
+              if (z < -3.33) snowLip.add(z); // beyond the log cabin's baked eave
+            }
             if (v < -3.5) {
               const [x, y] = at.subarray(i * HOME_FLOATS);
               expect(y).toBeLessThan(1.5);
@@ -1348,6 +1353,8 @@ describe('the building models', () => {
         expect(flowers > 0).toBe(planted);
         expect(beds.size).toBe(planted ? 3 : 0);
         expect(roof).toBe(name === 'turfcabin' && set === 'norway' ? 6 : 0);
+        if (name === 'turfcabin' && set === 'norway-winter') expect(snowLip.size).toBeGreaterThan(3);
+        else expect(snowLip.size).toBe(0);
       }
     }
   });

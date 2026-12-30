@@ -210,6 +210,21 @@ describe('lineside 3D trackside equipment', () => {
     }
   });
 
+  it('joins the snowy hut slopes along one uneven crest with tapered ends', () => {
+    for (const [variant, ridgeZ] of [[0, 0.25], [1, 0.30]]) {
+      const b = smokeBuilder();
+      maintenance(b.mesh, true, variant);
+      const snow = b.summary().calls.filter(c => c.type === 'face' && c.color === 0xe6ecf2);
+      const crest = side => new Map(snow.filter(c => c.points.some(p => side * (p[2] - ridgeZ) > 0))
+        .flatMap(c => c.points.filter(([, y, z]) => y > 4 && z === ridgeZ).map(([x, y]) => [x, y])));
+      const front = crest(-1);
+      expect(front).toEqual(crest(1));
+      const heights = [...front].sort(([a], [b]) => a - b).map(([, y]) => y);
+      expect(new Set(heights.slice(1, -1)).size).toBeGreaterThan(3);
+      expect(Math.max(heights[0], heights.at(-1))).toBeLessThan(Math.max(...heights) - 0.1);
+    }
+  });
+
   it('gives maintenance hut a bright lamp (1), lit windows (0.6), and subtle light pools (0.14)', () => {
     for (const winter of [false, true]) {
       for (const variant of [0, 1]) {

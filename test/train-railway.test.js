@@ -83,13 +83,19 @@ it('packs the railway and bridge meshes into contiguous draw ranges in either se
   }
 });
 
-it('keeps tiles off snowy roofs and separate from the sign texture', () => {
+it('keeps tile UVs, snow normals and station signs separate', () => {
   for (const winter of [false, true]) {
     const { at, runs } = buildRailway(winter);
-    for (const kind of ['station', 'maintenance']) for (const { first, count } of runs[kind]) {
-      let tiles = 0, signs = 0;
+    for (const kind of ['station', 'maintenance']) for (const [variant, { first, count }] of runs[kind].entries()) {
+      let tiles = 0, signs = 0, snow = 0;
       for (let i = first; i < first + count; i += 3) {
         const u = [0, 1, 2].map(j => at[(i + j) * RAIL_FLOATS + 7]);
+        const v = [0, 1, 2].map(j => at[(i + j) * RAIL_FLOATS + 8]);
+        if (v.some(y => y < 0)) {
+          expect(v.every((y, k) => Math.hypot(u[k] + 2, y + 2) <= 1)).toBe(true);
+          snow++;
+          continue;
+        }
         if (u.every(x => x === -1)) continue;
         if (u.every(x => x <= -2)) tiles++;
         else {
@@ -97,6 +103,7 @@ it('keeps tiles off snowy roofs and separate from the sign texture', () => {
           signs++;
         }
       }
+      expect(snow > 0).toBe(winter && (kind === 'maintenance' || variant === 0));
       expect(tiles > 0).toBe(!winter);
       expect(signs > 0).toBe(kind === 'station');
     }

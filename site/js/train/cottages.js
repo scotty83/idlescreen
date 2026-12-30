@@ -1,3 +1,4 @@
+import { snowSlope } from './lineside.js';
 import { rng } from './noise.js';
 
 // Only the four houses in clearings close to the train. These triangles
@@ -204,8 +205,13 @@ export function dressCottage(out, name, winter) {
     front.door(door, 0.4, 1.9);
     for (let i = 0; i < 2; i++) front.board(door, -0.10, 1.7 - i * 0.18, 0.28 + i * 0.18, 0.76 - i * 0.36, WOOD, true);
     firewood(front, 2.64, 0, 13, 5);
-    // The winter mesh already has a deep cap of snow.
-    if (!winter) {
+    if (winter) {
+      // The baked roof already carries snow. Round off its visible slope
+      // here, leaving the distant models on the original sheet.
+      snowSlope(-4.7, 4.7, 4.74, 0, 3.32, 1.84 / 3.32, -1, points => {
+        for (const { p, n } of points) out.push(...p, ...n, -7, 2);
+      });
+    } else {
       front.face([[-4.7, 2.94, -3.32], [4.7, 2.94, -3.32], [4.7, 4.78, 0], [-4.7, 4.78, 0]],
         [0, 0.874, -0.486], [[-9, 1], [-8, 1], [-8, 0.69], [-9, 0.69]]);
       wall(-3.32).board(0, 2.72, 9.4, 0.21, 0.06, 0.21, true);

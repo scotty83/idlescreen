@@ -94,8 +94,10 @@ cottages. Rows of vegetables grow in raised beds beside the houses.
 A bicycle leans against the fence at some open gates. Where sheep
 and lambs graze, the fence is closed.
 Look for stacks of firewood against the walls.
-The red log cabin has a shingled roof with small patches of moss. After
-dusk, look through the nearby cottage windows for lamps, books and plants.
+In summer, small patches of moss dot the shingles on the red log cabin.
+In winter, snow curls over the eaves of the log cabin, the trackside
+maintenance huts and the woodshed at Vikstrand station.
+After dusk, look through the nearby cottage windows for lamps, books and plants.
 
 Mist drifts over the fjords, especially around sunrise and sunset. Boats
 leave trails of foam between the headlands. Look for wet rocks and driftwood

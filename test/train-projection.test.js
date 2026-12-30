@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as shaders from '../site/js/train/shaders.js';
-import { buildNoise, SIZE } from '../site/js/train/noise.js';
+import { buildNoise, mips, SIZE } from '../site/js/train/noise.js';
 import { arm, armMiddle, cloudBank, landHeight, OCTAVES, ARM, spruceTerrain, GRID_PERIOD, gridSpacing, HALF_FOV } from '../site/js/train/scenery.js';
 
 const chrome = process.env.CHROME_BIN || [
@@ -21,7 +21,7 @@ const chromeTimeout = process.env.CI ? 60000 : 15000;
 
 // Runs in an isolated page. Read cloud and rain opacity, first on the sky and
 // then on two planes behind the bank, using the terrain's camera and weather.
-function compare(seasons, size, noise, inlets, passes) {
+function compare(seasons, size, noise, inlets, passes, levels) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -177,6 +177,58 @@ function compare(seasons, size, noise, inlets, passes) {
   const ripples = [0, 10, 15].map(t => patch(t, 0, 0));
   const plume = [0, 1].map(mirror => patch(2, 4, mirror));
   const splash = [0, 1].map(mirror => [7.2, 8.1, 9.2].map(t => patch(t, 8, mirror, 64)));
+
+  // Use the same noise mip chain and filtering as the train renderer.
+  levels(new Float32Array(pixels.buffer), size).forEach((data, i) =>
+    gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA16F, size >> i, size >> i, 0, gl.RGBA, gl.FLOAT, data));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+
+  // Rock the camera a quarter pixel at the lighthouse. With a uniform
+  // reflection, broad horizontal flashes can only come from the water.
+  const { WATER } = seasons[1];
+  const inlet = program(WATER.vert, WATER.frag);
+  gl.useProgram(inlet);
+  const waterAt = name => gl.getUniformLocation(inlet, name);
+  gl.uniform3f(waterAt('uWater'), 0.22, 0.35, 0.45);
+  gl.uniform3f(waterAt('uHaze'), 0.8, 0.85, 0.9);
+  gl.uniform4f(waterAt('uArm[3]'), 0, 405, 6000, 0);
+  gl.uniform1f(waterAt('uCell'), 1000);
+  gl.uniform1f(waterAt('uGust'), 333300 / 6400 % 1);
+  gl.uniform1f(waterAt('uEye'), 31);
+  gl.uniform4f(waterAt('uTip'), 0, 0, 0, 1);
+  gl.uniform2f(waterAt('uPixel'), 1 / 1508, 1 / 674);
+  gl.uniform1i(waterAt('uSeen'), 1);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([210, 220, 230, 255]));
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, 100, 0, 1, 100, 0, -1, 9400, 0, 1, 9400, 0]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  function lanes(shift) {
+    // A 512 x 256 crop of the full view, spanning the water off the island.
+    gl.viewport(-350, -81, 1508, 674);
+    gl.uniform3f(waterAt('uProj'), 1.89, 4.23, shift / 337);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    const data = new Uint8Array(512 * 256 * 4);
+    gl.readPixels(0, 0, 512, 256, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    if (gl.getError() !== gl.NO_ERROR) throw Error('Water capture failed');
+    return Array.from({ length: 256 }, (_, y) => {
+      let green = 0;
+      for (let x = 36; x < 228; x++) green += data[(512 * y + x) * 4 + 1];
+      return green / 192;
+    });
+  }
+  const still = lanes(0), moved = lanes(0.25);
+  const shimmer = Math.max(...still.slice(172, 235).map((v, i) => Math.abs(v - moved[172 + i])));
+  const nearLanes = still.slice(10, 65);
+  const contrast = Math.max(...nearLanes) - Math.min(...nearLanes);
+  gl.disableVertexAttribArray(0);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+
   // Read one flexible tip before camera projection so carriage sway cannot
   // mask a bouncing tree. Sweep a complete gust with the camera fixed.
   const tree = program(trees.vert, trees.frag, 'vP');
@@ -241,7 +293,7 @@ function compare(seasons, size, noise, inlets, passes) {
     if (gl.getError() !== gl.NO_ERROR) throw Error('Hillside spruce capture failed');
     return Array.from(stands);
   }));
-  return { forest, results, hidden, bank, ice, drops, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
+  return { shimmer, contrast, forest, results, hidden, bank, ice, drops, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
 }
 
 function measure() {
@@ -283,7 +335,7 @@ function measure() {
     }));
     const args = JSON.stringify([seasons, SIZE, Buffer.from(noise.buffer).toString('base64'), inlets, passes]);
     writeFileSync(file, `<!doctype html><body><script>
-      try { document.body.textContent = JSON.stringify((${compare})(...${args})); }
+      try { document.body.textContent = JSON.stringify((${compare})(...${args}, ${mips})); }
       catch (e) { document.body.textContent = e.message; }
     </script>`);
     const html = execFileSync(chrome, [
@@ -329,6 +381,11 @@ describe.skipIf(!chrome)('train shaders', () => {
         expect(Math.min(left, right)).toBeGreaterThan(50);
       }
     }
+  });
+
+  it('keeps distant wind bands steady under sway without flattening the nearby water', () => {
+    expect(capture.contrast).toBeGreaterThan(6);
+    expect(capture.shimmer).toBeLessThan(1.5);
   });
 
   it('moves sparse summer drops continuously through the clock wrap', () => {

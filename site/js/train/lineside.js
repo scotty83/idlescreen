@@ -65,6 +65,54 @@ export function roofGrid(width, length) {
   return [[left, 0], [-2, 0], [-2, down], [left, down]];
 }
 
+// Static snow on a simple pitched roof. Sample more closely at the gables,
+// crest and eave, turning the perimeter down into the deck. Both slopes
+// use the same crest, even where the wind has scoured it a little thinner.
+export function snowSlope(left, right, ridge, mid, run, pitch, side, emit) {
+  const span = right - left;
+  const columns = [0, 0.08, 0.24, span * 0.18, span * 0.31, span * 0.48,
+    span * 0.64, span * 0.81, span - 0.24, span - 0.08, span];
+  let previous;
+  for (const offset of columns) {
+    const x = left + offset;
+    const edge = Math.min(offset, span - offset);
+    const taper = edge < 0.04 ? 0 : edge < 0.16 ? 0.69 : 1;
+    const drift = 0.037 * Math.sin(2.4 * x) + 0.024 * Math.cos(4.3 * x);
+    const lip = 0.05 * Math.sin(3.7 * x + side) + 0.035 * Math.cos(1.6 * x);
+    // Interpolate the surface direction so low sun catches the rounded
+    // edge without picking out each triangle.
+    const across = Math.sign(x - (left + right) / 2) * (edge < 0.04 ? 2.8 : edge < 0.16 ? 0.9 : 0);
+    const point = (d, height, down) => {
+      const p = [x, ridge - pitch * d + taper * height - 0.02, mid + side * d];
+      const length = Math.hypot(across, 1, down);
+      return { p, n: [across / length, 1 / length, side * down / length] };
+    };
+    const row = [
+      point(0, 0.23 + drift, 0),
+      point(0.19, 0.31 + drift, pitch - 0.1),
+      point(run * 0.51, 0.29 + 0.04 * Math.cos(x * 2.1 + side), pitch + drift),
+      point(run - 0.32 + lip, 0.29 + lip, pitch + 0.13),
+      point(run - 0.10 + lip * 0.8, 0.17 - 0.5 * lip, pitch + 0.9),
+    ];
+    // Curl over the visible trim in places, then tuck back into the roof.
+    if (side < 0) row.push(point(run + taper * (0.10 + lip), 0.09, 3.2), point(run - 0.04, -0.09, 8));
+    else row.push(point(run, 0, 4));
+    if (previous) for (let i = 1; i < row.length; i++) {
+      emit([previous[i - 1], row[i - 1], row[i]]);
+      emit([previous[i - 1], row[i], previous[i]]);
+    }
+    previous = row;
+  }
+}
+
+// No texture on snow. Negative V reserves the UV pair for the horizontal
+// components of the upward normal, in the same draw as the rest of the hut.
+export function hutSnow(mesh, left, right, ridge, mid, run, pitch, side) {
+  snowSlope(left, right, ridge, mid, run, pitch, side, triangle => {
+    mesh.face(triangle.map(v => v.p), SNOW, 0, triangle.map(({ n }) => [n[0] - 2, n[2] - 2]));
+  });
+}
+
 // Solid prism between two matching planar convex polygons a and b (same length).
 function prism(mesh, a, b, color, glow = 0, topUV) {
   mesh.face(a, color, glow);
@@ -691,18 +739,11 @@ export function maintenance(mesh, winter, variant = 0) {
       prism(mesh, bInner, bOuter, fasciaCol);
     }
 
-    // Lap the deck slightly and bevel the snow back from the edges.
-    // Both halves meet at the ridge without a separate floating strip.
     if (winter) {
-      const base = over.map(([x, y, z]) => [x - Math.sign(x - hx) * 0.02, y - 0.02, z]);
-      const top = over.map(([x, y, z]) => {
-        const inset = z === hz ? 0 : 0.14;
-        return [x - Math.sign(x - hx) * 0.16, y + 0.23 + slope * inset, z - sz * inset];
-      });
-      prism(mesh, base, top, SNOW);
+      hutSnow(mesh, rX0, rX1, ridgeY + roofThick, hz, halfD + ovZ, slope, sz);
     }
   }
-  box(mesh, hx, ridgeY + roofThick - 0.04, ridgeY + roofThick + 0.10, hz, hw + ovX * 2 + 0.08, 0.24, roofCol);
+  if (!winter) box(mesh, hx, ridgeY + roofThick - 0.04, ridgeY + roofThick + 0.10, hz, hw + ovX * 2 + 0.08, 0.24, roofCol);
 
   // Dark-iron stovepipe chimney with rain cap.
   const chX = hx + (v === 0 ? -1.25 : 1.35);

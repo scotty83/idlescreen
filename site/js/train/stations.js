@@ -8,7 +8,7 @@
 //
 // The eye stays in front, about 5.6 m up. Faces that look away from it (the
 // backs of things, tops well above it, undersides well below) are left out.
-import { roofGrid } from './lineside.js';
+import { roofGrid, hutSnow } from './lineside.js';
 
 const TAU = Math.PI * 2;
 const DECK = 0.55, FOOT = -1.4;
@@ -222,7 +222,7 @@ function kit(mesh, winter, paint) {
   }
 
   // Two slopes with painted edges, laid in courses, and snow on top.
-  function roof({ along, from, to, mid, half, eave, ridge, over = 0.5, ends = [0.55, 0.55], tiles = paint.roof, edge = trim, thick = 0.18, shut = false, depth = 0.22 }) {
+  function roof({ along, from, to, mid, half, eave, ridge, over = 0.5, ends = [0.55, 0.55], tiles = paint.roof, edge = trim, thick = 0.18, shut = false, depth = 0.22, woodshed = false }) {
     const p = (a, c, y) => along === 'x' ? [a, y, c] : [c, y, a];
     const pitch = (ridge - eave) / half, wide = half + over;
     const a0 = from - ends[0], a1 = to + ends[1];
@@ -235,7 +235,9 @@ function kit(mesh, winter, paint) {
       mesh.face([at(a0, 0), at(a1, 0), at(a1, wide), at(a0, wide)], tint(edge, 0.6));
       mesh.face([at(a0, wide), at(a1, wide), at(a1, wide, thick), at(a0, wide, thick)], edge);
       for (const a of shut ? [a0] : [a0, a1]) mesh.face([at(a, 0), at(a, wide), at(a, wide, thick), at(a, 0, thick)], edge);
-      if (winter) {
+      if (winter && woodshed) {
+        hutSnow(mesh, a0, a1, ridge + thick, mid, wide, pitch, s);
+      } else if (winter) {
         const end = shut ? a1 : a1 - 0.06, far = shut ? a1 : a1 - 0.2, h = thick + depth;
         hull([at(a0 + 0.06, 0, thick), at(end, 0, thick), at(end, wide - 0.05, thick), at(a0 + 0.06, wide - 0.05, thick)],
           [at(a0 + 0.2, 0, h), at(far, 0, h), at(far, wide - 0.2, h), at(a0 + 0.2, wide - 0.2, h)], SNOW, 0);
@@ -511,7 +513,7 @@ function gabled(mesh, k, paint, winter) {
   // The woodshed, set back behind the platform
   const shed = { along: 'x', from: -13.6, to: -10.6, mid: 2.6, half: 1.35, base: FOOT, eave: 2.5, ridge: 3.75, color: tint(red, 0.9) };
   k.house(shed);
-  k.roof({ ...shed, over: 0.35, ends: [0.35, 0.35] });
+  k.roof({ ...shed, woodshed: true, over: 0.35, ends: [0.35, 0.35] });
   const hut = k.wall(1.25);
   hut.battens(-13.6, -10.6, -0.35, 2.45, shed.color);
   hut.goods(-12.6, 0.1, 1.1, 1.85, 0x55483d);
