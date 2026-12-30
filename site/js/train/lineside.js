@@ -58,10 +58,17 @@ function box(mesh, x, y0, y1, z, w, d, color, glow = 0) {
   mesh.box(x, (y0 + y1) * 0.5, z, w, y1 - y0, d, color, glow);
 }
 
+// Tile coordinates share the sign UV channel. Signs start at zero, plain
+// paint uses -1, and each tiled slope runs from its ridge down to the eave.
+export function roofGrid(width, length) {
+  const left = -2 - width / 0.32, down = Math.max(1, Math.round(length / 0.34));
+  return [[left, 0], [-2, 0], [-2, down], [left, down]];
+}
+
 // Solid prism between two matching planar convex polygons a and b (same length).
-function prism(mesh, a, b, color, glow = 0) {
+function prism(mesh, a, b, color, glow = 0, topUV) {
   mesh.face(a, color, glow);
-  mesh.face(b, color, glow);
+  mesh.face(b, color, glow, topUV);
   const n = a.length;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
@@ -664,10 +671,11 @@ export function maintenance(mesh, winter, variant = 0) {
       [rX0, eaveOutY, zEdge],
     ];
     const over = under.map(([px, py, pz]) => [px, py + roofThick, pz]);
-    prism(mesh, under, over, roofCol);
+    prism(mesh, under, over, roofCol, 0,
+      winter ? undefined : roofGrid(rX1 - rX0, Math.hypot(halfD + ovZ, ridgeY - eaveOutY)));
 
     // Eave fascia trim board along front/back edge.
-    box(mesh, hx, eaveOutY - 0.05, eaveOutY + roofThick + 0.01, zEdge + sz * 0.05, hw + ovX * 2 + 0.04, 0.09, fasciaCol);
+    box(mesh, hx, eaveOutY - 0.05, eaveOutY + roofThick + 0.01, zEdge + sz * 0.03, hw + ovX * 2 + 0.04, 0.09, fasciaCol);
 
     // Gable bargeboards framing both ends of each roof slope.
     for (const sx of [-1, 1]) {
@@ -683,18 +691,18 @@ export function maintenance(mesh, winter, variant = 0) {
       prism(mesh, bInner, bOuter, fasciaCol);
     }
 
-    // Winter roof snow blanket resting above roof top with zero z-fighting.
+    // Lap the deck slightly and bevel the snow back from the edges.
+    // Both halves meet at the ridge without a separate floating strip.
     if (winter) {
-      const sBot = under.map(([px, py, pz]) => [px, py + roofThick + 0.02, pz]);
-      const sTop = under.map(([px, py, pz]) => [px, py + roofThick + 0.25, pz]);
-      prism(mesh, sBot, sTop, SNOW);
+      const base = over.map(([x, y, z]) => [x - Math.sign(x - hx) * 0.02, y - 0.02, z]);
+      const top = over.map(([x, y, z]) => {
+        const inset = z === hz ? 0 : 0.14;
+        return [x - Math.sign(x - hx) * 0.16, y + 0.23 + slope * inset, z - sz * inset];
+      });
+      prism(mesh, base, top, SNOW);
     }
   }
-  // Ridge cap (and snow ridge cap in winter).
   box(mesh, hx, ridgeY + roofThick - 0.04, ridgeY + roofThick + 0.10, hz, hw + ovX * 2 + 0.08, 0.24, roofCol);
-  if (winter) {
-    box(mesh, hx, ridgeY + roofThick + 0.11, ridgeY + roofThick + 0.30, hz, hw + ovX * 2 + 0.10, 0.34, SNOW);
-  }
 
   // Dark-iron stovepipe chimney with rain cap.
   const chX = hx + (v === 0 ? -1.25 : 1.35);
@@ -703,7 +711,7 @@ export function maintenance(mesh, winter, variant = 0) {
   box(mesh, chX, chRoofY - 0.25, chRoofY + 0.86, chZ, 0.24, 0.24, IRON);
   box(mesh, chX, chRoofY + 0.86, chRoofY + 0.96, chZ, 0.42, 0.42, STEEL_DARK);
   if (winter) {
-    box(mesh, chX, chRoofY + 0.975, chRoofY + 1.09, chZ, 0.40, 0.40, SNOW);
+    box(mesh, chX, chRoofY + 0.95, chRoofY + 1.09, chZ, 0.40, 0.40, SNOW);
   }
 
   // Front facade: timber door, entrance steps, glowing window, and small exterior lamp.
@@ -747,7 +755,7 @@ export function maintenance(mesh, winter, variant = 0) {
       );
     }
     if (winter) {
-      const cSnowB = canOver.map(([px, py, pz]) => [px, py + 0.015, pz]);
+      const cSnowB = canOver.map(([px, py, pz]) => [px, py - 0.015, pz]);
       const cSnowT = canOver.map(([px, py, pz]) => [px, py + 0.15, pz]);
       prism(mesh, cSnowB, cSnowT, SNOW);
     }

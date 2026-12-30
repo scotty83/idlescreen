@@ -83,6 +83,26 @@ it('packs the railway and bridge meshes into contiguous draw ranges in either se
   }
 });
 
+it('keeps tiles off snowy roofs and separate from the sign texture', () => {
+  for (const winter of [false, true]) {
+    const { at, runs } = buildRailway(winter);
+    for (const kind of ['station', 'maintenance']) for (const { first, count } of runs[kind]) {
+      let tiles = 0, signs = 0;
+      for (let i = first; i < first + count; i += 3) {
+        const u = [0, 1, 2].map(j => at[(i + j) * RAIL_FLOATS + 7]);
+        if (u.every(x => x === -1)) continue;
+        if (u.every(x => x <= -2)) tiles++;
+        else {
+          expect(u.every(x => x >= 0 && x <= 1)).toBe(true);
+          signs++;
+        }
+      }
+      expect(tiles > 0).toBe(!winter);
+      expect(signs > 0).toBe(kind === 'station');
+    }
+  }
+});
+
 it('keeps the same boat crossing decision while the train changes speed', () => {
   const scene = createScenery('norway', buildNoise());
   let x = 36444.301376, clock = 334.2;

@@ -3,7 +3,7 @@
 import { station } from './stations.js';
 import { maintenance, signal, snowFence } from './lineside.js';
 
-export const RAIL_FLOATS = 9; // xyz, rgb, emission, sign uv
+export const RAIL_FLOATS = 9; // xyz, rgb, emission, sign or roof UV
 const cross = ([a, b, c], [x, y, z]) => [b * z - c * y, c * x - a * z, a * y - b * x];
 const scaled = (v, length) => {
   const k = length / Math.hypot(...v);

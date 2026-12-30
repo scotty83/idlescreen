@@ -77,7 +77,7 @@ export function dressCottage(out, name, winter) {
         return [u - 6, v * 2 / 3]; // rooms occupy the top 256 rows of 384
       }));
     }
-    function pane(x, y, w, h, room) {
+    function pane(x, y, w, h, room, headWidth = w + 0.26) {
       const a = x - w / 2, b = x + w / 2, trim = modern ? IRON : TRIM;
       const u = 0.625 + (room % 2) * 0.25, v = room < 2 ? 0.25 : 0.75;
       // Match the shader’s tangent: looking at the left gable, right is -z.
@@ -85,7 +85,7 @@ export function dressCottage(out, name, winter) {
       glass([[a, y], [b, y], [b, y + h], [a, y + h]],
         (p, q) => [u + (p - x) / w * across, v - ((q - y) / h - 0.5) * 0.38]);
       for (const edge of [a - 0.05, b + 0.05]) board(edge, y, 0.12, h, 0.10, trim, true);
-      board(x, y + h, w + 0.26, 0.11, 0.12, trim, true);
+      board(x, y + h, headWidth, 0.11, 0.12, trim, true);
       board(x, y - 0.11, w + 0.32, 0.11, 0.18, trim, true);
       if (winter) board(x, y, w + 0.27, 0.075, 0.19, 1, true);
       if (!modern) {
@@ -218,7 +218,8 @@ export function dressCottage(out, name, winter) {
     const wing = wall(-4.1);
     wing.pane(1.45, 1.4, 0.95, 1.3, 2);
     wing.pane(3.55, 1.4, 0.95, 1.3, 1);
-    wing.pane(2.5, 3.75, 0.85, 1.1, 3);
+    // The top rail needs clearance under both sloping soffits.
+    wing.pane(2.5, 3.75, 0.85, 1.04, 3, 1.07);
     if (!winter) {
       for (const x of [1.45, 3.55]) flowers(wing, x);
       garden(-1);

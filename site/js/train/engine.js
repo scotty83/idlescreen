@@ -756,8 +756,9 @@ function createRenderer(gl, route, art, winter, still) {
         const { first, count, bank: skirt, detail, porch, soffits } = homes.runs[h.name];
         const detailed = h.own && tex.cottage && detail > 0;
         const extra = detailed ? detail : h.own ? soffits : 0;
+        const mode = detailed ? (h.name === 'redhouse' ? 3 : 2) : h.own ? 1 : 0;
         gl.uniform1f(u.uEye, (h.own ? bank : above) + sway);
-        gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, detailed ? 2 : h.own ? 1 : 0);
+        gl.uniform4f(u.uHome, h.x - x, h.y, h.d, h.size); gl.uniform4f(u.uTurn, h.cos, h.sin, h.shade, mode);
         const { left, right, tint, dusk, rooms } = h.lights;
         const on = plain((look.lit - dusk) / 0.24);
         gl.uniform3f(u.uRooms, left * on, right * on, tint);
@@ -909,7 +910,7 @@ function createRenderer(gl, route, art, winter, still) {
       if (bridge) gl.uniform3f(u.uSite, field.x - x, 5.1, 58);
       else gl.uniform3f(u.uSite, site.x - x, 3.85, 29);
       gl.uniform1f(u.uLit, look.lit);
-      gl.uniform1f(u.uPlatform, +(kind === 'station'));
+      gl.uniform1f(u.uPlatform, kind === 'station' ? site.variant + 1 : 0);
       unit(1, tex.signs || tex.walls); gl.uniform1i(u.uSigns, 1);
       gl.bindVertexArray(railway); gl.drawArrays(gl.TRIANGLES, first, count);
     }

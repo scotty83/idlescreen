@@ -270,7 +270,7 @@ describe('a train view', () => {
     beat(1050);
     expect(train.stats().x - start).toBeCloseTo(0.885 * SPEED * 0.05, 4);
     expect(contexts.at(-1).values.uSite[0]).toBeCloseTo(from - train.stats().x);
-    expect(contexts.at(-1).values.uPlatform).toBe(1);
+    expect(contexts.at(-1).values.uPlatform).toBe(2); // Bjørkli
     expect(lettering).toEqual(['Vikstrand', 'Bjørkli']);
     train.stop();
     for (const sway of [true, false]) {
@@ -945,7 +945,7 @@ describe('the cabin', () => {
       gl.nearDraws.length = 0;
       beat(16);
       const extra = missing ? soffits : detail;
-      expect(gl.nearDraws).toEqual([[missing ? 1 : 2, first - extra, count + extra]]);
+      expect(gl.nearDraws).toEqual([[missing ? 1 : 3, first - extra, count + extra]]);
       view.stop();
     }
   });

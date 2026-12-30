@@ -790,7 +790,7 @@ in vec3 vLocal;
 in vec4 vPaint;
 in vec2 vLabel;
 uniform sampler2D uSigns;
-uniform float uLit, uPlatform;
+uniform float uLit, uPlatform; // 0 lineside, 1 Vikstrand, 2 Bjørkli
 out vec4 o;
 void main() {
   // Depth increases away from us. The light vector uses positive z toward us.
@@ -804,11 +804,14 @@ void main() {
   float worn = texture(uNoise, vec2(along, vLocal.y + vLocal.z * 0.6) * 0.021).x;
   float snow = uSnow * smoothstep(0.78, 0.88, vPaint.r) * step(vPaint.r, vPaint.b);
   vec3 paint = vPaint.rgb * (1.0 + 0.18 * worn + 0.14 * grain * (1.0 - max(n.y, snow)));
+  // Snow softens the weathering and covers the timber grain.
+  paint = mix(paint, vPaint.rgb * (0.99 + 0.075 * worn), snow);
+  float station = min(uPlatform, 1.0);
   // Boards on the deck run along the line. Recess the joints and taper
   // them away as they become too fine to resolve.
   float plank = vLocal.z * 3.8;
   float seam = 1.0 - smoothstep(0.0, 0.16, abs(fract(plank) - 0.5));
-  float boards = uPlatform * (1.0 - smoothstep(0.28, 0.6, fwidth(plank)));
+  float boards = station * (1.0 - smoothstep(0.28, 0.6, fwidth(plank)));
   if (n.y > 0.95 && abs(vLocal.y - 0.55) < 0.09) {
     paint *= mix(vec3(1.0), vec3(1.03, 0.94, 0.85) * (1.0 - 0.3 * seam), boards);
   }
@@ -817,12 +820,37 @@ void main() {
   if (vLabel.x >= 0.0) {
     paint = textureGrad(uSigns, vLabel, dx, dy).rgb;
     snow = 0.0;
+  } else if (vLabel.x < -1.5) {
+    // Stagger the joints and soften the overlapping lips as the roof recedes.
+    vec2 footprint = abs(dx) + abs(dy);
+    vec2 tile = vLabel + vec2(0.5 * mod(floor(vLabel.y), 2.0), 0.0);
+    vec2 edge = 0.5 - abs(fract(tile) - 0.5);
+    vec2 detail = 1.0 - smoothstep(vec2(0.12), vec2(0.44), footprint);
+    vec2 joint = 1.0 - smoothstep(vec2(0.0), vec2(0.065) + footprint, edge);
+    paint *= 1.0 + detail.y * (0.04 - 0.14 * joint.x * detail.x - 0.24 * joint.y - 0.06 * fract(tile.y));
   }
   vec3 c = paint * (uAmb * (0.88 + 0.12 * n.y) + uSun * (0.12 + 0.78 * max(dot(n, uDir), 0.0)));
   // Keep detail in snow under direct sun.
   c = mix(c, paint * (uAmb * 0.86 + uSun * (0.12 + 0.46 * max(dot(n, uDir), 0.0))), snow);
+  // Recess the valleys behind the clock bay or the two dormers. On the
+  // main slope, measure clearance to the projecting roof and its side wall.
+  if (station > 0.0 && n.y > 0.45 && n.z > 0.45 && vLocal.y > 4.0) {
+    bool clock = uPlatform < 1.5;
+    float x = clock ? abs(vLocal.x) : abs(abs(vLocal.x - 2.2) - 2.8);
+    float gap = clock ? vLocal.y - (8.13 + 0.22 * uSnow - 2.45 / 2.3 * x)
+                      : vLocal.y - (6.69 + 0.16 * uSnow - 0.8 / 0.95 * x);
+    float bay = max(x - (clock ? 2.3 : 0.95), gap);
+    if (!clock) {
+      bay = length(max(vec2(bay, -0.54 - vLocal.z), 0.0));
+      float turret = length(max(vec2(abs(vLocal.x - 2.2) - 0.65, 1.25 - vLocal.z), 0.0));
+      if (vLocal.y < 7.15) bay = min(bay, turret); // keep the bell roof in the sun
+    }
+    float flue = clock ? abs(abs(vLocal.x) - 3.7) : abs(vLocal.x - 6.6);
+    float contact = length(max(vec2(flue - 0.36, 1.6 - vLocal.z), 0.0));
+    c *= 0.81 + 0.19 * smoothstep(0.0, 0.32, min(contact, bay));
+  }
   // The canopy shelters the front wall and the back of the platform.
-  float shade = uPlatform * smoothstep(-4.0, -1.3, vLocal.z) * (1.0 - smoothstep(3.0, 3.55, vLocal.y))
+  float shade = station * smoothstep(-4.0, -1.3, vLocal.z) * (1.0 - smoothstep(3.0, 3.55, vLocal.y))
     * (1.0 - smoothstep(5.5, 8.5, abs(vLocal.x - 1.0)));
   c *= (0.60 + 0.40 * smoothstep(0.0, 0.95, vLocal.y)) * (1.0 - 0.37 * shade);
   // Warm spill beneath the awning and around the glazed doors.
@@ -1216,7 +1244,7 @@ layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(locat
 layout(location=3) in vec2 aLighting;
 flat out float vDusk; out float vSkyGlass;
 uniform vec3 uMood;
-uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, 0 across the water / 1 nearby / 2 detailed
+uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, 0 across the water / 1 nearby / 2 detailed / 3 detailed with cross gable
 uniform vec3 uRide; // facing, pitch and roll
 uniform float uWind, uHoist, uHaul;
 out vec3 vN; out vec2 vUv, vLean; out vec3 vP, vLocal; out float vOver, vCloud, vMist; // how far over the slope its bank is, and how that slope leans
@@ -1406,6 +1434,15 @@ void main() {
   vec3 snowBase = vUv.x < -2.5 ? vec3(0.83) : t;
   vec3 white = uTurn.w < 0.5 ? snowy(snowBase, n, clouds(vCloud)) : vec3(0.78, 0.84, 0.95) * min(dot(t, vec3(0.42)), 1.05) * (uAmb * 0.92 + uSun * 0.52 * (0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir))));
   c = mix(c, white, g.y * uSnow);
+  if (uTurn.w > 2.5 && n.y > 0.5 && vLocal.y > 3.0) {
+    // Where the two red cottage pitches meet, the valley sees less sky.
+    // Measure the separation of the baked planes in each season.
+    float mainRoof = mix(6.18, 6.47, uSnow) + 0.844 * vLocal.z;
+    float wing = mix(5.79, 6.10, uSnow) - abs(vLocal.x - 2.5);
+    float valley = abs(mainRoof - wing);
+    float flue = length(max(abs(vLocal.xz + vec2(1.6, 0.0)) - 0.32, 0.0));
+    c *= 0.78 + 0.22 * smoothstep(0.0, 0.32, min(valley, flue));
+  }
   c = air(c + spill, vP.z, vP.y);
   o = vec4(mix(mix(c, lamp, g.x * room), uHaze, vMist), 1.0);
 }`,

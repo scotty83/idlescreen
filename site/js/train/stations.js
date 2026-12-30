@@ -8,6 +8,8 @@
 //
 // The eye stays in front, about 5.6 m up. Faces that look away from it (the
 // backs of things, tops well above it, undersides well below) are left out.
+import { roofGrid } from './lineside.js';
+
 const TAU = Math.PI * 2;
 const DECK = 0.55, FOOT = -1.4;
 const HIGH = 7, LOW = 4.4; // clear of the eye, whatever the cabin or the grade
@@ -226,10 +228,9 @@ function kit(mesh, winter, paint) {
     const a0 = from - ends[0], a1 = to + ends[1];
     for (const s of [-1, 1]) {
       const at = (a, d, lift = 0) => p(a, mid + s * d, ridge - pitch * d + lift);
-      const courses = winter ? 1 : Math.max(2, Math.round(Math.hypot(wide, wide * pitch) / 0.5));
-      for (let i = 0; i < courses && !(along === 'x' && s > 0); i++) {
-        const d = wide * i / courses, e = wide * (i + 1) / courses;
-        mesh.face([at(a0, d, thick), at(a1, d, thick), at(a1, e, thick), at(a0, e, thick)], tint(tiles, i % 2 ? 0.97 : 1.04));
+      if (along !== 'x' || s < 0) {
+        mesh.face([at(a0, 0, thick), at(a1, 0, thick), at(a1, wide, thick), at(a0, wide, thick)], tiles, 0,
+          winter ? undefined : roofGrid(a1 - a0, Math.hypot(wide, wide * pitch)));
       }
       mesh.face([at(a0, 0), at(a1, 0), at(a1, wide), at(a0, wide)], tint(edge, 0.6));
       mesh.face([at(a0, wide), at(a1, wide), at(a1, wide, thick), at(a0, wide, thick)], edge);
@@ -456,12 +457,13 @@ function gabled(mesh, k, paint, winter) {
   k.peak(wing, 11.4, 0.8, 0.45);
   k.block(6.1, 11.08, FOOT, 0.9, -0.08, 4.08, STONE);
 
-  const gable = { along: 'z', from: -1.1, to: 1.9, mid: 0, half: 2.3, base: 3.5, eave: 5.5, ridge: 7.95, color: red };
+  // Stand the whole clock bay ahead of the main eave, down to the canopy.
+  const gable = { along: 'z', from: -1.6, to: 1.9, mid: 0, half: 2.3, base: 3.5, eave: 5.5, ridge: 7.95, color: red };
   k.house(gable);
   k.roof({ ...gable, over: 0.45, ends: [0.55, 0], shut: true });
-  k.peak(gable, -1.55, 0.8, 0.75);
+  k.peak(gable, gable.from - 0.45, 0.8, 0.75);
 
-  const front = k.wall(-0.8), upper = k.wall(-1.1), side = k.wall(0);
+  const front = k.wall(-0.8), upper = k.wall(gable.from), side = k.wall(0);
   front.battens(-6, 6, 0.98, 3.5, red);
   upper.battens(-2.3, 2.3, 3.6, (u) => 7.95 - Math.abs(u) * 2.45 / 2.3, red);
   side.battens(6.1, 11, 0.9, 3.3, red);
@@ -470,7 +472,7 @@ function gabled(mesh, k, paint, winter) {
   for (const x of [-1.32, 1.32]) front.lantern(x, 1.95);
   for (const x of [-5.92, 5.92]) front.board(x - 0.1, x + 0.1, 0.98, 4.6, 0.1, trim);
   for (const x of [-0.72, 0.72]) upper.window(x, 4.85, 0.92, 1.1, x < 0 ? 1 : 0);
-  for (const x of [-2.2, 2.2]) upper.board(x - 0.1, x + 0.1, 3.6, 5.45, 0.1, trim);
+  for (const x of [-2.2, 2.2]) upper.board(x - 0.1, x + 0.1, 3.6, gable.eave + 0.14, 0.1, trim);
   // A clock between the windows and the timberwork
   upper.disc(0, 6.6, 0.4, 0.07, trim, 0, 18);
   upper.disc(0, 6.6, 0.32, 0.1, 0xd9d3c2, 0.34, 18);
@@ -604,10 +606,10 @@ function towered(mesh, k, paint, winter) {
   low.board(7.42, 7.64, 0.95, 4.1, 0.1, trim);
 
   for (const [x, room] of [[-0.6, 1], [5, 0]]) {
-    const dormer = { along: 'z', from: -0.35, to: 1.75, mid: x, half: 0.95, base: 4.2, eave: 5.75, ridge: 6.55, color: ochre };
+    const dormer = { along: 'z', from: -0.54, to: 1.75, mid: x, half: 0.95, base: 4.2, eave: 5.75, ridge: 6.55, color: ochre };
     k.house(dormer);
     k.roof({ ...dormer, over: 0.25, ends: [0.32, 0], shut: true, thick: 0.14, depth: 0.16 });
-    k.wall(-0.35).window(x, 4.98, 0.95, 0.66, room);
+    k.wall(dormer.from).window(x, 4.98, 0.95, 0.66, room);
   }
 
   // The turret stands astride the ridge.

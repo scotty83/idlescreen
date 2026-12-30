@@ -67,6 +67,27 @@ describe('Norwegian stations', () => {
       expect(range(2)[1]).toBeLessThanOrEqual(6);
       expect(range(1)[0]).toBeLessThanOrEqual(-1); // footings reach the falling ground
       expect(faces.map((f) => [flaw(f), f]).filter(([bad]) => bad)).toEqual([]);
+      // Slice the long roof (including its snow) at each upper gable.
+      // The clock bay must clear it completely. The dormer sills must
+      // stand above it even at the back of the trim against the wall.
+      const bays = faces.filter(f => f.length === 5 && f[1][0] - f[0][0] > 1 && f.every(([, y, z]) => y > 3 && z === f[0][2]));
+      expect(bays).toHaveLength(variant ? 2 : 1);
+      const roof = faces.filter(f => f.every(([, y]) => y > 4) &&
+        Math.max(...f.map(p => p[0])) - Math.min(...f.map(p => p[0])) > 9);
+      expect(roof.length).toBeGreaterThan(0);
+      for (const [[, , front]] of bays) {
+        if (!variant) {
+          expect(front).toBeLessThan(Math.min(...roof.flat().map(p => p[2])));
+          continue;
+        }
+        const heights = [];
+        for (const face of roof) face.forEach(([, y, z], i) => {
+          const [, y1, z1] = face[(i + 1) % face.length];
+          if (z < front && z1 >= front) heights.push(y + (y1 - y) * (front - z) / (z1 - z));
+        });
+        expect(heights.length).toBeGreaterThan(0);
+        expect(Math.max(...heights)).toBeLessThan(4.98 - 0.11);
+      }
       expect(signs).toHaveLength(2);
       for (const [, , , w, h, name] of signs) {
         expect(w / h).toBeCloseTo(5);
