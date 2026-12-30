@@ -15,6 +15,10 @@ const chrome = process.env.CHROME_BIN || [
   '/usr/bin/google-chrome', '/usr/bin/chromium',
 ].find(existsSync);
 
+// SwiftShader compiles both seasons and renders the probes on the CPU,
+// sharing the hosted runner with the other site test workers.
+const chromeTimeout = process.env.CI ? 60000 : 15000;
+
 // Runs in an isolated page. Read cloud and rain opacity, first on the sky and
 // then on two planes behind the bank, using the terrain's camera and weather.
 function compare(seasons, size, noise, inlets) {
@@ -246,7 +250,7 @@ function measure() {
     const html = execFileSync(chrome, [
       '--headless', '--no-first-run', '--disable-background-networking', '--use-angle=swiftshader',
       '--user-data-dir=' + dir, '--dump-dom', pathToFileURL(file).href,
-    ], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+    ], { encoding: 'utf8', timeout: chromeTimeout, stdio: ['ignore', 'pipe', 'pipe'] });
     const body = html.match(/<body>([\s\S]*?)<\/body>/)?.[1];
     if (!body?.startsWith('{')) throw Error(body || 'No WebGL result from Chrome');
     return JSON.parse(body);
@@ -257,7 +261,7 @@ function measure() {
 
 describe.skipIf(!chrome)('train shaders', () => {
   let capture;
-  beforeAll(() => { capture = measure(); }, 20000);
+  beforeAll(() => { capture = measure(); }, chromeTimeout + 5000);
 
   it('aligns clouds and rain in the window and its reflection as the carriage tilts', () => {
     expect(capture.hidden).toBeGreaterThan(100);
