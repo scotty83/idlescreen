@@ -6,7 +6,7 @@
 // the horizon sits where the plate's perspective wants it rather than mid-glass.
 
 import { HALF_SPAN } from './crossings.js';
-import { ARM, BREEZE, GATE, MAX_FLOCK } from './scenery.js';
+import { ARM, GRID_PERIOD, BREEZE, GATE, MAX_FLOCK } from './scenery.js';
 
 // The ground's season is fixed when the ride starts. Let the driver fold
 // away the other season's shading. Falling snow still varies along the line.
@@ -64,11 +64,19 @@ vec3 snowy(vec3 lies, vec3 up, float cloud) {
 const NOISE = `
 uniform sampler2D uNoise;
 uniform vec4 uOct[10]; // rotation-and-scale pair, then the offset that carries travel
+#ifdef FIXED_ROOTS
+uniform vec2 uRoots[24]; // eight terrain offsets for each of three cells
+uniform vec4 uBanks[5];
+int gCell;
+#endif
 vec2 octaveAt(vec4 o, vec2 p) {
   return vec2(o.x * p.x - o.y * p.y, o.y * p.x + o.x * p.y) + o.zw;
 }
 vec3 oct(int i, vec2 p) {
   vec4 o = uOct[i];
+#ifdef FIXED_ROOTS
+  if (i < 8) o.zw = uRoots[gCell * 8 + i]; // cloud shade still moves
+#endif
   vec3 t = texture(uNoise, octaveAt(o, p)).xyz;
   return vec3(t.x, 64.0 * vec2(o.x * t.y + o.y * t.z, -o.y * t.y + o.x * t.z));
 }`;
@@ -149,9 +157,18 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
   float a = p.y - 320.0 - 150.0 * s.x - 60.0 * b.x;
   vec2 da = vec2(0.0, 1.0) - 150.0 * s.yz - 60.0 * b.yz;
   float e = 1e9, clear = 1.0; vec2 de = vec2(0.0), dclear = vec2(0.0); // how far outside the nearest fjord, and how clear of them all
+#ifdef FIXED_ROOTS
+  int mid = gCell + 1;
+#else
   int mid = clamp(armIndex(p.x), 1, 5);
+#endif
   for (int i = mid - 1; i <= mid + 1; i++) {
+#ifdef FIXED_ROOTS
+    vec4 m = uBanks[i];
+    m.x += float(i - mid) * ${ARM}.0;
+#else
     vec4 m = uArm[i];
+#endif
     float at = p.y / 1100.0 + m.w, off = p.x - m.x - 0.10 * p.y * sin(at), bank = off < 0.0 ? -1.0 : 1.0;
     // Each bank keeps its own line: shoulders, coves, never both the same.
     float wide = m.y * max(1.0 - p.y / m.z, 0.0), wave = p.y / 480.0 + 3.0 * m.w + 1.7 * bank;
@@ -1115,20 +1132,27 @@ void main() {
 // itself. Each keeps its place and its height throughout: that a hill has
 // turned is no reason for a tree to grow.
 export const SPIRES = {
-  vert: `${HEAD}${NOISE}${MIST}${WEATHER}${CLING}${CLOUDS}${TERRAIN}${PLACE}
+  vert: `${HEAD}#define FIXED_ROOTS
+${NOISE}${MIST}${WEATHER}${CLING}${CLOUDS}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
-uniform float uAlong;
+uniform float uAlong, uGridBase;
 out vec4 vS; out vec4 vP; flat out vec4 vTree; flat out float vMist; flat out vec3 vWeather;
 // Where a whole treetop stands clear in the painted canopy: the tip of each, in its pixels.
 const vec2 TIPS[8] = vec2[8](vec2(884, 136), vec2(974, 342), vec2(464, 297), vec2(817, 583), vec2(876, 489), vec2(406, 249), vec2(525, 154), vec2(108, 787));
 void main() {
-  float col = mod(floor((aGrid.x * aGrid.z - mod(uAlong, aGrid.z) + uAlong) / aGrid.z + 0.5), 3072.0 / aGrid.z);
+  float column = aGrid.x + floor(uAlong / aGrid.z);
+  float col = mod(column, ${GRID_PERIOD}.0 / aGrid.z);
   vec2 key = vec2(col, floor(aGrid.y));
   float r1 = fract(sin(dot(key, vec2(12.9898, 78.233))) * 4375.85), r2 = fract(r1 * 91.7), r3 = fract(r1 * 737.3), r4 = fract(r1 * 3191.9);
-  vec2 p = vec2((aGrid.x + r2 - 0.5) * aGrid.z - mod(uAlong, aGrid.z), aGrid.y * (1.0 + 0.044 * (r3 - 0.5)));
+  vec2 p = vec2((column + r2 - 0.5) * aGrid.z - uAlong, aGrid.y * (1.0 + 0.044 * (r3 - 0.5)));
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0); vTree = vec4(0.0); vMist = 0.0; vWeather = vec3(0.0);
   if (abs(p.x) > p.y / uProj.x * 1.02 + 8.0) return;
-  vec3 land = terrain(p);
+  // Find the root with whole metres before adding the random offset.
+  // Only projection and weather use the train-relative position.
+  float site = column * aGrid.z + uGridBase;
+  gCell = int(floor(site / ${ARM}.0)) + 1;
+  float root = site - float(gCell - 1) * ${ARM}.0 + (r2 - 0.5) * aGrid.z;
+  vec3 land = terrain(vec2(root, p.y));
   // A row can bridge this crease below the point sampled by the tree.
   if (gCrease < 0.0) return;
   float broad = gOct[3].x;

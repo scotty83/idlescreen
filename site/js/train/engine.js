@@ -13,7 +13,7 @@
 import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, cloudBank, KEEPS, landHeight } from './scenery.js';
+import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, spruceTerrain, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, cloudBank, KEEPS, landHeight } from './scenery.js';
 import { WILD_FLOATS, buildWildlife, flight, headAngle, surfacing } from './wildlife.js';
 import { RAIL_FLOATS, buildRailway, stationSigns } from './railway.js';
 import { SPEED, FARTHEST, ride, travel } from './ride.js';
@@ -446,6 +446,7 @@ function createRenderer(gl, route, art, winter, still) {
   }
 
   const octaves = new Float32Array(40), arms = new Float32Array(28);
+  let spruceCell;
 
   // How hard it is snowing at this point of the line, 0 to 1: showers a few
   // minutes long with clear sky between, for the northern lights.
@@ -955,7 +956,15 @@ function createRenderer(gl, route, art, winter, still) {
     {
       const u = use(prog.spires, false);
       unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
-      gl.uniform1f(u.uAlong, x - Math.floor(x / GRID_PERIOD) * GRID_PERIOD);
+      const cell = Math.floor(x / ARM), base = Math.floor(x / GRID_PERIOD) * GRID_PERIOD;
+      if (cell !== spruceCell) {
+        const { roots, banks } = spruceTerrain(cell);
+        gl.uniform2fv(u.uRoots, roots);
+        gl.uniform4fv(u.uBanks, banks);
+        spruceCell = cell;
+      }
+      gl.uniform1f(u.uAlong, x - base);
+      gl.uniform1f(u.uGridBase, base - cell * ARM);
       gl.bindVertexArray(spires.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, spires.count);
     }
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);

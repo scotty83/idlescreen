@@ -115,6 +115,24 @@ export const armMiddle = (a, d) => a.x + 0.10 * d * Math.sin(d / 1100 + a.turn);
 // Those that can shape the land in view from track position `x`: enough that one
 // joining or leaving the list is always out of sight.
 export const armsNear = (x) => [-3, -2, -1, 0, 1, 2, 3].map((k) => arm(Math.floor(x / ARM) + k));
+
+// Even the farthest spruce row reaches less than 2 km along the track.
+// Evaluate its terrain in its own cell, including the two neighbouring
+// fjords. Rounding a moving texture coordinate can flip a whole tree at
+// the forest threshold. These offsets change only as cells enter the view.
+export function spruceTerrain(cell) {
+  const roots = [], banks = [], terrain = OCTAVES.slice(0, 8);
+  for (let i = cell - 1; i <= cell + 1; i++) {
+    const x = i * ARM;
+    for (const [c, s] of terrain) roots.push(c * x - Math.floor(c * x), s * x - Math.floor(s * x));
+  }
+  for (let i = cell - 2; i <= cell + 2; i++) {
+    const a = arm(i);
+    banks.push(a.x - i * ARM, a.wide, a.long, a.turn);
+  }
+  return { roots, banks };
+}
+
 // The line climbs along the mountainside to pass one, and the water opens out
 // below: how far above its usual height the train is.
 // Our own bank climbs with it by this much of the way: any more, and what grows there

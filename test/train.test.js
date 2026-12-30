@@ -1068,7 +1068,7 @@ describe('the 3D trees', () => {
 describe('the spruces on the hills', () => {
   // A hill turns as the train goes by. What grows on it must not know.
   it('stand or not, and as high as they do, whatever the train sees of the hill', () => {
-    const [, decided] = SPIRES.vert.match(/vec3 land = terrain\(p\);([^]*?float tall = [^;]+;)/);
+    const [, decided] = SPIRES.vert.match(/vec3 land = terrain\(vec2\(root, p\.y\)\);([^]*?float tall = [^;]+;)/);
     expect(decided).toContain('return');
     expect(decided).not.toMatch(/p\.x|uEye|uAlong|uProj/);
   });

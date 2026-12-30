@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as shaders from '../site/js/train/shaders.js';
 import { buildNoise, SIZE } from '../site/js/train/noise.js';
-import { arm, armMiddle, cloudBank, landHeight, OCTAVES } from '../site/js/train/scenery.js';
+import { arm, armMiddle, cloudBank, landHeight, OCTAVES, ARM, spruceTerrain, GRID_PERIOD, gridSpacing, HALF_FOV } from '../site/js/train/scenery.js';
 
 const chrome = process.env.CHROME_BIN || [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -21,7 +21,7 @@ const chromeTimeout = process.env.CI ? 60000 : 15000;
 
 // Runs in an isolated page. Read cloud and rain opacity, first on the sky and
 // then on two planes behind the bank, using the terrain's camera and weather.
-function compare(seasons, size, noise, inlets) {
+function compare(seasons, size, noise, inlets, passes) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -215,7 +215,33 @@ function compare(seasons, size, noise, inlets) {
   const tips = new Float32Array(30);
   gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, tips);
   if (gl.getError() !== gl.NO_ERROR) throw Error('Grass capture failed');
-  return { results, hidden, bank, ice, drops, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
+  // Each spire's vP contains depth, height and local offsets, never the
+  // train's position. Follow the same columns as the grid slides past.
+  const spires = seasons[1].SPIRES;
+  const hill = program(spires.vert, spires.frag, 'vP');
+  gl.useProgram(hill);
+  const loc = name => gl.getUniformLocation(hill, name);
+  gl.uniform3f(loc('uProj'), 1.89, 3.78, 0.01);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const forest = passes.map(pass => pass.map(({ along, base, roots, banks, octaves, grid }) => {
+    gl.uniform1f(loc('uAlong'), along);
+    gl.uniform1f(loc('uGridBase'), base);
+    gl.uniform2fv(loc('uRoots[0]'), roots);
+    gl.uniform4fv(loc('uBanks[0]'), banks);
+    gl.uniform4fv(loc('uOct[0]'), octaves);
+    const stands = new Float32Array(grid.length * 4);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(grid.flat()), gl.STREAM_DRAW);
+    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, stands.byteLength, gl.STREAM_READ);
+    gl.beginTransformFeedback(gl.POINTS);
+    gl.drawArrays(gl.POINTS, 0, grid.length);
+    gl.endTransformFeedback();
+    gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, stands);
+    if (gl.getError() !== gl.NO_ERROR) throw Error('Hillside spruce capture failed');
+    return Array.from(stands);
+  }));
+  return { forest, results, hidden, bank, ice, drops, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
 }
 
 function measure() {
@@ -242,7 +268,20 @@ function measure() {
       });
       return { ...a, octaves, samples };
     });
-    const args = JSON.stringify([seasons, SIZE, Buffer.from(noise.buffer).toString('base64'), inlets]);
+    // The fishing village, then a fjord cell boundary and a grid wrap.
+    const passes = [252850, 254000, 83 * GRID_PERIOD].map(origin => [-0.15, 0.12, 3.8].map(delta => {
+      const x = origin + delta, grid = [];
+      for (let d = 226; d < 2800; d *= 1.046) {
+        const gap = gridSpacing(Math.max(3, 2 * d * HALF_FOV * 1.04 / 270));
+        for (const offset of [-90, 0, 94, 97, 100, 103, 106]) {
+          grid.push([Math.floor((origin + offset) / gap) - Math.floor(x / gap), d, gap]);
+        }
+      }
+      const cell = Math.floor(x / ARM), base = Math.floor(x / GRID_PERIOD) * GRID_PERIOD;
+      const octaves = OCTAVES.flatMap(([c, s]) => [c, s, c * x % 1, s * x % 1]);
+      return { along: x - base, base: base - cell * ARM, ...spruceTerrain(cell), octaves, grid };
+    }));
+    const args = JSON.stringify([seasons, SIZE, Buffer.from(noise.buffer).toString('base64'), inlets, passes]);
     writeFileSync(file, `<!doctype html><body><script>
       try { document.body.textContent = JSON.stringify((${compare})(...${args})); }
       catch (e) { document.body.textContent = e.message; }
@@ -323,6 +362,13 @@ describe.skipIf(!chrome)('train shaders', () => {
     const heights = capture.tips.filter((_, i) => i % 6 === 2);
     expect(new Set(heights.slice(0, 3)).size).toBeGreaterThan(1);
     for (const i of [2, 8, 14]) expect(capture.tips[i]).toBeCloseTo(capture.tips[i + 15], 4);
+  });
+
+  it('keeps the same hillside spruces at the same heights as the train passes', () => {
+    for (const [first, ...rest] of capture.forest) {
+      expect(first.some(v => v > 0)).toBe(true);
+      for (const next of rest) expect(next).toEqual(first);
+    }
   });
 
   it('keeps spruce tips level through a gust and still for most of the cycle', () => {
