@@ -10,6 +10,34 @@ const scaled = (v, length) => {
   return v.map(x => x * k);
 };
 
+// A timber farm crossing. The end sills and stone cheeks sink into
+// the level shoulders of the brook, with open space below the joists.
+function footbridge({ box, beam, face }, winter, variant) {
+  const rail = variant ? 0x916b50 : 0x786153, cap = winter ? 0xe5ecf5 : 0x998472;
+  for (const side of [-1, 1]) {
+    for (let layer = 0; layer < 3; layer++) {
+      for (let i = 0; i < 4; i++) box(side * (4.72 + 0.12 * (layer & 1)), -0.74 + layer * 0.34, i - 1.5,
+        1.36, 0.33, 0.98, [0x605b54, 0x756e65, 0x514e4a][(i + layer) % 3]);
+    }
+    box(0, 0.12, side * 1.26, 11.6, 0.39, 0.31, 0x46352b);
+    const z = side * 1.39;
+    for (let i = -3; i <= 3; i++) box(i * 1.9, 0.83, z, 0.16, 1.48, 0.16, rail);
+    for (let i = -3; i < 3; i++) {
+      const a = i * 1.9, b = a + 1.9;
+      beam([a, 0.54, z], [b, 1.42, z], 0.105, rail);
+      if (!variant) beam([a, 1.42, z], [b, 0.54, z], 0.105, rail);
+    }
+    box(0, 1.53, z, 11.76, 0.14, 0.2, rail);
+    box(0, 1.63, z, 11.8, 0.075, 0.24, cap);
+    const x = side * 5.85, end = side * 8.4;
+    for (const z of [-1.55, 1.55]) beam([x, 0.36, z], [end, -0.34, z], 0.17, rail);
+    const top = winter ? 0.52 : 0.445;
+    face([[x, top, -1.63], [x, top, 1.63], [end, -0.26, 1.63], [end, -0.26, -1.63]], cap);
+  }
+  for (let i = -19; i <= 19; i++) box(i * 0.3, 0.37, 0, 0.294, 0.15, 3.25, i % 3 ? rail : 0x846e5b);
+  if (winter) box(0, 0.48, 0, 11.74, 0.08, 3.28, cap);
+}
+
 export function buildRailway(winter) {
   const data = [], runs = {};
   function face(points, color, glow = 0, uv) {
@@ -47,7 +75,7 @@ export function buildRailway(winter) {
         [[0, a], [1, a], [1, b], [0, b]]);
     },
   };
-  for (const [kind, make] of Object.entries({ station, maintenance, signal, snowFence })) {
+  for (const [kind, make] of Object.entries({ station, maintenance, signal, snowFence, footbridge })) {
     runs[kind] = [0, 1].map(variant => {
       const first = data.length / RAIL_FLOATS;
       make(mesh, winter, variant);

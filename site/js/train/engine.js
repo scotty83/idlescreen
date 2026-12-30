@@ -743,6 +743,7 @@ function createRenderer(gl, route, art, winter, still) {
       if (!scenery.view.homes.length && !scenery.view.boats.length && !scenery.view.islands.length) return;
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
       const u = use(prog.houses, mirror);
+      gl.uniform1f(u.uHaul, (clock * 0.68) % 3);
       gl.uniform1f(u.uWind, (clock * 3.2) % (2 * Math.PI));
       gl.uniform1f(u.uHoist, 1 - plain((mood.night - 0.1) / 0.6));
       unit(1, tex.walls); gl.uniform1i(u.uArt, 1); unit(2, tex.panes); gl.uniform1i(u.uGlow, 2);
@@ -795,7 +796,8 @@ function createRenderer(gl, route, art, winter, still) {
       }
       for (const b of scenery.view.boats) {
         gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform3f(u.uRide, b.way, b.pitch, b.roll);
-        gl.drawArrays(gl.TRIANGLES, fleet.runs[b.name].first, fleet.runs[b.name].count);
+        const { first, count, detail } = fleet.runs[b.name], gear = b.hauling ? detail : 0;
+        gl.drawArrays(gl.TRIANGLES, first - gear, count + gear);
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     };
@@ -897,14 +899,17 @@ function createRenderer(gl, route, art, winter, still) {
       gl.bindVertexArray(empty);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, S.SHELTER_PARTS);
     }
-    const { site } = scenery.view;
-    if (site && Math.abs(site.x - x) < site.half + 22) {
-      const { first, count } = railRuns[site.kind][site.variant];
+    const { site, field } = scenery.view;
+    const bridge = field?.bridge && Math.abs(field.x - x) < 46;
+    if (bridge || (site && Math.abs(site.x - x) < site.half + 22)) {
+      const kind = bridge ? 'footbridge' : site.kind;
+      const { first, count } = railRuns[kind][bridge ? field.variant : site.variant];
       const u = use(prog.railway, false);
       gl.uniform1f(u.uEye, bank + sway);
-      gl.uniform3f(u.uSite, site.x - x, 3.85, 29);
+      if (bridge) gl.uniform3f(u.uSite, field.x - x, 5.1, 58);
+      else gl.uniform3f(u.uSite, site.x - x, 3.85, 29);
       gl.uniform1f(u.uLit, look.lit);
-      gl.uniform1f(u.uPlatform, +(site.kind === 'station'));
+      gl.uniform1f(u.uPlatform, +(kind === 'station'));
       unit(1, tex.signs || tex.walls); gl.uniform1i(u.uSigns, 1);
       gl.bindVertexArray(railway); gl.drawArrays(gl.TRIANGLES, first, count);
     }
@@ -927,6 +932,8 @@ function createRenderer(gl, route, art, winter, still) {
     houses(false);
     if (scenery.view.woodCorners) {
       const u = use(prog.woods, false);
+      if (field) gl.uniform4f(u.uField, field.x - x, field.bridge ? 2 : 1, field.variant ? -1 : 1, frac(clock / 48));
+      else gl.uniform4f(u.uField, 0, 0, 0, 0);
       gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uFloor, frac(x / 24)); gl.uniform1f(u.uAwash, Math.max(0, bank - above));
       unit(1, tex.berry); gl.uniform1i(u.uBerry, 1); unit(2, tex.heath); gl.uniform1i(u.uHeath, 2);
       gl.bindVertexArray(woods.vao); gl.drawElements(gl.TRIANGLES, scenery.view.woodCorners, gl.UNSIGNED_SHORT, 0);

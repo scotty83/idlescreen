@@ -3,7 +3,7 @@ import { CABINS } from '../site/js/train/cabins.js';
 import { PLATE_ASPECT } from '../site/js/train/atlas.js';
 import { buildNoise } from '../site/js/train/noise.js';
 import { SPEED, travel } from '../site/js/train/ride.js';
-import { ARM, arm, cabinAt, createScenery, HALF_FOV, KEEPS, lift, passage, railwayAt, ROUTES, wooded } from '../site/js/train/scenery.js';
+import { ARM, arm, cabinAt, createScenery, fieldAt, HALF_FOV, KEEPS, lift, passage, railwayAt, ROUTES, wooded, woodHeight } from '../site/js/train/scenery.js';
 import { buildRailway, RAIL_FLOATS } from '../site/js/train/railway.js';
 
 it('keeps the station approach continuous and the line clear of conflicting scenery', () => {
@@ -42,7 +42,33 @@ it('keeps the station approach continuous and the line clear of conflicting scen
   expect(railwayAt(0)).toEqual(first); // same section after eviction
 });
 
-it('packs all eight meshes into contiguous draw ranges in either season', () => {
+it('keeps bridge approaches level and snowy fields clear of reindeer and stations', () => {
+  const noise = buildNoise(), summer = createScenery('norway', noise), winter = createScenery('norway', noise, true);
+  const layouts = new Set();
+  for (let i = 0; i < 220; i++) {
+    const field = fieldAt(i);
+    if (!field) continue;
+    const { x, bridge, variant } = field;
+    layouts.add([bridge, variant].join());
+    for (const site of railwayAt(x).sites) expect(Math.abs(x - site.x)).toBeGreaterThan(site.half + 68);
+    for (const at of [x - 62, x, x + 62]) {
+      winter.update(at);
+      summer.update(at);
+      expect(winter.view.field).toEqual(field);
+      expect(summer.view.field).toEqual(bridge ? field : null);
+      expect(winter.view.wildlife.some(a => a.own)).toBe(false);
+    }
+    if (!bridge) continue;
+    for (const side of [-1, 1]) expect(woodHeight(noise, x + side * 5, 58)).toBeCloseTo(5.1);
+    expect(woodHeight(noise, x, 58)).toBeLessThan(4);
+    for (const d of [36, 40, 45, 51, 58, 66, 75]) {
+      expect(woodHeight(noise, x, d + 1)).toBeGreaterThan(woodHeight(noise, x, d));
+    }
+  }
+  expect(layouts.size).toBe(4);
+});
+
+it('packs the railway and bridge meshes into contiguous draw ranges in either season', () => {
   for (const winter of [false, true]) {
     const { at, runs } = buildRailway(winter);
     expect(at.every(Number.isFinite)).toBe(true);

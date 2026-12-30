@@ -280,6 +280,13 @@ const nearRailway = (x, margin) => railwayAt(x).sites.find(s => Math.abs(x - s.x
 let yardOf = null, yardAt = null, yard = null;
 export function woodHeight(noise, x, d) {
   const y = woodSlope(noise, x, d), i = Math.round((x - 15) / YARD);
+  // The stream runs down a shallow V in the five-metre ground grid.
+  // Both abutments meet level banks at 58 m from the train.
+  const mid = Math.floor(x / YARD), dx = Math.abs(x - (mid * YARD + 135));
+  if (dx < 24 && d < 98 && fieldAt(mid)?.bridge) {
+    const bed = 5.1 + (d - 58) * 0.125 - 1.45 * Math.max(0, 1 - dx / 5);
+    return y + (bed - y) * (1 - smooth(10, 24, dx)) * (1 - smooth(82, 98, d));
+  }
   const off = Math.abs(x - 15 - i * YARD);
   if (off >= LEVEL + 24 || d <= 42 || d >= 97) return y;
   if (yardAt !== i || yardOf !== noise) { yardOf = noise; yardAt = i; const c = cabinAt(i); yard = c && { ...c, y: woodSlope(noise, c.x, 67) }; }
@@ -302,6 +309,19 @@ function floorHeight(noise, x, d) {
 function clearing(i) {
   const x = i * YARD + 135;
   return chance(i, 0xd33)() < 0.46 && wooded(x, 76) > 0.98 && !nearRailway(x, 38);
+}
+
+// Use the gaps between cottage yards, skipping grazing clearings and
+// railway sites. Cache misses too, since the terrain samples this per vertex.
+const fields = new Map();
+export function fieldAt(i) {
+  if (fields.has(i)) return fields.get(i);
+  const x = i * YARD + 135, r = chance(i, 0x8d2);
+  const field = !clearing(i) && !nearRailway(x, 74) && wooded(x - 16, 82) > 0.88 && wooded(x + 16, 82) > 0.88
+    ? { x, bridge: r() < 0.47, variant: +(r() < 0.5) } : null;
+  if (fields.size >= 8) fields.delete(fields.keys().next().value);
+  fields.set(i, field);
+  return field;
 }
 
 // Keep whole encounters in the buffer from before the first glimpse
@@ -739,7 +759,7 @@ function lanes(noise, sprites, winter) {
       // What stands and lies between them, on ground that is open enough: `put` with a look
       // at the ground first. Leave the doorway and grazing strip clear in both seasons.
       // What lies there leans as the ground does from one end of it to the other.
-      const strew = (name, x, d, h, deep, shade, turn, shadow = false) => {
+      const strew = (name, x, d, h, deep, shade, turn, shadow = false, byBrook = false) => {
         if (glade && d < 74 && Math.abs(x - x0 - 15) < 11 && (d > 55 || h > 1)) return;
         let y = floorHeight(noise, x, d), lean;
         if (y <= 1.2 || (cabin && Math.abs(x - cabin.x) < 13 && d > 53 && d < 82) || (h > 1.2 && yard(x, d))) return;
@@ -749,8 +769,27 @@ function lanes(noise, sprites, winter) {
           lean = clamp((b - a) / (2 * far), -0.5, 0.5);
           y = Math.min(y, (a + b) / 2);
         }
-        put(name, x, d, y - deep * h, h, shade, shadow, turn, lean);
+        put(name, x, d, y - deep * h, h, shade, shadow, turn, lean, byBrook);
       };
+      // Scatter wet stones at the waterline, with small groups of
+      // birches further up the banks. Leave the path unobstructed.
+      const field = mod(i, 9) === 4 && fieldAt(Math.floor(i / 9));
+      if (field?.bridge) {
+        const edge = chance(i, 0xb00);
+        for (const side of [-1, 1]) {
+          for (let j = 0; j < 28; j++) {
+            const d = 41 + 1.7 * j + edge();
+            if (Math.abs(d - 58) < 2.6) continue;
+            const x = field.x + side * (1.35 + edge() ** 2 * 3.2), h = 0.25 + edge() ** 2 * 0.61;
+            strew(j % 3 ? 'nearstone1' : 'nearstone2', x, d, h, 0.35, 0.84, edge() * 6.28, false, true);
+          }
+          for (let j = 0; j < 8; j++) {
+            const d = 66 + edge() * 23, x = field.x + side * (3.6 + edge() * 10);
+            put(j < 3 ? 'near-birch1' : 'nearshrub', x, d, floorHeight(noise, x, d) - 0.2,
+              j < 3 ? 4 + edge() * 7 : 1 + edge(), 0.86, true, false, null, true);
+          }
+        }
+      }
       // Young trees, most of them about the old ones and not out in the open.
       for (let n = 0; n < 11; n++) {
         const by = r() < 0.6 && feet.length ? pick(r, feet) : null, far = 2.5 + r() * 5, round = r() * 6.28;
@@ -1003,17 +1042,42 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     const held = cells[k].get(i);
     if (held) return held;
     const list = [];
-    function put(name, x, d, y, h, shade, grounded = false, flip = false, lean = null) {
+    function put(name, x, d, y, h, shade, grounded = false, flip = false, lean = null, byBrook = false) {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
       // Leave the footpath open all the way through the gate, including
       // the brush in front of it. Cull after placement to keep the seed.
       if (d < 37 && nearRailway(x, 5)) return;
       if (d >= 16 && d <= 53 && d !== GATE && inWalk(x, d, h, winter)) return;
+      if (d >= 30 && d < 94) {
+        const field = fieldAt(Math.floor(x / YARD));
+        if (field && (field.bridge || winter) && (d > 40 || h > 3)) {
+          const span = field.bridge ? 16 : 29;
+          if (Math.abs(x - field.x) < span && !byBrook) return;
+        }
+      }
       if (HARBOURS[name]) {
         const { cos, sin } = lane.harbour(i);
         const way = flip ? -1 : 1;
         const alternate = chance(i, 0x793)() < (name === 'haven' ? 0.28 : 0.5);
         list.push({ x, d, wide: 150 * h, island: { name, x, d, size: h, way, cos, sin, alternate } });
+        if (winter) {
+          // Replay the same building placements as the baked harbour mesh,
+          // including its alternate skyline and the island's handedness.
+          const kit = { rock() {}, quay() {}, house(model, a, b, size, turn, floor) {
+            const rooms = ROOMS[model];
+            if (rooms?.[2] == null) return;
+            const fire = chance(i, Math.round(a * 137 + b * 79));
+            if (fire() > 0.42) return;
+            const [, , across, back = 0] = rooms;
+            const u = way * (a + size * (across * Math.cos(turn) - back * Math.sin(turn)));
+            const v = b + size * (across * Math.sin(turn) + back * Math.cos(turn));
+            list.push({ x: x + h * (u * cos - v * sin), d: d + h * (u * sin + v * cos),
+              y: h * (floor - 0.03 + size * HOUSES['norway-winter'].models[model].top),
+              h: 12 * h, wide: 21 * h, u: 1, v: 0, w: 0, th: 0, shade: 1, kind: 1, hue: fire() });
+          } };
+          HARBOURS[name].build(kit);
+          HARBOURS[name].ridge(kit, alternate);
+        }
         for (const [tree, a, b, level, tall] of HARBOURS[name].trees) {
           put(tree, x + h * (a * way * cos - b * sin), d + h * (a * way * sin + b * cos), (level - 0.25) * h, tall * h, 0.90);
         }
@@ -1199,12 +1263,16 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     built = step;
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
+    const field = fieldAt(Math.floor((view.base + 10) / YARD));
+    view.field = field && (field.bridge || winter) && Math.abs(field.x - view.base - 10) < 104 ? field : null;
     // Pick open patches on the near slope, clear of the cut bank and
     // cottage yards. Include the whole flight even across a 20 m rebuild.
     drifts.length = 0;
     if (winter) for (let i = step - 3; i <= step + 3; i++) {
       const r = chance(i, 0x51d), px = i * 20 + 8 + 10 * r(), d = 52 + 16 * r();
       if (wooded(px, d) < 0.99 || grove(noise, px, d) > -0.12) continue;
+      const stream = fieldAt(Math.floor(px / YARD));
+      if (stream?.bridge && Math.abs(stream.x - px) < 26) continue;
       const home = cabinAt(Math.round((px - 15) / YARD));
       if (home && Math.abs(home.x - px) < 30) continue;
       drifts.push({ x: px, d, seed: r(), phase: px / BREEZE.along + d / BREEZE.across });
@@ -1334,10 +1402,11 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
         }
         const wake = at + way * wide * WAKE_OFFSET;
         const hullVisible = Math.abs(at) < half, wakeVisible = Math.abs(wake) < (d + wakeWidth / 2) * HALF_FOV * 1.1 + wide * WAKE_LENGTH / 2;
-        if (hullVisible) view.boats.push({ name, x: at, y: 0.05 * Math.sin(clock * 1.1 + i * 2), d, size, wide, way, cos: Math.cos(veer), sin: Math.sin(veer), pitch: 0.4 * rock * Math.sin(clock * 0.9 + i * 3), roll: rock * Math.sin(clock * 1.3 + i * 5) });
+        const hauling = name === 'sjark' && r() < 0.54;
+        if (hullVisible) view.boats.push({ name, hauling, x: at, y: 0.05 * Math.sin(clock * 1.1 + i * 2), d, size, wide, way, cos: Math.cos(veer), sin: Math.sin(veer), pitch: 0.4 * rock * Math.sin(clock * 0.9 + i * 3), roll: rock * Math.sin(clock * 1.3 + i * 5) });
         // Shift the bow crest with the turned hull. The tail straightens
         // into the ship's actual line of travel.
-        if (wakeVisible) add(wake, 0.02, d, wakeWidth, -way * Math.sin(veer) * wide / wakeWidth, mod(i, 31) / 31, 0, 0, wide * WAKE_LENGTH, -way, 4, foam);
+        if (wakeVisible) add(wake, 0.02, d, wakeWidth, -way * Math.sin(veer) * wide / wakeWidth, mod(i, 31) / 31, 0, 0, wide * WAKE_LENGTH, -way, 4, hauling ? foam * 0.30 : foam);
       }
     }
     if (gulls > 0.01) { // 0 to 1: how plainly they show

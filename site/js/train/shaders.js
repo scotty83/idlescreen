@@ -880,6 +880,47 @@ void main() { float x = aAt.x + uShift; vP = vec4(x, aAt.z, aAt.y, aAt.w); vMore
   frag: `${HEAD}${NOISE}${AIR}${FOOTPATH}
 in vec4 vP; in vec3 vMore; out vec4 o;
 uniform sampler2D uBerry, uHeath; uniform float uFloor, uAwash; // how far along, in their tiles; how high the water stands against it
+uniform vec4 uField; // centre, tracks (1) or brook (2), direction, current
+vec3 fieldFloor(vec3 c, vec2 p, float fine, float broad) {
+  float x = (p.x - uField.x) * uField.z, d = p.y;
+  float pixel = fwidth(d);
+  if (uField.y == 0.0 || abs(x) > 30.0 || d > 96.0) return c;
+  if (uField.y > 1.5) {
+    // A gravel path approaches the bridge from either end. In the
+    // shadow beneath the deck the stony bed gives way to dark water.
+    float path = abs(d - 58.0 - 0.015 * pow(max(abs(x) - 8.0, 0.0), 2.0) + fine);
+    float worn = (1.0 - smoothstep(1.1, 2.2, path)) * (1.0 - smoothstep(11.0, 27.0, abs(x)));
+    c = mix(c, mix(vec3(0.47, 0.41, 0.34), c * 0.86, uSnow), worn * (0.84 + 0.26 * fine));
+    float bend = 0.70 * sin(d * 0.33) + 0.32 * sin(d * 0.76);
+    float edge = abs(x - bend) + 0.76 * fine;
+    float brook = smoothstep(36.0, 41.0, d) * (1.0 - smoothstep(78.0, 95.0, d));
+    vec3 rock = vec3(0.33, 0.32, 0.29) * (1.0 + fine + broad);
+    vec3 water = mix(vec3(0.10, 0.21, 0.22), vec3(0.42, 0.57, 0.62), smoothstep(-0.26, 0.50, fine + broad));
+    // Break up the current with eddies. Its noise scrolls one full
+    // tile per cycle, in the direction of decreasing depth.
+    if (edge < 1.6 && brook > 0.0) {
+      vec2 flow = vec2(x * 0.031, d * 0.016 + uField.w);
+      float ripple = textureLod(uNoise, flow + fine * 0.009, 0.0).x;
+      water += vec3(0.38, 0.42, 0.44) * smoothstep(0.14, 0.58, ripple) * (1.0 - smoothstep(0.32, 0.85, pixel));
+    }
+    c = mix(c, rock, brook * (1.0 - smoothstep(2.1, 3.4, edge + uSnow * 0.9)));
+    c = mix(c, water, brook * (1.0 - smoothstep(1.1, 1.6, edge + uSnow * 0.38)));
+    return c * (1.0 - 0.57 * (1.0 - smoothstep(1.5, 2.9, abs(d - 58.5))) * (1.0 - smoothstep(5.0, 6.5, abs(x))));
+  }
+  if (uSnow > 0.5) {
+    // Paired wheel ruts turn across the slope. Let the tread marks
+    // resolve into a continuous trough when seen at a grazing angle.
+    float t = d - 62.0;
+    float across = x - (0.74 + 0.012 * t) * t + 0.20 * broad;
+    float offset = abs(across) - 1.08 + 0.055 * fine;
+    float rim = abs(offset), blur = min(0.46, 0.06 + pixel * 0.45);
+    float track = 1.0 - smoothstep(0.22 - blur, 0.26 + blur, rim);
+    float tread = cos(15.0 * t + 8.0 * abs(offset)) * (1.0 - smoothstep(0.09, 0.24, pixel));
+    float strength = smoothstep(42.0, 51.0, d) * (1.0 - smoothstep(78.0, 90.0, d)) * (1.0 - smoothstep(20.0, 28.0, abs(x)));
+    c *= 1.0 + strength * (0.09 * (1.0 - smoothstep(0.32, 0.58, rim)) - track * (0.33 + 0.08 * tread + 0.13 * fine));
+  }
+  return c;
+}
 void main() {
   float d = vP.y, y = vP.z;
   float fine = oct(8, vP.xy).x;
@@ -910,6 +951,7 @@ void main() {
     c = mix(vec3(dot(c, vec3(0.35, 0.45, 0.20))) * vec3(1.02, 0.95, 0.88), c, 0.35); // and withered
     c = mix(c, lies, (1.0 - 0.62 * smoothstep(0.46, 0.76, grown.a + 0.20 * fine + 0.35 * patch_)) * smoothstep(0.1, 0.5, dry + 0.7 * fine - 1.0 * (grown.a - 0.35)));
   }
+  c = fieldFloor(c, vP.xy, fine, broad);
   c = footpath(c, vP.xy, fine, broad);
   vec3 n = normalize(vec3(-vMore.x, 1.0, vMore.y));
   float lit = 0.25 + 0.75 * smoothstep(-0.1, 1.0, dot(n, uDir)), shade = 0.74 + 0.40 * smoothstep(-0.20, 0.20, shadow + 0.5 * broad);
@@ -1176,11 +1218,25 @@ flat out float vDusk; out float vSkyGlass;
 uniform vec3 uMood;
 uniform vec4 uHome, uTurn; // where it stands and how large it is; cos and sin of its turn, shade, 0 across the water / 1 nearby / 2 detailed
 uniform vec3 uRide; // facing, pitch and roll
-uniform float uWind, uHoist;
+uniform float uWind, uHoist, uHaul;
 out vec3 vN; out vec2 vUv, vLean; out vec3 vP, vLocal; out float vOver, vCloud, vMist; // how far over the slope its bank is, and how that slope leans
 vec3 turned(vec3 v) { return vec3(uTurn.x * v.x - uTurn.y * v.z, v.y, uTurn.y * v.x + uTurn.x * v.z); }
 void main() {
   vec3 local = aAt, normal = aNormal;
+  float afloat = 0.0, swell = 0.0;
+  if (aUv.x <= -21.0) {
+    float s = aUv.y;
+    if (aUv.x == -23.0) {
+      s = mod(s - uHaul, 24.0);
+      local *= smoothstep(0.0, 0.4, s) * (1.0 - smoothstep(22.0, 24.0, s));
+    }
+    // Water supports the far end. Carry each cork up the same curve
+    // as the headline, taking the boat's pitch only near the roller.
+    afloat = min(1.0, s / 5.0);
+    float rise = 1.0 - afloat;
+    local += vec3(4.2 + s, 0.065 + 2.875 * rise * rise, -2.32 - 0.14 * s);
+    swell = 0.07 * sin(uWind - 0.83 * s);
+  }
   if (aUv.x == -4.0 && aUv.y == 10.0) {
     float fly = (local.x - 7.8) / 2.64, fold = uWind - 8.0 * fly;
     float ripple = 2.0 * fold + local.y;
@@ -1196,7 +1252,9 @@ void main() {
     normal = normalize(normal);
   }
   vec3 way = vec3(uRide.x, 1.0, 1.0), p = turned(local * way) * uHome.w;
+  float surface = p.y + swell;
   p += vec3(-uRide.y * p.y, uRide.y * p.x + uRide.z * p.z, -uRide.z * p.y);
+  p.y = mix(p.y, surface - uHome.y, afloat);
   vN = turned(normal * way); vUv = aUv; vLocal = aAt; vDusk = aLighting.x;
   vSkyGlass = uTurn.w < 0.5 ? aLighting.y * (uMood.x + 0.55 * uMood.y) : 0.0;
   vP = uHome.xyz + p; // out from the window is away from the viewer
@@ -1216,6 +1274,7 @@ flat in float vDusk; in float vSkyGlass;
 uniform sampler2D uArt, uGlow, uCottage; uniform float uHard; uniform vec4 uTurn; uniform vec3 uWall;
 uniform vec3 uPorch; // wall lantern in local coordinates
 uniform vec3 uRooms; // light on each side, colour temperature
+uniform float uHaul;
 uniform float uFlash; // the lighthouse lens turning toward the train
 uniform vec2 uFront; // centres of the front windows on houses with two rooms
 // Leaves, flowers, soil and vegetables, as numbered in cottages.js.
@@ -1226,6 +1285,19 @@ void main() {
   if (vP.y < 0.0 && uMirror > 0.5) discard;
   float grain = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058))));
   vec3 n = vec3(vN.xy, -vN.z);
+  if (vUv.x < -19.5) {
+    // The water samples a few pixels below each reflection. At the
+    // waterline that would put a second row of corks above the real one.
+    if (uMirror > 0.5 && vUv.x < -20.5 && vP.y < 0.36) discard;
+    // Material tags share an interpolated UV. Allow for rounding on the way to the fragment.
+    vec3 paint = vUv.x < -22.5 ? vec3(1.0, 0.40, 0.07) : vUv.x < -21.5 ? vec3(0.14, 0.36, 0.31)
+      : vUv.x < -20.5 ? vec3(0.56, 0.47, 0.33) : vec3(0.79, 0.76, 0.70);
+    if (abs(vUv.x + 22.0) < 0.5) {
+      paint *= 0.86 + 0.14 * cos(13.0 * vLocal.x + 6.2831853 * (vUv.y + uHaul));
+    }
+    o = vec4(air(paint * uWall, vP.z, vP.y), 1.0);
+    return;
+  }
   vec3 lamp = mix(vec3(1.0, 0.67, 0.28), vec3(1.0, 0.89, 0.56), uRooms.z);
   float room = vLocal.x < 0.0 ? uRooms.x : uRooms.y;
   if (vLocal.y > 3.15) room = max(uRooms.x, uRooms.y); // upstairs, including central gables
@@ -1402,6 +1474,8 @@ void main() {
   vHue = aMore.w;
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
+  // The longer harbour plume has more room downwind of the chimney.
+  if (aMore.z == 1.0) x -= 0.22 * aCut.x * aMore.x;
   vCloud = 0.0; vMist = 0.0;
   if (vW.z < 0.5) { // only the painted scenery uses these
     vCloud = oct(9, vec2(x, aAt.z)).x;
@@ -1471,11 +1545,13 @@ void main() {
   }
   if (vW.z > 0.5) { // a thin wisp rising from a winter chimney
     float up = vW.y, phase = 6.2831853 * (vHue - uSmoke) + 5.0 * up;
-    float drift = up * (0.25 * up + 0.06 * sin(phase * 2.0) + 0.04 * sin(phase * 3.0));
+    float drift = 0.22 * vUv.x - up * ((0.25 + 0.31 * vUv.x) * up + 0.06 * sin(phase * 2.0) + 0.04 * sin(phase * 3.0));
     float across = (vW.x - 0.5 - drift) / (0.030 + 0.13 * up);
     float a = exp(-across * across) * (1.0 - smoothstep(0.0, 0.94, up)) * (0.46 + 0.09 * sin(phase * 4.0));
+    a *= 1.0 + vUv.x * (0.30 + 0.15 * sin(phase));
     // Silver against moonlit snow, grey against the sunlit bank.
     vec3 smoke = mix(vec3(0.66, 0.72, 0.80), vec3(0.54, 0.55, 0.57), smoothstep(0.35, 1.0, uSun.x));
+    smoke = mix(smoke, vec3(0.93, 0.92, 0.89), vUv.x * (1.0 - uLit));
     o = vec4(air(smoke, vM.x, vM.y) * a, a);
     return;
   }

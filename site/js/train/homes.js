@@ -37,10 +37,42 @@ function bank({ wide, front }) {
 // where its triangles start, how many corners they have, and how many more its bank.
 export const raiseHomes = (set) => raise(HOUSES[set], bank, set);
 export const raiseBoats = () => raise(BOATS, () => []);
+
+// A roller out over the near quarter of the sjark. Pack the gear just
+// before the hull so a working boat still takes one draw. The rope, net
+// and corks use distance along the line instead of a texture coordinate.
+function fishingGear(out) {
+  function quad(a, b, c, d, kind) {
+    for (const [x, y, z, along = 0] of [a, b, c, a, c, d]) out.push(x, y, z, 0, 0, -1, kind, along);
+  }
+  const arm = (x, y, z, width) => [[x - width, y, z], [x + width, y, z]];
+  const [l, r] = arm(4.2, 2.94, -2.32, 0.12);
+  for (const x of [2.9, 4.8]) {
+    const [a, b] = arm(x, 0.92, -1.28, 0.09);
+    quad(a, b, r, l, -20);
+  }
+  // Short hanging folds narrow toward the roller. Split the mesh at
+  // the waterline so the boat can roll without lifting the trailing line.
+  for (let j = 0; j < 24; j++) {
+    const point = (s, y) => [0, y, 0, s];
+    quad(point(j, 0.055), point(j + 1, 0.055), point(j + 1, -0.055), point(j, -0.055), -21);
+    if (j < 5) {
+      const fold = s => [-0.24 * s, -0.21 * s, 0.07 * s, s];
+      quad(point(j, 0), point(j + 1, 0), fold(j + 1), fold(j), -22);
+    }
+  }
+  for (let s = 0; s < 24; s += 3) {
+    const p = (x, y) => [x, y, 0, s];
+    quad(p(-0.2, 0), p(-0.12, 0.15), p(0.12, 0.15), p(0.2, 0), -23);
+    quad(p(-0.2, 0), p(-0.12, -0.15), p(0.12, -0.15), p(0.2, 0), -23);
+  }
+}
+
 function raise({ size: [w, h], models }, under, islandSet) {
   const out = [], runs = {};
   for (const [name, model] of Object.entries(models)) {
     const start = out.length / HOME_FLOATS;
+    if (name === 'sjark') fishingGear(out);
     const porch = islandSet && dressCottage(out, name, islandSet.endsWith('-winter'));
     // Keep the soffits beside the shell even if the room texture fails.
     const roof = out.length / HOME_FLOATS;

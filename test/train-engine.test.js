@@ -10,7 +10,7 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uTip', 'uSite', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
+  const uniforms = ['uTip', 'uSite', 'uPlatform', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [], diveDraws: [], animalDraws: [] };
   const special = {
     shaderSource: vi.fn(),
@@ -252,6 +252,15 @@ describe('a train view', () => {
     still.stop();
   });
 
+  it('keeps station lighting off the footbridge when the next platform is already buffered', async () => {
+    const train = await engine.createTrain(host(), { route: 'norway', from: 1242441, winter: true, light: 'night' });
+    beat(1000);
+    const { uSite, uPlatform } = contexts.at(-1).values;
+    expect(uSite[2]).toBe(58);
+    expect(uPlatform).toBe(0);
+    train.stop();
+  });
+
   it('slows at a signed platform and honours the sway setting on bends', async () => {
     const { railwayAt, arm } = await import('../site/js/train/scenery.js');
     const from = railwayAt(6000).station;
@@ -261,6 +270,7 @@ describe('a train view', () => {
     beat(1050);
     expect(train.stats().x - start).toBeCloseTo(0.885 * SPEED * 0.05, 4);
     expect(contexts.at(-1).values.uSite[0]).toBeCloseTo(from - train.stats().x);
+    expect(contexts.at(-1).values.uPlatform).toBe(1);
     expect(lettering).toEqual(['Vikstrand', 'Bjørkli']);
     train.stop();
     for (const sway of [true, false]) {

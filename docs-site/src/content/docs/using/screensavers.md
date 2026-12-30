@@ -68,6 +68,9 @@ Across some of the wider fjords, fishing villages line the rocky islands.
 Look for red cabins, long net sheds and ochre warehouses along the timber
 quays. Fishing boats bob at their moorings. As dusk falls, the buildings
 light up at different times. Windows and quay lamps reflect in the water.
+In winter, woodsmoke drifts between the rooftops. On the open fjord,
+look for small fishing boats hauling in nets. You can follow the line
+of orange floats as it draws closer to the stern.
 
 In clear daylight, sea eagles sometimes circle over the fjords. Pairs of
 seals rest on low rocks near the shore. In some forest clearings, small
@@ -76,8 +79,10 @@ fjords, you may see a whale surface and blow a plume of mist. Its back
 arches before its tail lifts clear of the water. As the tail slips
 back under, a small splash leaves foam and spreading ripples.
 
-In winter, a gust sometimes blows snow off a spruce branch or
-sweeps loose powder across a clearing.
+In some clearings, a path crosses a rocky stream on a timber bridge.
+In winter, look for pairs of tractor tracks curving across the snow.
+A gust sometimes blows snow off a spruce branch or sweeps loose
+powder across a clearing.
 
 Stone walls and wooden fences line the tracks. Look for a mailbox
 on the left post of an open cottage gate. In winter, snow caps the

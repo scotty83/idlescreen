@@ -1107,7 +1107,7 @@ describe('the hamlets', () => {
         update(x);
         for (let i = 0; i < view.cardCount; i++) {
           const at = i * CARD_FLOATS;
-          if (view.cards[at + 10] !== 1) continue;
+          if (view.cards[at + 10] !== 1 || view.cards[at + 4] !== 0) continue; // mainland only
           const [dx, y, d] = view.cards.subarray(at, at + 3);
           // Work backwards into the model and check against the actual chimney cap.
           const house = view.homes.find(h => Math.hypot(h.x - view.base - dx, h.d - d) < 6);
@@ -1401,6 +1401,51 @@ describe('the islands', () => {
       for (const [, x, z, level] of port.trees) {
         expect(shelves.some(([cx, cz, w, d, y]) =>
           y === level && ((x - cx) / w) ** 6 + ((z - cz) / d) ** 6 < 1)).toBe(true);
+      }
+    }
+  });
+
+  it('anchors village smoke to the baked winter chimneys, including mirrored and alternate ports', () => {
+    const mesh = raiseHomes('norway-winter'), noise = buildNoise(), seen = new Set();
+    for (const winter of [false, true]) {
+      const { update, view } = createScenery('norway', noise, winter);
+      for (const index of [3, 4, 7, 8, 12, 13, 16, 18, 20, 23, 24]) {
+        update(arm(index).x);
+        const port = view.islands.find(h => HARBOURS[h.name]);
+        for (let i = 0; i < view.cardCount * CARD_FLOATS; i += CARD_FLOATS) {
+          if (view.cards[i + 10] !== 1 || view.cards[i + 4] !== 1) continue;
+          expect(winter).toBe(true);
+          const model = mesh.islands[port.name], { first, count } = port.alternate ? model.alternate : model;
+          const dx = (view.cards[i] + view.base - port.x) / port.size, dz = (view.cards[i + 2] - port.d) / port.size;
+          const x = port.way * (dx * port.cos + dz * port.sin), z = dz * port.cos - dx * port.sin;
+          const y = view.cards[i + 1] / port.size;
+          const cap = [];
+          for (let j = first * HOME_FLOATS; j < (first + count) * HOME_FLOATS; j += HOME_FLOATS) {
+            if (Math.abs(mesh.at[j + 1] - y) < 0.001 && Math.hypot(mesh.at[j] - x, mesh.at[j + 2] - z) < 1) cap.push(j);
+          }
+          for (const [axis, value] of [[0, x], [2, z]]) {
+            const p = cap.map(j => mesh.at[j + axis]);
+            expect((Math.min(...p) + Math.max(...p)) / 2).toBeCloseTo(value, 3);
+          }
+          seen.add(port.name + port.alternate);
+        }
+      }
+    }
+    expect(seen.size).toBe(4);
+  });
+
+  it('keeps the working gear separate from the moored hull and deployed through a pass', () => {
+    const { runs, at } = raiseBoats(), { first, detail } = runs.sjark;
+    const tags = new Set();
+    for (let j = first - detail; j < first; j++) tags.add(at[j * HOME_FLOATS + 6]);
+    expect(tags).toEqual(new Set([-20, -21, -22, -23]));
+    const scene = createScenery('norway', buildNoise());
+    for (const [origin, hauling] of [[8335, true], [3340, false]]) {
+      for (let t = -15; t <= 15; t++) {
+        scene.move(origin + t * SPEED, t, 0, origin);
+        const boat = scene.view.boats.find(b => b.name === 'sjark');
+        expect(boat?.hauling).toBe(hauling);
+        expect(scene.view.boats.every(b => !b.hauling || b.name === 'sjark')).toBe(true);
       }
     }
   });
@@ -1954,6 +1999,41 @@ describe('what lies in the woods', () => {
     }
     return null;
   };
+
+  it('keeps trees and stones clear of both bends of the winter tractor tracks', () => {
+    const s = createScenery('norway', noise, true, Object.keys(growTrees(true)));
+    const bends = new Set();
+    for (const x of [19845, 50085]) {
+      s.update(x);
+      const { base, field, stands, standCount } = s.view;
+      expect(field.bridge).toBe(false);
+      bends.add(field.variant);
+      for (let i = 0; i < standCount; i++) {
+        const [dx, , d] = stands.subarray(i * STAND_FLOATS);
+        if (d >= 42 && d <= 90) expect(Math.abs(dx + base - field.x)).toBeGreaterThanOrEqual(29);
+      }
+    }
+    expect(bends.size).toBe(2);
+  });
+
+  it('beds both ends of the stream stones into the rendered banks', () => {
+    const s = createScenery('norway', noise, false, ['nearstone1', 'nearstone2']);
+    for (const x of [13905, 39555]) {
+      s.update(x);
+      const { base, stands, runs } = s.view;
+      let checked = 0;
+      for (const { from, count } of runs) for (let i = from; i < from + count; i++) {
+        const [dx, y, d, h, c, t, , lean] = stands.subarray(i * STAND_FLOATS);
+        if (Math.abs(dx + base - x) > 5 || d < 41 || d > 89) continue;
+        const ends = [-0.6, 0.6].map(k => floor(s.view, dx + k * h * c, d - k * h * t));
+        expect(lean).toBeCloseTo(Math.max(-0.5, Math.min(0.5, (ends[1] - ends[0]) / (1.2 * h))), 4);
+        expect(y - 0.6 * h * lean).toBeLessThan(ends[0]);
+        expect(y + 0.6 * h * lean).toBeLessThan(ends[1]);
+        checked++;
+      }
+      expect(checked).toBeGreaterThan(35);
+    }
+  });
 
   it('has its boulders lying in the ground, not on it, and whole numbers throughout', () => {
     const models = growTrees(false), s = createScenery('norway', buildNoise(), false, Object.keys(models)), seen = new Set();
