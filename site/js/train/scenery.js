@@ -39,6 +39,21 @@ export const OCTAVES = (() => {
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+// One ray through cloudBank in shaders.js, for light falling into the
+// cabin. Sample the noise on the CPU so the frame never waits for a readback.
+export function cloudBank(noise, mist, eye, ray, cloud, ceiling) {
+  const altitude = eye + 2450 * ray[1] - 250 * ceiling;
+  if (!cloud || altitude <= 65 || altitude >= 620) return 0;
+  const s = mist + ray[0] * (2450 / 36000), lift = sampleNoise(noise, s, 0.37);
+  const cap = smooth(0.35, 0.95, ceiling);
+  const h = (altitude - 310 - 155 * lift) / (144 + 60 * cap);
+  const q = h / 64 + 0.27;
+  const mass = sampleNoise(noise, 2 * s, q) + 0.42 * sampleNoise(noise, 6 * s, 3 * q)
+    + 0.16 * sampleNoise(noise, 16 * s, 8 * q);
+  const veil = smooth(-0.24, 0.61, mass + 0.38 * lift + 0.09 + 0.18 * cap - 0.39 * Math.abs(h));
+  return (0.54 + 0.43 * cap) * cloud * veil * smooth(65, 175, altitude) * (1 - smooth(450, 620, altitude));
+}
+
 const pick = (r, list) => list[Math.floor(r() * list.length)];
 const draw = (r, from, n) => {
   const left = [...from], out = [];
@@ -946,7 +961,7 @@ for (let r = 0; r + 1 < WOOD_ROWS.length; r++) for (let c = 0; c < WOOD_COLS; c+
 
 // Shared by the tree shader and snow released at the peak of a gust.
 export const BREEZE = { along: 144, across: 240, period: 36 };
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up on our own side, 10 loose snow), hue
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up on our own side, 10 branch snow, 11 spindrift), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
 const GIRTH = { nearcut1: 3.6, nearcut2: 3.6, nearcut3: 3.6, nearmarker: 0.4, nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearmailbox: 0.35, nearbike: 1.9, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
@@ -978,6 +993,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   let woodsBase = null;
   const view = { woods, woodIndices, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   const powder = [];
+  const drifts = [];
   view.breeze = new Float32Array(2);
   let built = null; // the 20 m step the buffers were last written for
   let eagleAt, soaring;
@@ -1183,6 +1199,16 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     built = step;
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
+    // Pick open patches on the near slope, clear of the cut bank and
+    // cottage yards. Include the whole flight even across a 20 m rebuild.
+    drifts.length = 0;
+    if (winter) for (let i = step - 3; i <= step + 3; i++) {
+      const r = chance(i, 0x51d), px = i * 20 + 8 + 10 * r(), d = 52 + 16 * r();
+      if (wooded(px, d) < 0.99 || grove(noise, px, d) > -0.12) continue;
+      const home = cabinAt(Math.round((px - 15) / YARD));
+      if (home && Math.abs(home.x - px) < 30) continue;
+      drifts.push({ x: px, d, seed: r(), phase: px / BREEZE.along + d / BREEZE.across });
+    }
     view.wildlife = wildlifeAt(noise, view.base + 10);
     let whale = made.whale(view.base + 10);
     // Decide in advance, while the whole orbit is outside the glass.
@@ -1367,6 +1393,22 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       const h = 0.52 + age * 1.52;
       add(b.x - x - age * (0.54 + 0.48 * b.seed), b.y - 0.5 * h - 1.36 * age * age, b.d - 0.12, h,
         b.seed, 0, 1, 1, 0.56 + age * 1.38, 0.64 * smooth(0, 0.12, age) * (1 - smooth(0.24, 1.5, age)), 10, age);
+    }
+    // Two low wisps roll off the same drift as the gust reaches it.
+    // Sample the drawn slope under each one, even as the snow travels.
+    for (const b of drifts) {
+      const age = mod(b.phase + clock / BREEZE.period, 1) * BREEZE.period;
+      if (age > 3.6) continue;
+      for (let j = 0; j < 2; j++) {
+        const t = age - j * 0.62;
+        if (t <= 0 || t >= 2.9) continue;
+        const px = b.x - t * (3.1 + b.seed), d = b.d + j * 1.6;
+        const y = floorHeight(noise, px, d);
+        if (y < 1) continue;
+        const h = 0.76 + 0.45 * t;
+        add(px - x, y - 0.26 * h, d, h, b.seed, j * 0.4, 1, 1, 4.8 + 3.6 * t,
+          0.52 * smooth(0, 0.54, t) * (1 - smooth(1.1, 2.9, t)) * smooth(1, 3, y), 11, t);
+      }
     }
     view.moverCount = n;
   }

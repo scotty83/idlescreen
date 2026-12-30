@@ -784,6 +784,30 @@ describe('the 3D trees', () => {
     }
   });
 
+  it('sweeps winter powder along the ground across a scenery rebuild', () => {
+    const scene = createScenery('norway', noise, true);
+    function drift(x, clock, s = scene) {
+      s.update(x);
+      s.move(x, clock, 0);
+      const { movers, moverCount } = s.view;
+      for (let i = 0; i < moverCount * CARD_FLOATS; i += CARD_FLOATS) {
+        if (movers[i + 10] !== 11 || Math.abs(movers[i]) > 15) continue;
+        return { x: x + movers[i], y: movers[i + 1], d: movers[i + 2], h: movers[i + 3] };
+      }
+    }
+    const start = drift(3999, 0.65);
+    expect(drift(4000, 0.65)).toEqual(start);
+    const end = drift(4000, 1.15);
+    expect(end.x).toBeLessThan(start.x);
+    for (const { x, y, d, h } of [start, end]) {
+      const ground = woodHeight(noise, x, d);
+      expect(y).toBeLessThan(ground);
+      expect(y + h).toBeGreaterThan(ground);
+    }
+    expect(drift(4000, 5)).toBeUndefined();
+    expect(drift(4000, 0.65, createScenery('norway', noise, false))).toBeUndefined();
+  });
+
   it('grow the same every time', () => {
     expect(growTrees().near1.at).toEqual(all[0].set.near1.at);
   });
@@ -1723,7 +1747,10 @@ describe('patterns on the land', () => {
     const engine = read('engine'), uses = [...read('shaders').matchAll(/\b(?:vP\.)?x \/ ([\d.]+) \+ (?:([\d.]+) \* )?(uStreaks|uMist|uDrift)/g)];
     expect(new Set(uses.map((u) => u[3])).size).toBe(3);
     for (const [, tile, times = 1, name] of uses) {
-      const [, scale = 1, travel] = engine.match(new RegExp(`u\\.${name}, (?:(\\d+) \\* )?frac\\(x / (\\d+)`));
+      // Mist shares its phase with the CPU moonlight calculation.
+      const source = name === 'uMist' ? 'const mist = ' : `u\\.${name}, `;
+      if (name === 'uMist') expect(engine).toContain('gl.uniform1f(u.uMist, mist)');
+      const [, scale = 1, travel] = engine.match(new RegExp(`${source}(?:(\\d+) \\* )?frac\\(x / (\\d+)`));
       const wraps = times * scale;
       expect(Number.isInteger(wraps), name).toBe(true);
       expect(wraps / travel, name).toBeCloseTo(1 / tile, 12);

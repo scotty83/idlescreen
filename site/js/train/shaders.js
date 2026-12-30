@@ -64,9 +64,12 @@ vec3 snowy(vec3 lies, vec3 up, float cloud) {
 const NOISE = `
 uniform sampler2D uNoise;
 uniform vec4 uOct[10]; // rotation-and-scale pair, then the offset that carries travel
+vec2 octaveAt(vec4 o, vec2 p) {
+  return vec2(o.x * p.x - o.y * p.y, o.y * p.x + o.x * p.y) + o.zw;
+}
 vec3 oct(int i, vec2 p) {
   vec4 o = uOct[i];
-  vec3 t = texture(uNoise, vec2(o.x * p.x - o.y * p.y, o.y * p.x + o.x * p.y) + o.zw).xyz;
+  vec3 t = texture(uNoise, octaveAt(o, p)).xyz;
   return vec3(t.x, 64.0 * vec2(o.x * t.y + o.y * t.z, -o.y * t.y + o.x * t.z));
 }`;
 
@@ -129,7 +132,10 @@ vec4 open(vec2 p, float y, vec3 n, float steep, vec3 px, vec3 py) { // the last 
 const ARMS = `
 uniform vec4 uArm[7]; // the fjords: middle, half-width at the shore, length, turn
 uniform float uCell; // how far into its own stretch the train is: the middle one is there
-int armIndex(float x) { return int(floor((x + uCell) / ${ARM}.0)) + 3; }`;
+int armIndex(float x) { return int(floor((x + uCell) / ${ARM}.0)) + 3; }
+float cove(float wave, float broad, float shore) {
+  return 0.25 * sin(wave) + 0.42 * broad + 0.30 * shore;
+}`;
 
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 const TERRAIN = `${ARMS}
@@ -151,7 +157,7 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
     float wide = m.y * max(1.0 - p.y / m.z, 0.0), wave = p.y / 480.0 + 3.0 * m.w + 1.7 * bank;
     // Past its end its two sides meet: rounded there, or they would fold the land in a line.
     float g = clamp((p.y / m.z - 1.0) / 0.2, 0.0, 1.0), s0 = 260.0 * g * g * (3.0 - 2.0 * g), ds0 = 260.0 * 6.0 * g * (1.0 - g) / (0.2 * m.z), far = max(length(vec2(off, s0)), 0.01), lean = s0 > 0.0 ? off / far : bank;
-    float q = far - m.y * (1.0 - p.y / m.z) + wide * (0.25 * sin(wave) + 0.42 * b.x + 0.30 * s.x);
+    float q = far - m.y * (1.0 - p.y / m.z) + wide * cove(wave, b.x, s.x);
     vec2 dq = vec2(lean, -lean * 0.10 * (sin(at) + p.y / 1100.0 * cos(at)) + s0 * ds0 / far + m.y / m.z + wide * 0.25 * cos(wave) / 480.0) + wide * (0.42 * b.yz + 0.30 * s.yz);
     if (q < e) { e = q; de = dq; }
     float k = clamp((q - 250.0) / 1250.0, 0.0, 1.0), f = clamp((p.y / m.z - 1.0) / 0.4, 0.0, 1.0); // and none past its end
@@ -222,7 +228,7 @@ float shower(vec2 ray) {
   float veil = smoothstep(-90.0, 65.0, y + strands * 60.0) * (1.0 - smoothstep(150.0, 520.0, y));
   return uShower.x * wet * veil * clamp(0.52 + 0.98 * strands, 0.0, 0.81);
 }
-float cloudBank(vec2 ray) {
+float cloudBank(vec2 ray) { // mirrored by cloudBank in scenery.js for the cabin
   const float depth = 2450.0;
   float eye = mix(uEye, -uEye, uMirror);
   float altitude = eye + depth * ray.y - 250.0 * uClouds.y;
@@ -230,13 +236,16 @@ float cloudBank(vec2 ray) {
   // Integer turns keep the moving noise continuous when uMist wraps.
   float s = uMist + ray.x * (depth / 36000.0);
   float lift = textureLod(uNoise, vec2(s, 0.37), 0.0).x;
-  float h = (altitude - 310.0 - 155.0 * lift) / 144.0;
+  // A high bank can swallow a summit. Keep holes between the billows
+  // and let one continuous silhouette cross both rock and open sky.
+  float cap = smoothstep(0.35, 0.95, uClouds.y);
+  float h = (altitude - 310.0 - 155.0 * lift) / (144.0 + 60.0 * cap);
   vec2 q = vec2(2.0 * s, h / 64.0 + 0.27);
   float mass = textureLod(uNoise, q, 0.0).x
              + 0.42 * textureLod(uNoise, q * 3.0, 0.0).x
              + 0.16 * textureLod(uNoise, q * 8.0, 0.0).x;
-  float veil = smoothstep(-0.24, 0.61, mass + 0.38 * lift + 0.09 - 0.39 * abs(h));
-  return 0.54 * uClouds.x * veil * smoothstep(65.0, 175.0, altitude)
+  float veil = smoothstep(-0.24, 0.61, mass + 0.38 * lift + 0.09 + 0.18 * cap - 0.39 * abs(h));
+  return (0.54 + 0.43 * cap) * uClouds.x * veil * smoothstep(65.0, 175.0, altitude)
        * (1.0 - smoothstep(450.0, 620.0, altitude));
 }`;
 
@@ -343,6 +352,8 @@ void main() {
   c = mix(c, uHaze, exp(-max(s, 0.0) * 34.0) * 0.72);
   c = mix(c, vec3(1.0, 0.97, 0.86), sunDisc);
   c = mix(c, uHaze * mix(1.0, 0.84, up), 0.90 * uFalling); // cloud down on the hills
+  // Diffuse the sun and cool the blue behind a passing summer shower.
+  if (uSnow < 0.5) c = mix(c, uHaze * vec3(0.92, 0.87, 0.83), 0.72 * uShower.x);
   float bank = cloudBank(vec2(at.x / uProj.x, s));
   float rain = shower(vec2(at.x / uProj.x, s));
   o = vec4(skyLight(c, vec3(bank, 0.0, rain)), 1.0);
@@ -914,7 +925,7 @@ export const WATER = {
 in vec3 vP; out vec4 o;
 uniform sampler2D uSeen; uniform vec2 uPixel; uniform vec4 uWave; uniform vec3 uWater; uniform vec3 uMood;
 ${ARMS}
-uniform float uGust, uShift, uFalling, uSurf;
+uniform float uGust, uShift, uFalling, uSurf, uMoon;
 uniform vec4 uShoals[2]; // nearby rock: centre from the scenery origin, half-width and sine of its turn
 uniform vec4 uLights; // strength, left, right, bottom of the refreshed reflection
 void main() {
@@ -992,8 +1003,37 @@ void main() {
   }
   float glint = smoothstep(0.30, 0.62, a + 0.5 * b + 0.25 * lane);
   float ps = (x / d + 0.40) * 5.5, pm = (x / d + 0.31) * 9.0;
-  float path = exp(-ps * ps) * uMood.y + 0.6 * exp(-pm * pm) * uMood.z;
+  float path = exp(-ps * ps) * uMood.y + 0.6 * exp(-pm * pm) * uMoon;
   c += uSun * glint * (0.04 + 0.75 * path) * (1.0 - 0.75 * shelter);
+  // Thin ice grows from sheltered banks, leaving the shipping lane and
+  // the middle of the inlet clear. Anchor both scales to the inlet, not
+  // the moving ripples. Soften the broken edges as they recede.
+  // Narrow arms never have a harbour. Elsewhere, leave room beyond
+  // the outermost village (463 m) for rotated quays and moored hulls.
+  float limit = arm.y < 180.0 ? 380.0 : 500.0;
+  if (uSnow > 0.5 && arm.y < 310.0 && d < arm.z && d > limit && d < 1400.0) {
+    // The ripple shelter is only approximate. Grow the ice from terrain's
+    // actual waterline, with a shorter reach in wider arms.
+    float wide = arm.y * (1.0 - d / arm.z);
+    float wave = d / 480.0 + 3.0 * arm.w + (off < 0.0 ? -1.7 : 1.7);
+    float broad = textureLod(uNoise, octaveAt(uOct[2], p), 0.0).x;
+    float shore = textureLod(uNoise, octaveAt(uOct[6], p), 0.0).x;
+    float coast = wide * (1.0 - cove(wave, broad, shore));
+    vec2 sheet = vec2(off, d) / vec2(3100.0, 4600.0) + vec2(0.16 * arm.w, 0.0);
+    float lod = smoothstep(400.0, 1250.0, d);
+    float crust = textureLod(uNoise, sheet, 1.5 * lod).x;
+    float chips = textureLod(uNoise, sheet * 4.0, 3.0 * lod).x;
+    float reach = mix(0.37, 0.09, smoothstep(160.0, 310.0, arm.y));
+    float margin = abs(off) - coast + wide * reach * max(0.35, 1.0 + 1.25 * crust + 0.55 * chips);
+    float blur = 3.0 + d * 0.009;
+    float start = limit + 140.0 * clamp(0.45 - crust, 0.0, 1.0);
+    float ice = smoothstep(-blur, blur, margin) * smoothstep(0.22 * wide, 0.48 * wide, abs(off))
+              * (1.0 - smoothstep(8.0, 36.0, abs(off) - coast))
+              * smoothstep(start, start + 72.0, d) * (1.0 - smoothstep(850.0, 1400.0, d));
+    float rim = 1.0 - smoothstep(0.0, 1.8 * blur, margin);
+    vec3 frost = vec3(0.66, 0.79, 0.89) * (uAmb + 0.52 * uSun);
+    c = mix(c, frost * (0.94 + 0.23 * rim + 0.15 * chips), 0.86 * ice);
+  }
   c = mix(c, uHaze, 0.22 * smoothstep(180.0, 600.0, d) + 0.34 * smoothstep(600.0, 5000.0, d));
   o = vec4(d > 330.0 ? mix(c, uHaze, 0.50 * ribbon(x, d)) : c, 1.0);
 }`,
@@ -1383,10 +1423,16 @@ flat in float vHue; in float vCloud, vMist;
 uniform sampler2D uArt, uGlow, uNoise; uniform float uLit, uSmoke;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
-  if (vW.z > 4.5) { // powder tumbling off a spruce
+  if (vW.z > 4.5) { // powder tumbling off a spruce or skimming a drift
     vec2 q = (vW.xy - 0.5) * 2.0;
     vec2 p = vUv * 0.091 - vec2(0.0, vHue * 0.047);
+    // The leading edge lifts and breaks up while the tail skims the ground.
+    if (vW.z > 5.5) {
+      p = vUv * vec2(0.14, 0.07) + vHue * vec2(0.027, 0.009);
+      q.y = (q.y + 0.16 + 0.34 * q.x) * (1.35 + 0.50 * q.x);
+    }
     float flakes = texture(uNoise, p).x + 0.58 * texture(uNoise, p * 4.0).x;
+    if (vW.z > 5.5) flakes = flakes * 1.54 - 0.12;
     float a = (1.0 - smoothstep(0.0, 0.96, dot(q, q))) * clamp(0.62 + flakes, 0.0, 1.0) * vM.z;
     o = vec4(air(min(uAmb + 0.5 * uSun, 1.0), vM.x, vM.y) * a, a);
     return;
@@ -1586,7 +1632,9 @@ precision highp float;
 precision highp sampler2D;
 in vec2 vN; out vec4 o;
 uniform sampler2D uSeen, uDeep;
+${SEASON}
 uniform vec4 uPane; // glass offset, snowfall, melt cycle
+uniform float uRain;
 uniform vec4 uSmear; // half the smear of something one metre off, its limit, a pixel, then the eye's height
 uniform vec3 uProj, uMood;
 uniform vec4 uTip;
@@ -1600,30 +1648,46 @@ float reach(vec2 uv) {
 }
 // A bead gathers on the cold seal, stretches and slips a little as it
 // melts. One cell holds the whole journey, including the soft rim.
-vec3 melt(vec3 c, vec2 uv, vec2 pane) {
-  vec2 at = pane * vec2(47.0, 22.0);
+vec3 droplets(vec3 c, vec2 uv, vec2 pane) {
+  bool rain = uSnow < 0.5;
+  vec2 at = pane * (rain ? vec2(37.0, 5.0) : vec2(47.0, 22.0));
   vec2 cell = floor(at);
   vec3 r = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
   r += dot(r, r.yzx + 33.33);
   r = fract((r.xxy + r.yzz) * r.zyx);
   // Whole cycles in 1152 seconds. Change the seed only while the cell
   // is dry, including when the clock wraps in the middle of a drop.
-  float cycles = 48.0 + floor(r.y * 49.0);
+  float cycles = (rain ? 144.0 : 48.0) + floor(r.y * 49.0);
   float time = r.x + uPane.w * cycles, phase = fract(time);
   float seed = floor(time) >= cycles ? 0.0 : floor(time);
   float edge = min(min(cell.x, 46.0 - cell.x), cell.y * 0.60);
-  if (fract(r.z + seed * 0.618) < 0.64 + 0.20 * edge) return c;
+  if (fract(r.z + seed * 0.618) < (rain ? 0.78 : 0.64 + 0.20 * edge)) return c;
   vec3 bead = fract(r + seed * vec3(0.419, 0.731, 0.287));
   float slip = smoothstep(0.46, 0.94, phase);
   float wet = smoothstep(0.0, 0.26, phase) * (1.0 - smoothstep(0.77, 1.0, phase));
-  vec2 centre = vec2(0.21 + 0.58 * bead.y, 0.44 + 0.18 * bead.z - 0.19 * slip);
-  float rad = (0.058 + 0.075 * bead.x) * (0.65 + 0.35 * wet);
-  vec2 q = (fract(at) - centre) / rad;
-  q.y /= 1.10 + 0.35 * slip;
+  vec2 q;
+  if (rain) {
+    // Gather, run down and aft, then leave a tapering wet track.
+    float run = smoothstep(0.25, 0.78, phase) * (0.22 + 0.23 * bead.x);
+    vec2 delta = fract(at) - vec2(0.35 + 0.48 * bead.y, 0.56 + 0.30 * bead.z);
+    delta.x -= 0.38 * delta.y;
+    float rad = (0.060 + 0.054 * bead.x) * (0.65 + 0.35 * wet);
+    q = vec2(delta.x, (delta.y + run) * 3.1) / rad;
+    // Keep a soft edge even when the trail is narrower than a pixel.
+    float width = max(0.55 * rad, 37.0 * uSmear.z);
+    float tail = (1.0 - smoothstep(0.0, width, abs(delta.x))) * smoothstep(0.0, 0.16, -delta.y)
+               * smoothstep(0.0, 0.04, delta.y + run);
+    c += (1.0 - c) * (0.30 * tail * wet * sqrt(uRain));
+  } else {
+    vec2 centre = vec2(0.21 + 0.58 * bead.y, 0.44 + 0.18 * bead.z - 0.19 * slip);
+    float rad = (0.058 + 0.075 * bead.x) * (0.65 + 0.35 * wet);
+    q = (fract(at) - centre) / rad;
+    q.y /= 1.10 + 0.35 * slip;
+  }
   float size = dot(q, q);
   // Occasionally a smaller bead catches the first. Blend the two rims
   // as they touch, then let the heavier drop run down the pane.
-  if (bead.x > 0.70 && phase < 0.52) {
+  if (!rain && bead.x > 0.70 && phase < 0.52) {
     float join = smoothstep(0.19, 0.52, phase);
     vec2 other = (q - vec2(0.20, 1.72) * (1.0 - join)) / 0.56;
     float second = dot(other, other);
@@ -1636,7 +1700,7 @@ vec3 melt(vec3 c, vec2 uv, vec2 pane) {
   float gleam = max(0.0, 1.0 - 5.0 * dot(q + vec2(0.32, -0.45), q + vec2(0.32, -0.45)));
   lens *= 1.02 - 0.29 * smoothstep(0.23, 0.86, size);
   lens += (gleam + 0.37 * smoothstep(0.23, 0.84, -q.y)) * (0.10 + 0.72 * c.g);
-  return mix(c, lens, wet * sqrt(uPane.z) * (1.0 - smoothstep(0.59, 1.50, size)));
+  return mix(c, lens, wet * (rain ? uRain : sqrt(uPane.z)) * (1.0 - smoothstep(0.59, 1.50, size)));
 }
 void main() {
   vec2 uv = vN * 0.5 + 0.5;
@@ -1653,7 +1717,8 @@ void main() {
     if (w > 0.0) { sum += textureLod(uSeen, at, 0.0).rgb * w; all += w; }
   }
   vec3 c = sum / all;
-  if (uPane.z > 0.0 && (abs(offset.x) > 0.5 - 2.0 / 47.0 || pane.y < 2.0 / 22.0)) c = melt(c, uv, pane);
+  if (uSnow > 0.5 ? uPane.z > 0.0 && (abs(offset.x) > 0.5 - 2.0 / 47.0 || pane.y < 2.0 / 22.0) : uRain > 0.0)
+    c = droplets(c, uv, pane);
   if (uMood.x == 0.0 && uMood.y == 0.0) { o = vec4(c, 1.0); return; }
   // Settled like a photograph: deeper darks, and at golden hour the air itself
   // lit from the low sun on the left, fading to cool on the far side.

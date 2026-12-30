@@ -52,14 +52,16 @@ lamps off, warm light from the tunnel passes over the table. In some
 places an avalanche shelter covers the track. You can still see the
 fjord between its pillars.
 
-On some stretches, low clouds drift across the valleys and partly
-obscure the peaks. You can see their reflections in the fjord. Shafts
+On some stretches, low clouds drift across the valleys. Higher banks
+can hide whole peaks. The fjord reflects the passing clouds. Shafts
 of sunlight reach into the valleys as cloud shadows cross the hills.
 In summer, distant rain can leave a faint veil below the clouds.
+During heavier showers, raindrops run down the window.
 Look for spray drifting from the foot of a waterfall.
 
 Gusts ripple the reflections on open water. In sheltered inlets the
-water stays calmer. Small waves break against the rocky shore and
+water stays calmer. In winter, patches of ice form along the banks.
+Small waves break against the rocky shore and
 over the turquoise shallows around nearby islands.
 
 Across some of the wider fjords, fishing villages line the rocky islands.
@@ -74,7 +76,8 @@ fjords, you may see a whale surface and blow a plume of mist. Its back
 arches before its tail lifts clear of the water. As the tail slips
 back under, a small splash leaves foam and spreading ripples.
 
-In winter, a gust sometimes blows snow off a spruce branch.
+In winter, a gust sometimes blows snow off a spruce branch or
+sweeps loose powder across a clearing.
 
 Stone walls and wooden fences line the tracks. Look for a mailbox
 on the left post of an open cottage gate. In winter, snow caps the

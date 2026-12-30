@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as shaders from '../site/js/train/shaders.js';
 import { buildNoise, SIZE } from '../site/js/train/noise.js';
+import { arm, armMiddle, cloudBank, landHeight, OCTAVES } from '../site/js/train/scenery.js';
 
 const chrome = process.env.CHROME_BIN || [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -16,7 +17,7 @@ const chrome = process.env.CHROME_BIN || [
 
 // Runs in an isolated page. Read cloud and rain opacity, first on the sky and
 // then on two planes behind the bank, using the terrain's camera and weather.
-function compare(seasons, size, noise) {
+function compare(seasons, size, noise, inlets) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -60,7 +61,7 @@ function compare(seasons, size, noise) {
     }`, land.frag.split('void main()')[0] + `
     void main() { o = vec4(weather(vP.x, vP.y, vP.z).xz, 0.0, 1.0); }`);
 
-  function render(p, mirror, tip, depth) {
+  function render(p, mirror, tip, depth, ceiling = 0.14) {
     gl.useProgram(p);
     const loc = name => gl.getUniformLocation(p, name);
     gl.uniform3f(loc('uProj'), 1.89, 3.78, 0.01);
@@ -69,13 +70,13 @@ function compare(seasons, size, noise) {
     gl.uniform1f(loc('uMirror'), mirror);
     gl.uniform1f(loc('uEye'), 21.3);
     gl.uniform1f(loc('uMist'), 0.173);
-    gl.uniform2f(loc('uClouds'), 1, 0.14);
+    gl.uniform2f(loc('uClouds'), 1, ceiling);
     gl.uniform2f(loc('uShower'), 1, 0.19);
     if (depth) gl.uniform1f(loc('depth'), depth);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     const out = new Uint8Array(canvas.width * canvas.height * 4);
     gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
-    if (gl.getError() !== gl.NO_ERROR) throw Error('Cloud rendering failed');
+    if (gl.getError() !== gl.NO_ERROR) throw Error('Weather rendering failed');
     return out;
   }
 
@@ -94,6 +95,60 @@ function compare(seasons, size, noise) {
       results.push({ mirror, tip, depth, cloudError, rainError, cloudy, rainy });
     }
   }
+  // A high bank can hide the ridge. Check the same edge on both programs.
+  const high = render(background, 0, 0, null, 1);
+  const ridge = render(terrain, 0, 0, 2500, 1);
+  if (high.some((v, i) => i % 4 === 0 && Math.abs(v - ridge[i]) > 2)) throw Error('Summit cloud misaligned');
+  const hidden = high.filter((v, i) => i % 4 === 0 && v > 210 && ridge[i] > 210).length;
+  const bank = [];
+  for (let y = 150; y < 256; y += 8) for (let x = 0; x < 512; x += 16) {
+    bank.push([(2 * (x + 0.5) / 512 - 1) / 1.89, (2 * (y + 0.5) / 256 - 1 + 0.01) / 3.78,
+      high[4 * (y * 512 + x)] / 255]);
+  }
+
+  // Look straight down onto an inlet. Only winter should alter the sides
+  // and the water nearest the train must be identical in both seasons.
+  const water = seasons.map(({ WATER }) => {
+    const p = program(`#version 300 es
+      out vec3 vP;
+      void main() {
+        vec2 uv = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+        vP = vec3(uv.x * 384.0, 500.0 + 300.0 * uv.y, 0.0);
+        gl_Position = vec4(uv, 0.0, 1.0);
+      }`, WATER.frag);
+    gl.useProgram(p);
+    gl.uniform3f(gl.getUniformLocation(p, 'uAmb'), 1, 1, 1);
+    return p;
+  });
+  const ice = inlets.map(({ x, wide, long, turn, octaves, samples }) => {
+    const [summer, winter] = water.map(p => {
+      gl.useProgram(p);
+      gl.uniform1f(gl.getUniformLocation(p, 'uCell'), x % 2000);
+      gl.uniform4f(gl.getUniformLocation(p, 'uArm[3]'), 0, wide, long, turn);
+      gl.uniform4fv(gl.getUniformLocation(p, 'uOct[0]'), octaves);
+      return render(p, 0, 0);
+    });
+    const difference = i => Math.abs(summer[4 * i] - winter[4 * i]);
+    let channel = 0;
+    // Narrow inlets leave 380 m clear. Wider ones also protect harbours,
+    // including the sjark berth at 442 m in inlet 34.
+    const clearRows = wide < 180 ? 77 : 128;
+    for (let i = 0; i < canvas.width * clearRows; i++) if (difference(i) > 4) channel++;
+    return { channel, rows: samples.map(row => row.map(difference)) };
+  });
+
+  const { SHUTTER } = seasons[0];
+  const glass = program(SHUTTER.vert, SHUTTER.frag);
+  gl.useProgram(glass);
+  gl.uniform4f(gl.getUniformLocation(glass, 'uSmear'), 0, 0, 1 / canvas.width, 20);
+  function pane(time, rain) {
+    gl.uniform4f(gl.getUniformLocation(glass, 'uPane'), 0, 0, 0, time);
+    gl.uniform1f(gl.getUniformLocation(glass, 'uRain'), rain);
+    return render(glass, 0, 0);
+  }
+  const wet = pane(0, 1);
+  const changes = other => wet.filter((v, i) => i % 4 === 0 && Math.abs(v - other[i]) > 2).length;
+  const drops = [changes(pane(0, 0)), changes(pane(0.002, 1)), changes(pane(1, 1))];
   // Draw only the water patch. The whale and spray have gone by ten
   // seconds, but the wake should still be visible before fading away.
   const blow = seasons[0].BLOW;
@@ -156,7 +211,7 @@ function compare(seasons, size, noise) {
   const tips = new Float32Array(30);
   gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, tips);
   if (gl.getError() !== gl.NO_ERROR) throw Error('Grass capture failed');
-  return { results, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
+  return { results, hidden, bank, ice, drops, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
 }
 
 function measure() {
@@ -166,7 +221,24 @@ function measure() {
     const seasons = [false, true].map(winter => Object.fromEntries(Object.entries(shaders)
       .filter(([name, s]) => s.vert && (winter || name !== 'FLAKES'))
       .map(([name, s]) => [name, { vert: shaders.inSeason(s.vert, winter), frag: shaders.inSeason(s.frag, winter) }])));
-    const args = JSON.stringify([seasons, SIZE, Buffer.from(buildNoise().buffer).toString('base64')]);
+    // Trace both banks on real terrain. Each sample row records the last
+    // wet pixel on either side and the open channel between them.
+    const noise = buildNoise();
+    const inlets = [2, 5, 34].map(i => {
+      const a = arm(i);
+      const octaves = OCTAVES.flatMap(([c, s]) => [c, s, c * a.x % 1, s * a.x % 1]);
+      const samples = [220, 235, 250].map(row => {
+        const d = 500 + 300 * ((row + 0.5) / 128 - 1);
+        const mid = Math.floor(256 + (armMiddle(a, d) - a.x) / 1.5);
+        return [-1, 0, 1].map(sign => {
+          let col = mid;
+          while (sign && col > 0 && col < 511 && landHeight(noise, a.x + (col + sign - 255.5) * 1.5, d) < 0) col += sign;
+          return row * 512 + col;
+        });
+      });
+      return { ...a, octaves, samples };
+    });
+    const args = JSON.stringify([seasons, SIZE, Buffer.from(noise.buffer).toString('base64'), inlets]);
     writeFileSync(file, `<!doctype html><body><script>
       try { document.body.textContent = JSON.stringify((${compare})(...${args})); }
       catch (e) { document.body.textContent = e.message; }
@@ -188,6 +260,7 @@ describe.skipIf(!chrome)('train shaders', () => {
   beforeAll(() => { capture = measure(); }, 20000);
 
   it('aligns clouds and rain in the window and its reflection as the carriage tilts', () => {
+    expect(capture.hidden).toBeGreaterThan(100);
     expect(capture.results).toHaveLength(8);
     for (const sample of capture.results) {
       expect(sample.cloudy, JSON.stringify(sample)).toBeGreaterThan(1000);
@@ -196,6 +269,31 @@ describe.skipIf(!chrome)('train shaders', () => {
       // Fine streaks amplify texture interpolation differences across GPUs.
       expect(sample.rainError, JSON.stringify(sample)).toBeLessThanOrEqual(4);
     }
+  });
+
+  it('uses the visible summit cloud opacity for moonlight in the cabin', () => {
+    const noise = buildNoise();
+    for (const [x, y, opacity] of capture.bank) {
+      expect(Math.abs(cloudBank(noise, 0.173, 21.3, [x, y], 1, 1) - opacity)).toBeLessThan(0.01);
+    }
+  });
+
+  it('freezes patches of sheltered water clear of berths and the open channel', () => {
+    for (const { channel, rows } of capture.ice) {
+      expect(channel).toBe(0);
+      for (const [left, middle, right] of rows) {
+        expect(middle).toBeLessThan(5);
+        expect(Math.min(left, right)).toBeGreaterThan(50);
+      }
+    }
+  });
+
+  it('moves sparse summer drops continuously through the clock wrap', () => {
+    const [wet, moving, wrap] = capture.drops;
+    expect(wet).toBeGreaterThan(10);
+    expect(wet).toBeLessThan(1500);
+    expect(moving).toBeGreaterThan(10);
+    expect(wrap).toBeLessThan(5);
   });
 
   it('draws both the plume and its reflection', () => {

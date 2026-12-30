@@ -13,7 +13,7 @@
 import { PLATE_ASPECT } from './atlas.js';
 import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
-import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, KEEPS, landHeight } from './scenery.js';
+import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, cloudBank, KEEPS, landHeight } from './scenery.js';
 import { WILD_FLOATS, buildWildlife, flight, headAngle, surfacing } from './wildlife.js';
 import { RAIL_FLOATS, buildRailway, stationSigns } from './railway.js';
 import { SPEED, FARTHEST, ride, travel } from './ride.js';
@@ -460,9 +460,9 @@ function createRenderer(gl, route, art, winter, still) {
     const d = LAND_FROM * (LAND_TO / LAND_FROM) ** (row / (ROWS_OUT - 1));
     return (landHeight(noise, x + MOON[0] * d, d) - above) / d;
   };
-  function moonlight(x, above, bank, shift, mood, fall, passed, veil) {
+  function moonlight(x, above, bank, shift, mood, fall, passed, transmission) {
     const lit = Array(MOON_COLUMNS).fill(0);
-    const much = Math.max(0, mood.night * 2 - 1) * (1 - 0.8 * fall) * (1 - 0.55 * veil);
+    const much = Math.max(0, mood.night * 2 - 1) * (1 - 0.8 * fall) * transmission;
     // How much of it a mountain leaves: a few rows of the land a frame, all of
     // them within half a second, or at once as the moon comes out
     // and in a view that stands still.
@@ -572,6 +572,7 @@ function createRenderer(gl, route, art, winter, still) {
     }
     // Long stretches of clear sky between banks of cloud. A snow shower
     // brings the ceiling down, even where the summits usually catch it.
+    const mist = frac(x / 36000 + clock / 13000);
     const cloud = Math.max(fall, plain(0.88 + 3.2 * sampleNoise(noise, x / 96000, 0.36)));
     const ceiling = (1 - fall) * plain(3.45 * (sampleNoise(noise, x / 96000, 0.82) - 0.12));
     const shower = winter ? 0 : cloud * (1 - ceiling) * (1 - mood.night) * plain(5 * (sampleNoise(noise, x / 96000, 0.63) - 0.09));
@@ -593,6 +594,7 @@ function createRenderer(gl, route, art, winter, still) {
     // all that is outside, near and far alike, and it rises, which is felt up close.
     const aim = [proj[0], proj[1], proj[2] + (TILT * rise + lean) * proj[1]];
     const sway = HEAVE * rise, wide = proj[1] / proj[0], nose = [tip / wide, -tip * wide, Math.sin(yaw), Math.cos(yaw)];
+    const obscured = mood.night ? cloudBank(noise, mist, above + sway, MOON, cloud, ceiling) : 0;
 
     const unit = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); };
     unit(0, tex.noise);
@@ -612,7 +614,7 @@ function createRenderer(gl, route, art, winter, still) {
         if (yard?.path) gl.uniform4f(u.uPath, yard.x - x, yard.path.start, yard.path.dx, yard.path.end);
         else gl.uniform4f(u.uPath, 0, 0, 0, 0);
       }
-      if (u.uMist) gl.uniform1f(u.uMist, frac(x / 36000 + clock / 13000));
+      if (u.uMist) gl.uniform1f(u.uMist, mist);
       if (u.uClouds) gl.uniform2f(u.uClouds, cloud, ceiling);
       if (u.uShower) gl.uniform2f(u.uShower, shower, frac(clock / 1200));
       if (u.uSurf) gl.uniform1f(u.uSurf, frac(clock / 5.8));
@@ -936,6 +938,7 @@ function createRenderer(gl, route, art, winter, still) {
       gl.uniform2f(u.uPixel, 1 / width, 1 / height);
       gl.uniform4f(u.uWave, frac(x / 260 + clock / 210), frac(clock / 95), frac(x / 700 - clock / 330), frac(clock / 170));
       gl.uniform1f(u.uGust, frac(x / 6400 + clock / 1800));
+      gl.uniform1f(u.uMoon, mood.night * (1 - obscured));
       gl.uniform4fv(u.uShoals, scenery.view.shoals);
       gl.uniform3fv(u.uWater, look.water);
       gl.bindVertexArray(water.vao); gl.drawArrays(gl.TRIANGLES, 0, water.count);
@@ -964,6 +967,8 @@ function createRenderer(gl, route, art, winter, still) {
     const smear = moved / 2 / (2 * HALF_FOV); // as a share of the width, a metre off
     // The window moves with the cabin over the stationary canvas.
     gl.uniform4f(u.uPane, across * pane[0], -down * pane[1], fall, frac(clock / 1152));
+    // Only the stronger summer showers reach our side of the fjord.
+    if (u.uRain) gl.uniform1f(u.uRain, plain((shower - 0.30) / 0.70) * (1 - shade));
     gl.uniform4f(u.uSmear, smear, smear / 15, 1 / width, above + sway);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     // Snow last: it brings its own smear, and must not take that of the hill behind.
@@ -990,7 +995,8 @@ function createRenderer(gl, route, art, winter, still) {
     gl.bindVertexArray(null);
     // Let the rumble build while the other train is between the portals.
     const passing = span?.passing ? plain(Math.min(span.centre - span.portals[0] + 60, span.portals[1] - span.centre + 60) / 120) : 0;
-    return { ...cast(shift, clock, mood, fall, aurora), passing, cover, enclosure, tunnelLight, moon: moonlight(x, above, bank, shift, mood, fall, passed, veil) };
+    const moon = moonlight(x, above, bank, shift, mood, fall, passed, (1 - 0.55 * veil) * (1 - obscured));
+    return { ...cast(shift, clock, mood, fall, aurora), passing, cover, enclosure, tunnelLight, moon };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow

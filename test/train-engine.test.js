@@ -10,7 +10,7 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uTip', 'uSite', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
+  const uniforms = ['uTip', 'uSite', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [], diveDraws: [], animalDraws: [] };
   const special = {
     shaderSource: vi.fn(),
@@ -351,18 +351,28 @@ describe('a train view', () => {
     expect(height).toBeCloseTo(0.05);
   });
 
-  it('keeps distant rain under low summer clouds and out of the night sky', async () => {
+  it('wets the pane only in stronger summer showers outside tunnels', async () => {
     const shower = async (from, tour = 0, winter = false) => {
       const view = await engine.createTrain(host(), { route: 'norway', from, winter, tour });
-      const [strength] = contexts.at(-1).values.uShower;
+      const { uShower: [strength], uRain, uPane } = contexts.at(-1).values;
+      if (!winter) expect(uPane[2]).toBe(0); // no winter meltwater
       view.stop();
-      return strength;
+      return [strength, uRain];
     };
-    expect(await shower(10700)).toBeGreaterThan(0.5);
-    expect(await shower(10700, 36)).toBe(0);
-    expect(await shower(10700, 0, true)).toBe(0);
-    expect(await shower(36660)).toBe(0);
-    expect(await shower(714)).toBe(0);
+    const [rain, glass] = await shower(10700);
+    expect(rain).toBeGreaterThan(0.5);
+    expect(glass).toBeGreaterThan(0);
+    const [light, dry] = await shower(10320);
+    expect(light).toBeGreaterThan(0);
+    expect(light).toBeLessThan(0.3);
+    expect(dry).toBe(0);
+    const [outside, sheltered] = await shower(68681);
+    expect(outside).toBeGreaterThan(0.9);
+    expect(sheltered).toBe(0);
+    expect(await shower(10700, 36)).toEqual([0, 0]);
+    expect(await shower(10700, 0, true)).toEqual([0, 0]);
+    expect(await shower(36660)).toEqual([0, 0]);
+    expect(await shower(714)).toEqual([0, 0]);
   });
 
   it('drifts gusts over the water and keeps meltwater on the glass only in snowfall', async () => {
@@ -1269,6 +1279,17 @@ describe('the cabin', () => {
     expect(dim).toBeGreaterThan(0);
     expect(dim).toBeLessThan(0.5);
     cloudy.stop();
+    // Same unobstructed ridge, clear of cirrus at both times. A thick
+    // summit bank hides the disc at first and then moves off it.
+    for (const [clock, clear] of [[220, false], [597, true]]) {
+      weather.mockReturnValue(clock / 600);
+      const peak = await engine.createTrain(host(), { route: 'norway', winter: false, light: 'night', from: 59386 });
+      const light = Math.max(...beams(peak));
+      expect(contexts.at(-1).values.uMoon).toBeCloseTo(clear ? 1 : 0.03, 2);
+      if (clear) expect(light).toBeGreaterThan(0.9);
+      else expect(light).toBeLessThan(0.1);
+      peak.stop();
+    }
     weather.mockReturnValue(63 / 600);
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const midday = { lat: 0, lon: 180 - (Date.now() / 86400000 % 1) * 360 };
