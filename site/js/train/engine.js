@@ -730,6 +730,8 @@ function createRenderer(gl, route, art, winter, still) {
         gl.uniform4f(u.uPose, pose.cos, pose.sin, pose.bank ?? 0, a.lean ?? 0);
         gl.uniform4f(u.uJoint, seal ? 0.46 : grazing ? 0.43 : 0, seal ? 0.28 : grazing ? 1 : 0,
           Math.cos(angle), Math.sin(angle));
+        if (diving) gl.uniform4f(u.uTail, Math.cos(pose.stock), Math.sin(pose.stock),
+          Math.cos(pose.flukes), Math.sin(pose.flukes));
         if (grazing) gl.uniform2f(u.uSkull, Math.cos(-0.56 * angle), Math.sin(-0.56 * angle));
         const { first, count } = wildRuns[a.name];
         gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, first * 2);
@@ -813,17 +815,22 @@ function createRenderer(gl, route, art, winter, still) {
       if (!mirror && whale && whale.t > 0.36) {
         animals(true, true);
         const plume = whale.t > 1.2 && whale.t < 4.1;
+        const splash = whale.t > 7.25 && whale.t < 9.15;
         const u = use(prog.blow, false);
         gl.uniform3f(u.uDive, channel.x - x, channel.d, whale.t);
         gl.uniform2f(u.uHeading, channel.cos, channel.sin);
         gl.bindVertexArray(empty);
-        if (plume) {
+        const spray = () => {
+          if (plume) gl.drawArrays(gl.TRIANGLE_STRIP, 4, 4);
+          if (splash) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 8, 4, 64);
+        };
+        if (plume || splash) {
           gl.uniform1f(u.uMirror, 1);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 4, 4);
+          spray();
           gl.uniform1f(u.uMirror, 0);
         }
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        if (plume) gl.drawArrays(gl.TRIANGLE_STRIP, 4, 4);
+        spray();
       }
       // Add light without writing depth. The solid shore has already
       // hidden what it can, and the transparent trees still go in front.

@@ -603,21 +603,25 @@ uniform vec4 uAnimal; // xyz, size
 uniform vec4 uPose; // facing cosine and sine, bank, ground slope
 uniform vec4 uJoint; // pivot xy, cosine and sine
 uniform vec2 uSkull;
+uniform vec4 uTail; // stock and fluke rotations relative to the spine
 uniform bool uSurface;
 out vec4 vColor;
 out float vHeight;
 mat2 turn(vec2 t) { return mat2(t, -t.y, t.x); }
+void bend(inout vec3 p, inout vec3 n, vec2 pivot, vec2 rotation) {
+  mat2 r = turn(rotation);
+  p.xy = pivot + r * (p.xy - pivot);
+  n.xy = r * n.xy;
+}
 void main() {
   vec3 p = aBody.xyz, n = aNormal;
-  if (aBody.w == 3.0) {
-    vec2 pivot = vec2(0.94, 0.47);
-    p.xy = pivot + turn(uSkull) * (p.xy - pivot);
-    n.xy = turn(uSkull) * n.xy;
-  }
-  if (aBody.w == 1.0 || aBody.w == 3.0) {
-    mat2 neck = turn(uJoint.zw);
-    p.xy = uJoint.xy + neck * (p.xy - uJoint.xy);
-    n.xy = neck * n.xy;
+  if (aBody.w == 3.0) bend(p, n, vec2(0.94, 0.47), uSkull);
+  // Work inwards from the tips, rotating about the centres of the
+  // two rings of vertices shared by adjoining sections of the tail.
+  if (aBody.w == 6.0) bend(p, n, vec2(-5.7, 0.02), uTail.zw);
+  if (aBody.w >= 5.0) bend(p, n, vec2(-3.2, 0.14), uTail.xy);
+  if (aBody.w == 1.0 || aBody.w == 3.0 || aBody.w >= 5.0) {
+    bend(p, n, uJoint.xy, uJoint.zw);
   }
   if (abs(aBody.w) == 2.0 || uPose.z != 0.0) {
     mat2 roll = turn(vec2(cos(uPose.z), sin(uPose.z)));
@@ -653,7 +657,7 @@ void main() {
 }`,
 };
 
-// Two small quads, one lying on the water and one upright, reflected.
+// A patch of water and the reflected plume or spray above it.
 // The wake stays fixed at the surfacing site after the flukes go under.
 export const BLOW = {
   vert: `${HEAD}${PLACE}
@@ -664,17 +668,38 @@ flat out int vSpray;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1);
   vSpray = gl_VertexID >> 2;
+  mat2 heading = mat2(uHeading, -uHeading.y, uHeading.x);
   if (vSpray == 0) {
     vLocal = (corner - 0.5) * vec2(46.0, 32.0);
-    vec2 p = uDive.xy + mat2(uHeading, -uHeading.y, uHeading.x) * vLocal;
+    vec2 p = uDive.xy + heading * vLocal;
     gl_Position = place(p.x, 0.02, p.y);
     gl_Position.z -= 0.01;
-  } else {
+  } else if (vSpray == 1) {
     float age = uDive.z - 1.2;
     vLocal = vec2((corner.x - 0.5) * 9.0, corner.y * 6.5);
     vec2 p = uDive.xy + uHeading * (min(age, 0.65) * 2.1 - 0.42);
     gl_Position = place(p.x + vLocal.x, 0.50 + vLocal.y, p.y);
     if (uMirror > 0.5) gl_Position.z -= waterDepthOffset(0.50 + vLocal.y);
+  } else {
+    // The flukes slice in from the notch out to the tips over 0.85 s.
+    // Each little fan throws spray sideways and forward under gravity.
+    float side = (gl_InstanceID & 1) == 0 ? -1.0 : 1.0;
+    float reach = (float(gl_InstanceID / 2) + 0.5) / 32.0;
+    vec4 seed = fract((float(gl_InstanceID) + 1.0) * vec4(0.4142, 0.7549, 0.5698, 0.6180));
+    float age = uDive.z - (7.25 + 0.69 * reach + 0.18 * seed.x);
+    float height = age * (1.6 + 2.4 * seed.y + 0.9 * reach - 4.905 * age);
+    vLocal = corner * 2.0 - 1.0;
+    if (height <= 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    vec2 start = vec2(4.1 + 1.14 * reach, side * 2.48 * reach);
+    vec2 speed = vec2(4.6 * seed.z - 1.6, side * (1.2 + 2.9 * seed.w));
+    vec2 p = uDive.xy + heading * (start + age * speed);
+    float radius = (0.17 + 0.36 * seed.x) * (1.0 - 0.7 * age);
+    float y = height + vLocal.y * min(height, radius);
+    gl_Position = place(p.x + vLocal.x * radius, y, p.y);
+    if (uMirror > 0.5) gl_Position.z -= waterDepthOffset(y);
   }
 }`,
   frag: `${HEAD}${AIR}
@@ -699,6 +724,8 @@ void main() {
       * smoothstep(low - 0.20, low + 0.50, h) * clamp(0.82 + gust, 0.0, 1.0)
       * smoothstep(0.0, 0.16, age) * (1.0 - smoothstep(0.58, 2.9, age));
     if (uMirror > 0.5) a *= 0.40;
+  } else if (vSpray == 2) {
+    a = (1.0 - smoothstep(0.0, 1.0, dot(vLocal, vLocal))) * mix(0.49, 0.15, uMirror);
   } else {
     // A broken bow crest, then a patch of disturbed water and two
     // spreading rings, the second where the tail comes down.
@@ -710,12 +737,22 @@ void main() {
     float froth = (1.0 - smoothstep(1.1, 2.6, body)) * (1.0 - smoothstep(3.8, 5.6, t));
     float spread = length(vec2((p.x + 1.3) * 0.61, side));
     float first = abs(spread - 0.92 * t - 0.85 * chop);
-    float second = abs(length(vec2(p.x - 5.0, side)) - 1.25 * max(t - 7.2, 0.0) - 0.42 * bubbles);
+    float age = max(t - 7.25, 0.0);
+    float radius = length(vec2(p.x - 4.8, side)) - 0.42 * bubbles;
+    float second = abs(radius - 1.55 * age);
     float rings = (1.0 - smoothstep(0.1, 1.45, first)) * (1.0 - smoothstep(4.0, 12.0, t))
-      + (1.0 - smoothstep(0.0, 1.35, second)) * smoothstep(6.8, 8.0, t);
+      + (1.0 - smoothstep(0.0, 1.35, second)) * smoothstep(0.0, 0.85, age);
     a = min(0.90, 0.68 * froth + 0.32 * rings + 0.19 * (1.0 - smoothstep(1.0, 4.0, spread)))
       * clamp(0.54 + 1.15 * chop + 0.84 * bubbles, 0.0, 1.0)
       * smoothstep(0.36, 1.55, t) * (1.0 - smoothstep(8.0, 15.0, t));
+    // Churn spreads along the span of the tail, then breaks into foam
+    // behind the expanding wave. Leave the centre to settle first.
+    float churn = length(vec2(p.x - 4.8 + chop, 0.62 * side)) - 0.72 * bubbles;
+    float front = min(4.6, 2.65 * age);
+    float foam = (1.0 - smoothstep(front, front + 1.25, churn))
+      * smoothstep(0.0, 0.45, age) * (1.0 - smoothstep(1.0, 3.9, age))
+      * clamp(0.48 + bubbles + 0.65 * chop, 0.06, 0.78);
+    a += (1.0 - a) * foam * smoothstep(0.70 * age - 2.0, 0.70 * age + 0.18, churn);
   }
   o = vec4(air(c, uDive.y, 0.0) * a, a);
 }`,

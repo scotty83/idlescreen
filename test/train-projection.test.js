@@ -105,11 +105,11 @@ function compare(seasons, size, noise) {
   gl.uniform1f(at('uEye'), 21.3);
   gl.uniform2f(at('uHeading'), 0.8, 0.6);
   gl.clearColor(0, 0, 0, 0);
-  function patch(t, first, mirror) {
+  function patch(t, first, mirror, instances = 1) {
     gl.uniform1f(at('uMirror'), mirror);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform3f(at('uDive'), 0, 310, t);
-    gl.drawArrays(gl.TRIANGLE_STRIP, first, 4);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, first, 4, instances);
     const out = new Uint8Array(canvas.width * canvas.height * 4);
     gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
     if (gl.getError() !== gl.NO_ERROR) throw Error('Wake rendering failed');
@@ -117,6 +117,7 @@ function compare(seasons, size, noise) {
   }
   const ripples = [0, 10, 15].map(t => patch(t, 0, 0));
   const plume = [0, 1].map(mirror => patch(2, 4, mirror));
+  const splash = [0, 1].map(mirror => [7.2, 8.1, 9.2].map(t => patch(t, 8, mirror, 64)));
   // Read one flexible tip before camera projection so carriage sway cannot
   // mask a bouncing tree. Sweep a complete gust with the camera fixed.
   const tree = program(trees.vert, trees.frag, 'vP');
@@ -155,7 +156,7 @@ function compare(seasons, size, noise) {
   const tips = new Float32Array(30);
   gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, tips);
   if (gl.getError() !== gl.NO_ERROR) throw Error('Grass capture failed');
-  return { results, ripples, plume, positions: Array.from(positions), tips: Array.from(tips) };
+  return { results, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
 }
 
 function measure() {
@@ -199,6 +200,14 @@ describe.skipIf(!chrome)('train shaders', () => {
 
   it('draws both the plume and its reflection', () => {
     for (const count of capture.plume) expect(count).toBeGreaterThan(0);
+  });
+
+  it('throws spray and its reflection only while the flukes disturb the water', () => {
+    for (const [before, impact, after] of capture.splash) {
+      expect(before).toBe(0);
+      expect(impact).toBeGreaterThan(0);
+      expect(after).toBe(0);
+    }
   });
 
   it('shows ripples after the whale dives and fades them to transparent', () => {

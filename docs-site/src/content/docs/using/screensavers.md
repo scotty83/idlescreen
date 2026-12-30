@@ -70,8 +70,9 @@ light up at different times. Windows and quay lamps reflect in the water.
 In clear daylight, sea eagles sometimes circle over the fjords. Pairs of
 seals rest on low rocks near the shore. In some forest clearings, small
 groups of reindeer graze and occasionally lift their heads. In deeper
-fjords, you may see a whale surface, blow a plume of mist and lift its
-tail as it dives. Ripples linger on the water.
+fjords, you may see a whale surface and blow a plume of mist. Its back
+arches before its tail lifts clear of the water. As the tail slips
+back under, a small splash leaves foam and spreading ripples.
 
 In winter, a gust sometimes blows snow off a spruce branch.
 

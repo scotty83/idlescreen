@@ -138,12 +138,21 @@ describe('Norway wildlife', () => {
     const site = { x: 0, d: 310, cos: 0.8, sin: -0.6 };
     const pose = t => surfacing(site, (t - 3) * SPEED);
     const crest = (t, min = -8, max = 7) => {
-      const { angle, y } = pose(t);
+      const { angle, y, stock, flukes } = pose(t);
       let top = -Infinity;
       for (const i of body) {
-        const x = at[i * WILD_FLOATS];
+        let [x, h, , joint] = at.subarray(i * WILD_FLOATS, i * WILD_FLOATS + 4);
         if (x < min || x > max) continue;
-        top = Math.max(top, y + x * Math.sin(angle) + at[i * WILD_FLOATS + 1] * Math.cos(angle));
+        // Follow each hinge from the flukes towards the body, just as
+        // the vertex shader does before the water clips the silhouette.
+        const bend = (a, px, py) => {
+          const dx = x - px, dy = h - py;
+          x = px + dx * Math.cos(a) - dy * Math.sin(a);
+          h = py + dx * Math.sin(a) + dy * Math.cos(a);
+        };
+        if (joint === 6) bend(flukes, -5.7, 0.02);
+        if (joint >= 5) bend(stock, -3.2, 0.14);
+        top = Math.max(top, y + x * Math.sin(angle) + h * Math.cos(angle));
       }
       return top;
     };
@@ -151,6 +160,9 @@ describe('Norway wildlife', () => {
     expect(crest(0.01)).toBeLessThan(0);
     expect(crest(2, -2, 2)).toBeGreaterThan(0.8);
     expect(crest(2, -8, -6)).toBeLessThan(0);
+    expect(crest(5, -3, 0)).toBeGreaterThan(1);
+    expect(crest(5, -8, -6)).toBeLessThan(0);
+    expect(crest(6.8, -8, -6)).toBeGreaterThan(2);
     expect(crest(7, -8, -6)).toBeGreaterThan(1);
     expect(crest(7, -3)).toBeLessThan(0);
     expect(crest(8.5)).toBeLessThan(0);
@@ -210,7 +222,7 @@ describe('Norway wildlife', () => {
         expect(count % 3).toBe(0);
         expect(body.every(i => i * WILD_FLOATS < at.length)).toBe(true);
         const joints = new Set(Array.from(body, i => at[i * WILD_FLOATS + 3]));
-        const expected = { eagle: [-2, 0, 2, 4], whale: [1], shelf: [0], seal: [0, 1], stag: [0, 1, 3], hind: [0, 1, 3] };
+        const expected = { eagle: [-2, 0, 2, 4], whale: [1, 5, 6], shelf: [0], seal: [0, 1], stag: [0, 1, 3], hind: [0, 1, 3] };
         expect(joints).toEqual(new Set(expected[name]));
       }
     }

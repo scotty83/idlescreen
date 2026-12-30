@@ -146,8 +146,7 @@ export function buildWildlife(winter) {
   });
   model('whale', () => {
     // Continuous sections from the tail stock to the broad, low rostrum.
-    // The water clips this mesh as the whole spine pitches into a dive.
-    joint = 1;
+    // The last two sections flex behind the dorsal fin, then at the flukes.
     let last;
     for (const [x, y, h, w] of [
       [-6.8, 0, 0.14, 0.36], [-5.7, 0.02, 0.35, 0.30], [-4.4, 0.09, 0.67, 0.53],
@@ -156,6 +155,7 @@ export function buildWildlife(winter) {
       [4.5, -0.28, 1.05, 1.19], [5.8, -0.33, 0.80, 0.85], [6.6, -0.35, 0.60, 0.44],
       [6.85, -0.35, 0, 0],
     ]) {
+      joint = x < -5.7 ? 6 : x < -3.2 ? 5 : 1;
       const row = Array.from({ length: 14 }, (_, j) => {
         const a = j * Math.PI / 7, up = Math.cos(a), side = Math.sin(a);
         const n = unit([x < -2.5 ? -0.29 : x > 3 ? 0.32 : 0, up, side]);
@@ -166,9 +166,11 @@ export function buildWildlife(winter) {
     }
     // Hooked dorsal fin and a pair of swept flukes with a central notch.
     const edge = (x, y, z, w) => [x, x + w].map(px => point([px, y, z], [0, 1, 0], 0x232d34));
-    const fin = edge(-3.2, 1.05, 0, 1.62), hook = edge(-2.96, 1.53, 0, 0.55);
+    // A low fin clears the water before the flukes roll upright.
+    const fin = edge(-3.05, 1.05, 0, 1.44), hook = edge(-2.70, 1.42, 0, 0.47);
     join(fin, hook, false);
-    join(hook, edge(-3.15, 1.74, 0, 0.12), false);
+    join(hook, edge(-2.88, 1.60, 0, 0.12), false);
+    joint = 6;
     for (const side of [-1, 1]) {
       const root = edge(-6.92, 0, 0, 1.30), lobe = edge(-7.50, 0.06, 0.52 * side, 1.54);
       const blade = edge(-7.46, 0.16, 1.62 * side, 1.03);
@@ -205,6 +207,11 @@ export function buildWildlife(winter) {
 const SURFACE_AT = 3, WAKE_END = 15;
 export const WHALE_REACH = (WAKE_END - SURFACE_AT) * SPEED;
 
+function ease(t, start, end) {
+  const u = Math.max(0, Math.min(1, (t - start) / (end - start)));
+  return u * u * (3 - 2 * u);
+}
+
 // Use travel like the bridge crossing. Starting halfway through a pass
 // gives the same pose, and a paused train freezes both animal and wake.
 export function surfacing(site, x) {
@@ -214,8 +221,12 @@ export function surfacing(site, x) {
   const angle = 0.14 - 0.042 * Math.min(t, 8.5) - 1.2 * (1 - Math.exp(-0.066 * dive * dive));
   const advance = 2.1 * (Math.min(t, 8.5) - 3) - 0.024 * dive ** 3;
   const y = -0.43 - 0.45 * Math.max(0, 2.2 - t) ** 2 - (0.25 + 0.002 * dive * dive) * dive * dive;
+  // Hold the flukes underwater as the back arches. The bend travels
+  // aft, then the tips curl over and straighten into the dive.
+  const stock = 0.20 * (ease(t, 2.8, 5.05) - ease(t, 5.05, 6.85));
+  const flukes = 0.31 * ease(t, 3.45, 5.45) - 0.58 * ease(t, 5.65, 7.32) + 0.27 * ease(t, 7.32, 8.5);
   return { t, x: site.x + advance * site.cos, d: site.d + advance * site.sin,
-    y, angle, cos: site.cos, sin: site.sin };
+    y, angle, stock, flukes, cos: site.cos, sin: site.sin };
 }
 
 // A coordinated turn about a fixed point above the water. Velocity is

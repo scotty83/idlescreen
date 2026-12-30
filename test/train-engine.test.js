@@ -32,6 +32,9 @@ function fakeGl(canvas) {
       if (gl.values.uDive && mode === 'TRIANGLE_STRIP') gl.diveDraws.push([gl.values.uMirror, first, count]);
       if (gl.values.uTurn?.[3] && mode === 'TRIANGLES') gl.nearDraws.push([gl.values.uTurn[3], first, count]);
     },
+    drawArraysInstanced: (mode, first, count, instances) => {
+      if (gl.values.uDive && mode === 'TRIANGLE_STRIP') gl.diveDraws.push([gl.values.uMirror, first, count, instances]);
+    },
     isContextLost: () => gl.lost, checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
   };
   return new Proxy(gl, {
@@ -313,7 +316,7 @@ describe('a train view', () => {
     }
   });
 
-  it('reflects the plume but draws the lingering wake only on the water', async () => {
+  it('reflects the plume and tail splash but draws the lingering wake only on the water', async () => {
     const draws = async from => {
       const view = await engine.createTrain(host(), { route: 'norway', from, tour: 0 });
       const { diveDraws, animalDraws } = contexts.at(-1);
@@ -325,6 +328,10 @@ describe('a train view', () => {
     expect(await draws(689)).toEqual({
       body: [[0, 0], [1, 1]], spray: [[1, 4, 4], [0, 0, 4], [0, 4, 4]],
     });
+    // The last droplets are still falling after the tail slips under.
+    const splash = [[1, 8, 4, 64], [0, 0, 4], [0, 8, 4, 64]];
+    expect(await draws(733)).toEqual({ body: [[0, 0], [1, 1]], spray: splash });
+    expect(await draws(738)).toEqual({ body: [], spray: splash });
     expect(await draws(748)).toEqual({ body: [], spray: [[0, 0, 4]] });
     expect(await draws(790)).toEqual({ body: [], spray: [] });
   });
