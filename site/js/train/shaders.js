@@ -1052,6 +1052,61 @@ void main() {
 
 // The floor of the woods, where the line runs through them.
 const FLOOR = 'vec3(1.25, 1.20, 1.10)'; // its pictures were taken in a dimmer light
+export const FARM = {
+  vert: `${HEAD}${NOISE}${CLOUDS}${PLACE}
+layout(location=0) in vec3 aAt;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aRoad;
+layout(location=3) in vec3 aField;
+uniform vec2 uValley;
+out vec3 vAt, vRoad, vField, vLight;
+void main() {
+  float x = uValley.x + aAt.x * uValley.y;
+  vAt = aAt; vRoad = aRoad; vField = aField;
+  vec3 n = normalize(vec3(aNormal.x / uValley.y, aNormal.yz));
+  float sun = 0.18 + 0.82 * smoothstep(-0.15, 1.0, dot(n, uDir));
+  vLight = uAmb * (0.72 + 0.28 * n.y) + uSun * sun * clouds(oct(9, vec2(x, aAt.z)).x) * 0.80;
+  gl_Position = place(x, aAt.y, aAt.z);
+}`,
+  frag: `${HEAD}${AIR}
+in vec3 vAt, vRoad, vField, vLight;
+uniform sampler2D uBerry, uRock;
+out vec4 o;
+void main() {
+  if (vAt.y < 0.0) discard;
+  vec3 c = vField;
+  if (c.r < 0.0) {
+    vec2 p = vAt.xz;
+    vec3 grass = texture(uBerry, p / 14.0).rgb;
+    vec3 gravel = texture(uRock, p / 9.0).rgb;
+    float fleck = gravel.g - 0.42, patchy = texture(uBerry, p / 57.0).g - 0.3;
+    float field = (vField.y + 1.3 * fleck) / 112.0;
+    float edge = abs(fract(field + 0.5) - 0.5);
+    float plot = fract(floor(field) * 0.618 + step(0.0, vField.z) * 0.34);
+    float mown = field * 142.0 + p.y * (plot - 0.5) * 0.56;
+    float rows = cos(mown) * (1.0 - smoothstep(1.2, 3.1, fwidth(mown)));
+    vec3 crop = mix(vec3(0.23, 0.325, 0.14), vec3(0.62, 0.49, 0.26), plot);
+    crop *= 0.53 + 1.47 * grass.g + 0.68 * patchy + 0.027 * rows + fleck * 0.40;
+    float slope = smoothstep(389.0, 530.0, p.x) + smoothstep(260.0, 323.0, p.y);
+    float planted = smoothstep(0.005, 0.028, edge) * (1.0 - clamp(slope, 0.0, 1.0))
+      * smoothstep(20.0, 33.0, abs(vField.z) + 8.0 * patchy) * smoothstep(-629.0, -539.0, p.x);
+    c = mix(grass * ${FLOOR} * (0.78 + patchy), crop, planted);
+    c = mix(c, vec3(0.69, 0.75, 0.84) * (0.93 + 0.22 * fleck + 0.15 * patchy + 0.05 * planted), uSnow);
+    // A gravel lane with pairs of compacted tyre tracks in snow.
+    float dist = min(abs(vRoad.x), vRoad.y + max(0.0, abs(vRoad.x - 10.0) - 10.0));
+    float blur = min(2.0, fwidth(dist));
+    float road = 1.0 - smoothstep(1.8 - blur * 0.3, 2.9 + blur * 0.3, dist + fleck);
+    float tracks = 1.0 - smoothstep(0.18, 0.49 + 0.28 * blur, abs(dist - 0.93));
+    float yard = 1.0 - smoothstep(-1.0, 4.0, vRoad.z + fleck);
+    vec3 lane = mix(vec3(0.56, 0.48, 0.38), vec3(0.57, 0.64, 0.74), uSnow) * (0.94 + fleck - 0.21 * tracks);
+    c = mix(c, lane, max(road, yard * 0.83) * (1.0 - smoothstep(440.0, 520.0, abs(p.x))));
+    c *= 1.0 - 0.45 * yard * smoothstep(9.0, 20.0, vRoad.x);
+    c = mix(gravel * vec3(0.66, 0.66, 0.62), c, smoothstep(0.15, 1.65, vAt.y + fleck));
+  }
+  o = vec4(air(c * vLight, vAt.z, vAt.y), 1.0);
+}`,
+};
+
 export const WOODS = {
   vert: `${HEAD}${PLACE}
 layout(location=0) in vec4 aAt; layout(location=1) in vec3 aMore; // x, height, distance, how shaded by the trees (or below 0, how far above them all); its slope, and what grows there
@@ -1337,6 +1392,7 @@ export const SPIRES = {
 ${NOISE}${MIST}${WEATHER}${CLING}${CLOUDS}${TERRAIN}${PLACE}
 layout(location=0) in vec3 aGrid; // column, distance, spacing of this row
 uniform float uAlong, uGridBase;
+uniform vec2 uValley;
 out vec4 vS; out vec4 vP; flat out vec4 vTree; flat out float vFringe; flat out float vMist; flat out vec3 vWeather;
 // Where a whole treetop stands clear in the painted canopy: the tip of each, in its pixels.
 const vec2 TIPS[8] = vec2[8](vec2(884, 136), vec2(974, 342), vec2(464, 297), vec2(817, 583), vec2(876, 489), vec2(406, 249), vec2(525, 154), vec2(108, 787));
@@ -1348,6 +1404,9 @@ void main() {
   vec2 p = vec2((column + r2 - 0.5) * aGrid.z - uAlong, aGrid.y * (1.0 + 0.044 * (r3 - 0.5)));
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vP = vec4(0.0); vTree = vec4(0.0); vFringe = 0.0; vMist = 0.0; vWeather = vec3(0.0);
   if (abs(p.x) > p.y / uProj.x * 1.02 + 8.0) return;
+  // The river terrace has its own trees. Use the same fixed root as
+  // terrain() to keep the boundary in place between buffer updates.
+  if (p.y < 293.0 && abs((column + r2 - 0.5) * aGrid.z - uValley.x) < 530.0 * uValley.y) return;
   // Find the root with whole metres before adding the random offset.
   // Only projection and weather use the train-relative position.
   float site = column * aGrid.z + uGridBase;

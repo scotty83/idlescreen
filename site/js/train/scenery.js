@@ -21,6 +21,7 @@ import { hutFlue } from './lineside.js';
 import { SPEED, SIDING_LEAD, SIDING_START, SIDING_RADIUS } from './ride.js';
 import { WHALE_REACH } from './wildlife.js';
 import { HEATH_STEP, above, crosses, heath, high, offers, strewn, upland, worn } from './plateau.js';
+import { valley, valleyAt, farmLane, VALLEY_FAR, VALLEY_PAD, plans } from './valley.js';
 import { GORGE_FROM, GORGE_HALF, gorgeAt, gorgeHeight, gorgeInView, gorgeWoods, gorgeSpray, gorgeWater } from './gorge.js';
 
 export const ROUTES = {
@@ -103,8 +104,9 @@ export const lift = (x) => 22 * (1 - armsNear(x).reduce((p, a) => p * (1 - a.ris
 // Keep the verge trees and the cutting on separate seeds.
 function spur(i) {
   const a = arm(i), r = chance(i, 0x92a);
-  if (a.rise < 18 || r() < 0.34) return null;
-  const x = a.x - 90 - 115 * r();
+  const farm = valley(i - 1);
+  if (!farm && (a.rise < 18 || r() < 0.34)) return null;
+  const x = farm ? farm.portal : a.x - 90 - 115 * r();
   return { x, h: 13.4 + 3.1 * r(), name: turns(Object.keys(RIDGES), i, 0x389) };
 }
 
@@ -113,7 +115,7 @@ function spur(i) {
 // The same route in both seasons. Keep the bridges and ferry views open.
 export function passage(i) {
   const a = arm(i), cut = spur(i), r = chance(i, 0x3821);
-  const roll = r(), tunnel = cut && roll < 0.47;
+  const roll = valley(i - 1) ? 0 : r(), tunnel = cut && roll < 0.47;
   let roof = null;
   if (a.rise >= 18 && roll < 0.78) {
     const x = tunnel ? cut.x : a.x + 155 + 125 * r();
@@ -139,7 +141,7 @@ export function shelterShade(x, roof) {
 // where the line climbs above the trees there (plateau.js).
 export function wood(i) {
   const w = growth(i);
-  return w && crosses(w.x - w.half - 60, w.x + w.half + 60) ? null : w;
+  return w && (crosses(w.x - w.half - 60, w.x + w.half + 60) || valleyAt(w.x, w.half + 130)) ? null : w;
 }
 function growth(i) {
   const gone = arm(i).none ? i : arm(i + 1).none ? i + 1 : null, a = arm(gone === i ? i - 1 : i), b = arm(gone === i + 1 ? i + 2 : i + 1);
@@ -238,6 +240,7 @@ export function railwayAt(x) {
   function place(kind, half, variant) {
     for (let n = 0; n < 24; n++) {
       const p = i * ARM + (r() < 0.5 ? -1 : 1) * (90 + 550 * r());
+      if (valleyAt(p, half + 110)) continue;
       // No overlap even with a full buffer margin on each side.
       if (sites.some(s => Math.abs(s.x - p) < Math.max(115, half + s.half + 72))) continue;
       // On the high approaches even the far edge of the platform
@@ -409,7 +412,7 @@ export function wildlifeAt(noise, centre) {
   // Inside the nearest shipping lane, well clear of the rising bank
   // and low enough for the rocks to show above the sill.
   const up = Math.abs(x - centre) < 97 && shore() < 0.55 && !crosses(x - 100, x + 100) ? lift(x) : Infinity;
-  if (up < 8 && !gorgeAt(x, 60) &&
+  if (up < 8 && !valleyAt(x, 60) && !gorgeAt(x, 60) &&
       !woodsNear(x).some(m => Math.abs(x - m.x) < m.half + 155) && !nearRailway(x, 48)) {
     // As the train climbs, keep the waterline above the summer grass
     // at 36.5 m (writeStrips), with a little margin for the moving view.
@@ -1005,6 +1008,8 @@ function lanes(noise, sprites, winter) {
       // Keep both quays visible together for a few seconds at midchannel.
       const inlet = arm(Math.floor(at / ARM));
       if (inlet.mouth && Math.abs(at - inlet.x) < 55) return;
+      const farm = valleyAt(at);
+      if (farm && plans[farm.variant].yards.some(yard => Math.abs(at - farm.x - yard.u * farm.stretch) < 38)) return;
       const cut = spur(Math.floor(at / ARM));
       if ((cut && Math.abs(at - cut.x) < 41) || gorgeAt(at, 130 - GORGE_HALF)) return; // nor before a gorge
       const open = wooded(at, 48) <= 0.5, n = open ? some : 1; // before a wood one is enough, and all there is time to draw
@@ -1086,9 +1091,14 @@ function lanes(noise, sprites, winter) {
         if (y > -1) put(name, x, d, y - deep * h, h, shade, h > 0.9, turn, LIES.test(name) ? clamp((b - a) / (2 * far), -0.5, 0.5) : null, true);
       });
     } },
-    // The trees of a gorge (gorge.js), on its own walls. Last, and with a seed of its own:
+    // The trees of a gorge (gorge.js), on its own walls. Keep new lanes at the end:
     // the others are drawn by their place in this list.
     { len: 40, reach: 900, gorge: true, seed: 0x90e5, fill(x0, r, put) { gorgeWoods(noise, x0, 40, r, put); } },
+    // Farmyards can extend past their cell. Allow for the farthest trees and the view angle.
+    { len: ARM, reach: 2400, farm: true, seed: 0xca7e, fill(x0, r, put, i) {
+      const v = valley(i);
+      if (v) farmLane(v, r, put);
+    } },
   ];
   // Lays out the next hamlet before anything asks for it, on a frame with little else to do.
   all.ahead = (x) => { village(Math.floor((x + 800) / HAMLET) + 2); };
@@ -1147,7 +1157,7 @@ function openPass(x, at, speed, d, wide, wakeWidth) {
   for (const m of woodsNear(meet)) {
     if (left < m.x + m.half + 140 && right > m.x - m.half - 140) return false;
   }
-  if (crosses(left, right)) return false;
+  if (crosses(left, right) || valleyAt(meet, Math.max(right - meet, meet - left) + 60)) return false;
   // Nor where a gorge closes the channel: a ship would sail into its bank.
   const g = gorgeAt(meet, Math.max(right - meet, meet - left));
   return !g || left > g.x + GORGE_HALF || right < g.x - GORGE_HALF;
@@ -1256,7 +1266,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
       // Culled after its place is drawn, as below. What the plateau lays out itself has
       // been thinned already, and comes with `byBrook`.
-      if (!byBrook && above(name, x, d, d < 160 ? high(x) : landAloft(noise, x, d) * (1 + Math.max(0, y) / 60))) return;
+      if (!lane.farm && !byBrook && above(name, x, d, d < 160 ? high(x) : landAloft(noise, x, d) * (1 + Math.max(0, y) / 60))) return;
+      // Leave the valley floor clear of the old islands and settlement.
+      if (!own && !lane.farm && d > 40 && d < VALLEY_FAR && !lane.harbour && valleyAt(x, 35)) return;
       // A gorge lies over the old shore, and over all that stood on it.
       if (!own && !lane.gorge && d > GORGE_FROM && buried(name, x, d, y)) return;
       // Leave the footpath open all the way through the gate, including
@@ -1354,7 +1366,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
           const start = pathStart(Math.round((x - 15) / YARD), winter);
           path = { start, dx: cos * door - sin * step, end: d + sin * door + cos * step };
         }
-        const home = { name, x, y, d, size: h, cos, sin, shade, own: !!own, town: !!lane.harbour, bank: grounded && !own, lights, path };
+        const home = { name, x, y, d, size: h, cos, sin, shade, own: !!own, town: !!lane.harbour, farm: !!lane.farm, bank: grounded && !own, lights, path };
         list.push({ x, d, y, h: top * h, wide: (lane.harbour ? 23 : 2 * wide) * h, home });
         return home;
       }
@@ -1539,6 +1551,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     built = step;
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
+    view.valley = valleyAt(view.base + 10, VALLEY_PAD);
     view.gorge = gorgeInView(view.base + 10);
     view.sea = view.gorge && gorgeWater(noise, view.gorge, view.base + 10, lift(view.base + 10) + ROUTES.norway.eye);
     view.landlocked = !!view.gorge && !view.sea;
@@ -1699,6 +1712,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     }
     gulls *= 1 - smooth(0, 0.3, high(x)); // no sea, no gulls
     // Let flocks fade before they could fly through the walls of a gorge.
+    if (view.valley) gulls *= smooth(750, 840, Math.abs(x - view.valley.x) / view.valley.stretch);
     if (view.gorge) gulls *= smooth(GORGE_HALF, GORGE_HALF + 65, Math.abs(x - view.gorge.x));
     if (gulls > 0.01) { // 0 to 1: how plainly they show
       // Some flocks start on the lip of a skerry. Leave in a stagger,

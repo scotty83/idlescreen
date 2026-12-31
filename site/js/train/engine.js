@@ -26,6 +26,8 @@ import { raiseHomes, raiseBoats, HOME_FLOATS, HOUSE_SHEETS, MOORING } from './ho
 import { crossings, meteor } from './crossings.js';
 import { CLIMB, high, offers } from './plateau.js';
 import { GORGE_FLOATS, GORGE_REACH, RIVER_FLOATS, FOAM_SIZE, buildGorge, gorgeHeight } from './gorge.js';
+import { plans, routeLift, VALLEY_HALF, VALLEY_PAD } from './valley.js';
+import { buildFarm, FARM_FLOATS, STRIP } from './farm.js';
 import { trainSound } from './sound.js';
 import { beacon } from './signals.js';
 import * as S from './shaders.js';
@@ -291,6 +293,7 @@ function landscape(route, winter) {
   cached = {
     route, winter, levels: mips(buildNoise()), models: growTrees(winter), railway: buildRailway(winter), wildlife: buildWildlife(winter),
     homes: raiseHomes(winter ? `${route}-winter` : route), fleet: raiseBoats(),
+    farms: plans.map(plan => buildFarm(plan, winter)),
     land: grid(LAND_GRID), mirror: grid(MIRROR_GRID),
   };
   cached.gorge = buildGorge(cached.levels[0]);
@@ -300,7 +303,7 @@ function landscape(route, winter) {
 function createRenderer(gl, route, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
   const source = landscape(route, winter), noise = source.levels[0];
-  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, blow: S.BLOW, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, gorge: S.GORGE, gorgeMirror: S.GORGE_MIRROR, river: S.RIVER, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, blow: S.BLOW, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, farm: S.FARM, gorge: S.GORGE, gorgeMirror: S.GORGE_MIRROR, river: S.RIVER, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, source.levels),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -384,6 +387,15 @@ function createRenderer(gl, route, art, winter, still) {
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, WILD_FLOATS * 4, offset * 4);
     });
   });
+  const farms = source.farms.map(({ at, index, offsets }) => ({
+    offsets, vao: vao(() => {
+      buffer(at); buffer(index, gl.ELEMENT_ARRAY_BUFFER);
+      for (let i = 0; i < FARM_FLOATS / 3; i++) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, 3, gl.FLOAT, false, FARM_FLOATS * 4, i * 12);
+      }
+    }),
+  }));
   const canyon = { count: source.gorge.index.length };
   canyon.vao = vao(() => {
     buffer(source.gorge.at);
@@ -674,7 +686,7 @@ function createRenderer(gl, route, art, winter, still) {
     }
     // Our own bank climbs with the train, but not quite as far, so that it falls
     // away enough to show the boats below.
-    const up = lift(x), summit = high(x), gained = CLIMB * summit, above = eye + up + gained, bank = eye + 0.4 + KEEPS * up;
+    const up = routeLift(x, lift(x)), summit = high(x), gained = CLIMB * summit, above = eye + up + gained, bank = eye + 0.4 + KEEPS * up;
     const shift = scenery.view.base - x;
     // Travel reaches the shaders only as a position within a repeating tile,
     // worked out here in double precision, so week two is as sharp as minute one.
@@ -771,6 +783,20 @@ function createRenderer(gl, route, art, winter, still) {
       }
     };
     // A gorge stands over the shore behind it, and hides the costlier hills.
+    const farmland = (mirror) => {
+      const v = scenery.view.valley;
+      if (!v) return;
+      gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+      const u = use(prog.farm, mirror), { vao, offsets } = farms[v.variant];
+      unit(2, tex.rock); gl.uniform1i(u.uRock, 2); unit(3, tex.berry); gl.uniform1i(u.uBerry, 3);
+      gl.uniform2f(u.uValley, v.x - x, v.stretch);
+      const centre = (x - v.x) / v.stretch + VALLEY_HALF;
+      const bound = i => offsets[Math.max(0, Math.min(offsets.length - 1, i))];
+      const first = withinPad ? bound(Math.floor((centre - VALLEY_PAD) / STRIP)) : 0;
+      const last = withinPad ? bound(Math.ceil((centre + VALLEY_PAD) / STRIP)) : offsets.at(-1);
+      gl.bindVertexArray(vao);
+      gl.drawElements(gl.TRIANGLES, last - first, gl.UNSIGNED_SHORT, first * 2);
+    };
     const canyonland = (mirror) => {
       const g = scenery.view.gorge;
       if (!g) return;
@@ -1026,7 +1052,7 @@ function createRenderer(gl, route, art, winter, still) {
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, right - left, Math.max(1, row(0.004) - low));
       wipe();
       if (shore) drawBank(true);
-      wood(true); animals(true); houses(true); canyonland(true); backdrop(true); standing(true);
+      wood(true); animals(true); houses(true); farmland(true); canyonland(true); backdrop(true); standing(true);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, seen.fbo); // still no more than the scissors let through
       gl.blitFramebuffer(0, 0, seen.w, seen.h, 0, 0, seen.w, seen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -1087,6 +1113,7 @@ function createRenderer(gl, route, art, winter, still) {
     animals(false);
     houses(false);
     if (scenery.view.woodCorners) drawBank(false);
+    farmland(false);
     canyonland(false);
     const fjord = () => {
       const u = use(prog.water, false);
@@ -1124,6 +1151,8 @@ function createRenderer(gl, route, art, winter, still) {
         gl.uniform4fv(u.uBanks, banks);
         spruceCell = cell;
       }
+      const farm = scenery.view.valley;
+      gl.uniform2f(u.uValley, farm ? farm.x - base : 0, farm ? farm.stretch : 0);
       gl.uniform1f(u.uAlong, x - base);
       gl.uniform1f(u.uGridBase, base - cell * ARM);
       gl.bindVertexArray(spires.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, spires.count);

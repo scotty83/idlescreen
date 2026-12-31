@@ -1106,12 +1106,12 @@ describe('the spruces on the hills', () => {
 
 describe('the hamlets', () => {
   const MODELS = HOUSES.norway.models, REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer', 'netshed', 'bunkhouse', 'smokehouse', 'fisherhut'];
-  // Every building met along the line, by where it stands.
+  // Valley farms sit on their own mesh and are covered by train-valley.test.js.
   const ride = (s, to, step = 150, each = () => {}, from = 0) => {
     const seen = new Map();
     for (let x = from; x < to; x += step) {
       s.update(x);
-      for (const h of s.view.homes) { seen.set(`${h.x}`, h); each(h, s, x); }
+      for (const h of s.view.homes) if (!h.farm) { seen.set(`${h.x}`, h); each(h, s, x); }
     }
     return [...seen.values()].sort((a, b) => a.x - b.x);
   };

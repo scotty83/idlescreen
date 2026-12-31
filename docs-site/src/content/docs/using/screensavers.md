@@ -54,6 +54,11 @@ on the high plateau. At least 20 minutes of the ride separate one plateau
 from the next. The train also runs faster along the walls of the river
 gorge, easing back as the rapids come into view.
 
+On some stretches, the train follows a winding river past farms and
+stone walls. Look for grazing cattle and round hay bales in summer, or
+wheel tracks in the snow in winter. The line climbs through a short
+tunnel and opens onto the next fjord.
+
 Numbered kilometre posts pass close to the window. As the train passes
 the broken rock ledges at the end of a cutting, the view opens up over
 the fjord. In winter, snow settles on the ledges.
