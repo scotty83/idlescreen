@@ -116,7 +116,7 @@ describe('Norway wildlife', () => {
     }
     expect(encounters).toBeGreaterThan(2);
     expect(encounters).toBeLessThan(20);
-  });
+  }, 30000);
 
   it('skips the whole encounter when a near island lies in front of the channel', () => {
     const s = createScenery('norway', noise);

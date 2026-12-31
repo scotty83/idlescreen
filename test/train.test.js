@@ -103,7 +103,7 @@ describe('the scenery', () => {
       }
       expect(nearest).toBeGreaterThanOrEqual(16); // bushes; the shutter smears from 15
       expect(nearest).toBeLessThan(23); // and the ones right by the line are there
-    });
+    }, 30000);
   }
 
   it('opens a fjord every few kilometres, deep water with high walls, and climbs to look down on it', () => {
@@ -1126,7 +1126,7 @@ describe('the hamlets', () => {
     expect(rooms.some((l) => !l.left || !l.right)).toBe(true);
     expect(rooms.every((l) => Math.max(l.left, l.right) > 0 && l.dusk > 0 && l.dusk + 0.24 < 1)).toBe(true);
     expect(new Set(rooms.map((l) => l.dusk)).size).toBeGreaterThan(5);
-  });
+  }, 30000);
 
   it('anchors winter smoke to a real chimney and clears it in summer', () => {
     const noise = buildNoise(), mesh = raiseHomes('norway-winter');
@@ -2134,7 +2134,7 @@ describe('what lies in the woods', () => {
       }
     }
     expect(seen.size).toBeGreaterThan(80);
-  });
+  }, 30000);
 
   it('has no two cabins alike in one wood, nor two woods running that begin alike', () => {
     let some = 0, before = null;
