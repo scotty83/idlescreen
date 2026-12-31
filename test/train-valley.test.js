@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { buildFarm, FARM_FLOATS, STRIP, stoneWalls } from '../site/js/train/farm.js';
 import { arm } from '../site/js/train/fjords.js';
-import { farmLane, plans, routeLift, valley, valleyAt, VALLEY_HALF } from '../site/js/train/valley.js';
+import { farmLane, FROM, plans, routeLift, STEP, valley, valleyAt, VALLEY_FAR, VALLEY_HALF } from '../site/js/train/valley.js';
 import { buildNoise, rng } from '../site/js/train/noise.js';
 import { createScenery, lift, passage, wooded } from '../site/js/train/scenery.js';
 import { plateau } from '../site/js/train/plateau.js';
@@ -60,6 +60,20 @@ it('keeps the channel open and both banks and the lane above the reflective wate
       sizes.push(n);
     }
     expect(sizes[0]).toBeGreaterThan(sizes[1]); // cattle, tractor and hay come in for winter
+  }
+});
+
+it('keeps the exit headland connected as it slopes into the fjord', () => {
+  for (const plan of plans) {
+    for (let d = FROM; d <= VALLEY_FAR; d += STEP) {
+      let submerged = false;
+      for (let u = 620; u <= VALLEY_HALF; u += STEP) {
+        const y = plan.ground(u, d);
+        if (submerged) expect(y, `detached land at ${u}, ${d}`).toBeLessThan(0);
+        submerged = y < 0;
+      }
+      expect(submerged).toBe(true);
+    }
   }
 });
 

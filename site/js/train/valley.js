@@ -88,9 +88,11 @@ function valleyPlan(variant) {
     // The tidal reach opens into the fjord downstream. A wooded ridge hides
     // the upstream turn, long before the mesh falls back into the mountains.
     h = -2 + (h + 2) * smooth(-4, 6, dist + relief);
-    const spine = smooth(435, 685, u + 29 * Math.sin(d / 49) + 13 * relief);
-    h += spine * (6 + 0.13 * d + 4 * Math.sin(u / 32 + d / 46) + 1.3 * relief);
-    const edge = Math.abs(u) + 31 * Math.sin(d / 56 + phase) + 9 * relief;
+    const spine = smooth(435, 685, u + 29 * Math.sin(d / 49) + 6 * relief);
+    h += spine * (6 + 0.13 * d + 4 * Math.sin(u / 32 + d / 46) + 0.73 * relief);
+    // Shape the shoreline in depth only. The short ripples along the
+    // channel would fold the steep outer slope back above the water.
+    const edge = Math.abs(u) + 31 * Math.sin(d / 56 + phase) + 6 * Math.cos(d / 21 - phase);
     const end = 1 - smooth(618, 758, edge);
     return -7 + (h + 7) * end * (1 - smooth(358, VALLEY_FAR, d));
   }
@@ -107,7 +109,10 @@ function valleyPlan(variant) {
   function ground(u, d) {
     heights();
     const a = (u + VALLEY_HALF) / STEP, b = (d - FROM) / STEP;
-    const i = Math.floor(a) * ROW + Math.floor(b), x = a % 1, z = b % 1;
+    // On the outermost row or column, sample the last cell at its far edge.
+    const col = Math.min(Math.floor(a), 2 * VALLEY_HALF / STEP - 1);
+    const row = Math.min(Math.floor(b), ROW - 2);
+    const i = col * ROW + row, x = a - col, z = b - row;
     return x + z < 1 ? grid[i] * (1 - x - z) + grid[i + ROW] * x + grid[i + 1] * z
       : grid[i + ROW + 1] * (x + z - 1) + grid[i + ROW] * (1 - z) + grid[i + 1] * (1 - x);
   }
