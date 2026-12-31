@@ -5,6 +5,7 @@
 // The push belongs to the place, not the moment, so what stands farther along
 // the carriage feels it a little later.
 
+export const SIDING_LEAD = 46; // metres along the line from the wagons to the switch
 export const SPEED = 7.4; // metres a second
 const TAU = 2 * Math.PI;
 const WAVES = [[4.3, 0.42, 0], [6.9, 0.5, 1.7], [10.7, 0.5, 3.1], [17.3, 0.45, 5.2], [31, 0.5, 2.4]]; // metres long, how strong, where it starts
@@ -28,16 +29,36 @@ export function travel(x, headland = Infinity, station = Infinity) {
   };
 }
 
+// Both the suspension and the sound use the same set of points.
+function turnout(x, points) {
+  const i = Math.floor(x / POINTS);
+  const luck = Math.abs(Math.sin(i * 127.1 + 3.3) * 43758.5453) % 1;
+  const at = (i + 0.2 + 0.6 * luck) * POINTS;
+  // The visible switch takes precedence, even across a 270 m boundary.
+  // Keep a full bogie length clear of competing joints.
+  if (Math.abs(x - points) < 24 || Math.abs(at - points) < 48) return { at: points, luck: 0.75 };
+  return { at, luck };
+}
+
+export function wheelStrike(from, to, points = Infinity) {
+  if (to <= from || to - from > 1) return 0; // no catch-up on seek or wake
+  for (const [late, much] of WHEELS) {
+    const { at } = turnout(to - late, points);
+    if (from - late < at && to - late >= at) return much;
+  }
+  return 0;
+}
+
 // The push at `x` metres along the line. About -1 to 1, in stretches rougher and
 // smoother, but for a jolt where there are points in the track.
-export function rough(x) {
+export function rough(x, points = Infinity) {
   const lively = 0.6 + 0.4 * Math.sin(x / 61) * Math.sin(x / 173 + 1);
   let push = 0;
   for (const [long, much, from] of WAVES) push += much * Math.sin(TAU * x / long + from);
   push *= lively;
   for (const [late, much] of WHEELS) {
-    const i = Math.floor((x - late) / POINTS), luck = Math.abs(Math.sin(i * 127.1 + 3.3) * 43758.5453) % 1;
-    const off = (x - late - (i + 0.2 + 0.6 * luck) * POINTS) / 0.55;
+    const { at, luck } = turnout(x - late, points);
+    const off = (x - late - at) / 0.55;
     push += (luck < 0.5 ? -1.8 : 1.8) * much * Math.exp(-off * off);
   }
   return push;
@@ -73,8 +94,8 @@ const within = (v, most) => Math.max(-most, Math.min(most, v));
 // carriage it does to the head a moment later. Without a push all comes to rest.
 export function ride() {
   const up = spring(0.95, 0.24), nose = spring(0.5, 0.4), aside = spring(0.6, 0.4), bob = spring(0.6, 0.4);
-  return (dt, x, rocks) => {
-    const fore = rocks ? rough(x) : 0, aft = rocks ? rough(x - APART) : 0;
+  return (dt, x, rocks, points) => {
+    const fore = rocks ? rough(x, points) : 0, aft = rocks ? rough(x - APART, points) : 0;
     const lift = up(dt, fore), tip = nose(dt, (fore - aft) / 2); // one end of it higher than the other
     return {
       lift, // about -1 to 1

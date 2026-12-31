@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { afterEach, expect, it, vi } from 'vitest';
-import { SPEED, travel } from '../site/js/train/ride.js';
+import { SPEED, travel, wheelStrike } from '../site/js/train/ride.js';
 import { trainSound } from '../site/js/train/sound.js';
 
 it('varies cruising speed gently and eases through a station even on a bend', () => {
@@ -93,4 +93,49 @@ it('joins by distance at the latest speed and smooths changes without restarting
   expect(resumed.start.mock.calls[0][1]).toBeCloseTo(60 / SPEED);
   expect(resumed.playbackRate.value).toBe(0.93);
   expect(target).toHaveBeenCalledTimes(2);
+});
+
+it('sounds a pair of axles for each bogie without replaying skipped points', async () => {
+  const hits = [], samples = [];
+  const node = () => ({ connect() {}, gain: { setTargetAtTime() {} }, frequency: {}, Q: {} });
+  vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }));
+  vi.stubGlobal('AudioContext', class {
+    currentTime = 0;
+    sampleRate = 48000;
+    async close() {}
+    async resume() {}
+    async decodeAudioData() { return { duration: 270 / SPEED }; }
+    createBuffer(_, length) {
+      const data = new Float32Array(length);
+      samples.push(data);
+      return { getChannelData: () => data };
+    }
+    createBufferSource() {
+      return { ...node(), playbackRate: { setTargetAtTime() {} }, start() { hits.push(this); } };
+    }
+    createGain = node;
+    createBiquadFilter = node;
+  });
+  const gear = document.body.appendChild(document.createElement('button'));
+  let x = 0;
+  sound = trainSound(gear, () => x);
+  gear.previousElementSibling.click();
+  await vi.waitFor(() => expect(hits).toHaveLength(1));
+  const positions = [];
+  for (x = 0.5; x <= 270; x += 0.5) {
+    if (wheelStrike(x - 0.5, x)) positions.push(x);
+    sound.move(0, 0, 0, 0, 0.94);
+    sound.move(0, 0, 0, 0, 0.94);
+  }
+  expect(positions).toHaveLength(2);
+  expect(positions[1] - positions[0]).toBe(14);
+  expect(hits).toHaveLength(3);
+  expect(hits[1].buffer).toBe(hits[2].buffer);
+  expect(hits[1].playbackRate.value).toBe(0.94);
+  expect(samples).toHaveLength(1);
+  expect(samples[0].slice(0, 9000).some(Boolean)).toBe(true);
+  expect(samples[0].slice(9600, 14400).some(Boolean)).toBe(false);
+  expect(samples[0].slice(14400).some(Boolean)).toBe(true);
+  expect(wheelStrike(0, positions[0])).toBe(0);
+  expect(wheelStrike(positions[0], 0)).toBe(0);
 });

@@ -41,12 +41,19 @@ export function moodNow(light, date, loc) {
   return moodAt(3 + 25 * Math.sin(date.getTime() / DAY_LONG * 2 * Math.PI));
 }
 
+// The dial follows the same twenty-minute day as the sun. Fixed night
+// still tells board time, as does a ride following the local sun.
+export function stationHour(light, date) {
+  if (light === 'cycle') return (6 + date.getTime() % DAY_LONG / DAY_LONG * 24) % 24;
+  return date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
+}
+
 // Whether the cabin's lamps are due to burn. In the short day they go out at ten at
 // night and come on again at five, with the first light: as there, the hour is read
 // off the clock (its sun rises at six). By the other settings they burn throughout.
 export function lampsDue(light, date) {
   if (light === 'real' || light === 'night') return true;
-  const hour = (6 + date.getTime() / DAY_LONG * 24) % 24;
+  const hour = stationHour('cycle', date);
   return hour >= 5 && hour < 22;
 }
 

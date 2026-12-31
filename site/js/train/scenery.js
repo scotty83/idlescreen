@@ -14,7 +14,8 @@ import { HARBOURS } from './harbours.js';
 import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 import { CUT_HEIGHT, RIDGES } from './trees.js';
-import { SPEED } from './ride.js';
+import { hutFlue } from './lineside.js';
+import { SPEED, SIDING_LEAD } from './ride.js';
 import { WHALE_REACH } from './wildlife.js';
 
 export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
@@ -254,6 +255,15 @@ export function cabinAt(i) {
   return { x, d: 70 + r() * 4, turn: (r() - 0.5) * 0.24, name: CABINS[opening(k) - 1][nth % 4] };
 }
 
+// Check the natural clearings before placing the extra railway sites.
+// fieldAt itself depends on the finished railway plan.
+function meadow(i, x) {
+  return chance(i, 0xd33)() < 0.46 && wooded(x, 76) > 0.98;
+}
+function fieldBank(x) {
+  return wooded(x - 16, 82) > 0.88 && wooded(x + 16, 82) > 0.88;
+}
+
 // Plan both sides of each even kilometre together. Keep the whole approach
 // inside the section so speed is continuous when we change sections.
 const sections = new Map();
@@ -265,10 +275,19 @@ export function railwayAt(x) {
   function place(kind, half, variant) {
     for (let n = 0; n < 24; n++) {
       const p = i * ARM + (r() < 0.5 ? -1 : 1) * (90 + 550 * r());
-      if (sites.some(s => Math.abs(s.x - p) < 115)) continue;
+      // No overlap even with a full buffer margin on each side.
+      if (sites.some(s => Math.abs(s.x - p) < Math.max(115, half + s.half + 72))) continue;
       // On the high approaches even the far edge of the platform
       // would slip below the dining car's sill.
       if (kind === 'station' && lift(p) > 7) continue;
+      if (kind === 'level' || kind === 'siding') {
+        const plot = Math.floor(p / YARD), mid = plot * YARD + 135;
+        if (lift(p) > 5) continue;
+        if (meadow(plot, mid) && Math.abs(p - mid) < half + 38) continue;
+        if (fieldBank(mid) && Math.abs(p - mid) < half + 74 &&
+            !sites.some(s => Math.abs(s.x - mid) < s.half + 74)) continue;
+      }
+      if (kind === 'level' && (wooded(p, 56) < 0.94 || wooded(p + (variant ? -22 : 22), 85) < 0.90)) continue;
       if (kind === 'snowFence' && wooded(p, 48) > 0.45) continue;
       // Keep the open banks for views of the water. Put sheds beside
       // woods or within a short walk of a station.
@@ -278,7 +297,7 @@ export function railwayAt(x) {
       const { cut, roof } = passage(k);
       if ((cut && Math.abs(p - cut.x) < 85) || (roof && Math.abs(p - roof.x) < 85)) continue;
       const yard = Math.round((p - 15) / YARD);
-      if (Math.abs(p - 15 - yard * YARD) < 75 && stands(yard)) continue;
+      if (Math.abs(p - 15 - yard * YARD) < Math.max(75, half + 51) && stands(yard)) continue;
       sites.push({ kind, half, x: p, variant });
       return p;
     }
@@ -287,17 +306,39 @@ export function railwayAt(x) {
   place('signal', 4, i & 1);
   if (r() < 0.86) place('maintenance', 10, +(r() < 0.5));
   if (r() < 0.72) place('snowFence', 19, +(r() < 0.5));
+  if (r() < (Number.isFinite(station) ? 0.65 : 0.28)) place('siding', 39, +(r() < 0.5));
+  if (r() < 0.65) place('level', 18, +(r() < 0.5));
   if (sections.size >= 8) sections.delete(sections.keys().next().value);
-  const section = { sites, station };
+  const siding = sites.find(s => s.kind === 'siding');
+  const points = siding ? siding.x + (siding.variant ? -1 : 1) * SIDING_LEAD : Infinity;
+  const section = { sites, station, lane: sites.find(s => s.kind === 'level'), points };
   sections.set(i, section);
   return section;
 }
 
 const nearRailway = (x, margin) => railwayAt(x).sites.find(s => Math.abs(x - s.x) < s.half + margin);
 
+// A bend over a low crest. Keep the same centreline for the graded
+// ground, the tree clearance and the tyre tracks in FOOTPATH.
+export const LANE = { start: 37, end: 95, offset: 24, far: 85 };
+export function laneCentre(site, d) {
+  return site.x + (site.variant ? -1 : 1) * LANE.offset * smooth(LANE.start, LANE.end, d);
+}
+
 let yardOf = null, yardAt = null, yard = null;
 export function woodHeight(noise, x, d) {
   const y = woodSlope(noise, x, d), i = Math.round((x - 15) / YARD);
+  // At 75 m the road crests, then dips out of sight before it ends.
+  // Grade the whole width plus a grid cell, easing the verges into the bank.
+  if (d > WOOD_FROM && d < 96) {
+    const lane = railwayAt(x).lane;
+    if (lane && Math.abs(x - lane.x) < LANE.offset + 22) {
+      const side = Math.abs(x - laneCentre(lane, d));
+      const grade = 2.6 + 5.1 * smooth(38, 75, d) - 1.3 * smooth(75, 85, d);
+      const weight = smooth(36, 45, d) * (1 - smooth(85, 96, d)) * (1 - smooth(10, 22, side));
+      return y + (grade - y) * weight;
+    }
+  }
   // The stream runs down a shallow V in the five-metre ground grid.
   // Both abutments meet level banks at 58 m from the train.
   const mid = Math.floor(x / YARD), dx = Math.abs(x - (mid * YARD + 135));
@@ -326,7 +367,7 @@ function floorHeight(noise, x, d) {
 // a sightline through the trees only where a herd actually grazes.
 function clearing(i) {
   const x = i * YARD + 135;
-  return chance(i, 0xd33)() < 0.46 && wooded(x, 76) > 0.98 && !nearRailway(x, 38);
+  return meadow(i, x) && !nearRailway(x, 38);
 }
 
 // Use the gaps between cottage yards, skipping grazing clearings and
@@ -335,7 +376,7 @@ const fields = new Map();
 export function fieldAt(i) {
   if (fields.has(i)) return fields.get(i);
   const x = i * YARD + 135, r = chance(i, 0x8d2);
-  const field = !clearing(i) && !nearRailway(x, 74) && wooded(x - 16, 82) > 0.88 && wooded(x + 16, 82) > 0.88
+  const field = !clearing(i) && !nearRailway(x, 74) && fieldBank(x)
     ? { x, bridge: r() < 0.47, variant: +(r() < 0.5) } : null;
   if (fields.size >= 8) fields.delete(fields.keys().next().value);
   fields.set(i, field);
@@ -789,6 +830,15 @@ function lanes(noise, sprites, winter) {
         }
         put(name, x, d, y - deep * h, h, shade, shadow, turn, lean, byBrook);
       };
+      // A rocky inside shoulder screens the far bend as the train passes.
+      const lane = railwayAt(x0 + 15).lane;
+      if (lane && lane.x >= x0 && lane.x < x0 + 30) {
+        const way = lane.variant ? -1 : 1;
+        for (const [dx, d, height, kind] of [[12.4, 56, 11, 'near-spruce2'], [15.7, 60, 14, 'near-spruce4'],
+          [18.3, 57, 8, 'near-spruce1'], [14, 54, 2.1, 'nearrock2'], [10.8, 55, 1.2, 'nearrock1']]) {
+          strew(kind, lane.x + way * dx, d, height, height > 3 ? 0.035 : 0.22, 0.86, dx, true);
+        }
+      }
       // Scatter wet stones at the waterline, with small groups of
       // birches further up the banks. Leave the path unobstructed.
       const field = mod(i, 9) === 4 && fieldAt(Math.floor(i / 9));
@@ -1064,7 +1114,14 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
       // Leave the footpath open all the way through the gate, including
       // the brush in front of it. Cull after placement to keep the seed.
-      if (d < 37 && nearRailway(x, 5)) return;
+      if (d < 37) {
+        const site = nearRailway(x, 5);
+        if (site && (site.kind !== 'level' || Math.abs(x - site.x) < 6)) return;
+      }
+      if (d >= 37 && d <= LANE.far) {
+        const lane = railwayAt(x).lane;
+        if (lane && Math.abs(x - laneCentre(lane, d)) < 3.5 + Math.min(2, 0.12 * h)) return;
+      }
       if (d >= 16 && d <= 53 && d !== GATE && inWalk(x, d, h, winter)) return;
       if (d >= 30 && d < 94) {
         const field = fieldAt(Math.floor(x / YARD));
@@ -1187,9 +1244,11 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       const k = 0.70 + (40 - d) * 0.017;
       const tint = [k * 0.92, k * 0.94, k * 0.86], height = winter ? h * 0.62 : h;
       const { site, base } = view;
-      if (site && ((site.kind === 'station' && d < 36) || (site.kind === 'maintenance' && d >= 25 && d < 33))) {
-        strip(base - 60, site.x - site.half, d, y, height, tile, tint, p);
-        strip(site.x + site.half, base + 80, d, y, height, tile, tint, p);
+      if (site && (site.kind === 'level' || (['station', 'siding'].includes(site.kind) && d < 36)
+          || (site.kind === 'maintenance' && d >= 25 && d < 33))) {
+        const gap = site.kind === 'level' ? 3.5 : site.half;
+        strip(base - 60, site.x - gap, d, y, height, tile, tint, p);
+        strip(site.x + gap, base + 80, d, y, height, tile, tint, p);
       } else strip(base - 60, base + 80, d, y, height, tile, tint, p);
     }
   }
@@ -1281,6 +1340,10 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     built = step;
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
+    // The far bend stays in view longer than the barrier, even while a
+    // neighbouring site is buffered. Include ten metres for the rebuild.
+    const lane = railwayAt(view.base + 10).lane;
+    view.lane = lane && Math.abs(lane.x - view.base - 10) < LANE.far * HALF_FOV * 1.1 + LANE.offset + 15 ? lane : null;
     const field = fieldAt(Math.floor((view.base + 10) / YARD));
     view.field = field && (field.bridge || winter) && Math.abs(field.x - view.base - 10) < 104 ? field : null;
     // Pick open patches on the near slope, clear of the cut bank and
@@ -1342,6 +1405,11 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     });
     view.whale = whale;
     if (whale) view.wildlife.push(whale);
+    if (winter && view.site?.kind === 'maintenance') {
+      const flue = hutFlue(view.site.variant);
+      seen.push({ x: view.site.x + flue.x, d: 29 + flue.z, y: 3.85 + flue.y + 1.06,
+        h: 4.1, wide: 4.4, u: 0.86, v: 0, w: 0, th: 0, shade: 0.68, kind: 6, hue: view.site.x % 1 });
+    }
     seen.sort((a, b) => b.d - a.d);
     view.homes = homes.sort((a, b) => a.d - b.d).map((c) => c.home); // `x` here is along the line, not from `base`
     view.shoreLights = view.islands.length > 0 || view.homes.some((h) => !h.own);

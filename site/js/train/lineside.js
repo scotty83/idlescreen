@@ -648,14 +648,22 @@ function windowUnit(mesh, wx, wy, wz, w, h, trimCol, winter, sideAxis = 0) {
   }
 }
 
+// The chimney and its winter plume share a single anchor.
+const HUTS = [0, 1].map(v => {
+  const hx = v ? 2.35 : -2.35, hz = v ? 0.30 : 0.25, hd = v ? 3.60 : 3.50;
+  const eaveY = 2.95, ridgeY = v ? 4.45 : 4.35, roofThick = 0.16;
+  const slope = (ridgeY - eaveY) / (hd * 0.5);
+  const flue = { x: hx + (v ? 1.35 : -1.25), z: hz + 0.65, y: ridgeY - slope * 0.65 + roofThick };
+  return { hx, hz, hd, eaveY, ridgeY, roofThick, slope, flue };
+});
+export const hutFlue = variant => HUTS[variant].flue;
+
 export function maintenance(mesh, winter, variant = 0) {
   const v = variant ? 1 : 0;
 
   // Hut position and palette.
-  const hx = v === 0 ? -2.35 : 2.35;
-  const hz = v === 0 ? 0.25 : 0.30;
+  const { hx, hz, hd, eaveY, ridgeY, roofThick, slope, flue } = HUTS[v];
   const hw = v === 0 ? 4.80 : 4.90;
-  const hd = v === 0 ? 3.50 : 3.60;
 
   const wallCol = v === 0 ? FALU_RED : NSB_OCHRE;
   const trimCol = TRIM_WHITE;
@@ -666,10 +674,7 @@ export function maintenance(mesh, winter, variant = 0) {
   const zFront = hz - hd * 0.5;
   const zBack = hz + hd * 0.5;
   const plinthTop = 0.42;
-  const eaveY = 2.95;
-  const ridgeY = v === 0 ? 4.35 : 4.45;
   const halfD = hd * 0.5;
-  const slope = (ridgeY - eaveY) / halfD;
 
   // Stone foundation plinth sunk deep below the +z slope.
   box(mesh, hx, sinkY(hz, hd + 0.30, 0.70), plinthTop - 0.07, hz, hw + 0.24, hd + 0.24, STONE_PLINTH);
@@ -708,7 +713,6 @@ export function maintenance(mesh, winter, variant = 0) {
   const ovX = 0.42, ovZ = 0.46;
   const rX0 = hx - hw * 0.5 - ovX, rX1 = hx + hw * 0.5 + ovX;
   const eaveOutY = eaveY - slope * ovZ;
-  const roofThick = 0.16;
 
   for (const sz of [-1, 1]) {
     const zEdge = hz + sz * (halfD + ovZ);
@@ -746,9 +750,7 @@ export function maintenance(mesh, winter, variant = 0) {
   if (!winter) box(mesh, hx, ridgeY + roofThick - 0.04, ridgeY + roofThick + 0.10, hz, hw + ovX * 2 + 0.08, 0.24, roofCol);
 
   // Dark-iron stovepipe chimney with rain cap.
-  const chX = hx + (v === 0 ? -1.25 : 1.35);
-  const chZ = hz + 0.65;
-  const chRoofY = ridgeY - slope * Math.abs(chZ - hz) + roofThick;
+  const { x: chX, y: chRoofY, z: chZ } = flue;
   box(mesh, chX, chRoofY - 0.25, chRoofY + 0.86, chZ, 0.24, 0.24, IRON);
   box(mesh, chX, chRoofY + 0.86, chRoofY + 0.96, chZ, 0.42, 0.42, STEEL_DARK);
   if (winter) {

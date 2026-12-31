@@ -33,7 +33,16 @@ Choose **Always dashboard** to turn the screensaver off.
 
 ![The train window screensaver: a wood-panelled cabin with green seats and a table lamp, and a fjord with boats and a village outside](../../../assets/train-window.jpeg)
 
-The train follows gentle bends around headlands and slows as it passes small stations with timber platforms and illuminated shelters. Look for signals, equipment cabinets, wooden snow fences and maintenance huts with stacks of sleepers along the line. With sound on, the wheel rhythm follows the train's speed.
+The train follows gentle bends around headlands and slows as it passes small stations.
+At dusk and at night, light from the platform lamps moves across the table.
+The clock at Vikstrand follows the simulated day with **A day in 20 min** and shows the board's
+local time in the other lighting modes.
+
+Look for timber wagons and freight vans on sidings, and flashing red lights
+above the lowered barriers at road crossings. Signals, equipment cabinets,
+wooden snow fences and maintenance huts with stacks of sleepers line the track.
+In winter, smoke rises from the hut chimneys. With sound on, the wheel rhythm
+follows the train's speed and you can hear the wheels pass over switches.
 
 To see a short recording of the ride on a snowy night, open the [homepage screensaver previews](https://idlescreen.io/#screensaver) and choose **Train window: Norway**.
 

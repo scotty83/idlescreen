@@ -2,8 +2,11 @@ import { expect, it } from 'vitest';
 import { CABINS } from '../site/js/train/cabins.js';
 import { PLATE_ASPECT } from '../site/js/train/atlas.js';
 import { buildNoise } from '../site/js/train/noise.js';
-import { SPEED, travel } from '../site/js/train/ride.js';
-import { ARM, arm, cabinAt, createScenery, fieldAt, HALF_FOV, KEEPS, lift, passage, railwayAt, ROUTES, wooded, woodHeight } from '../site/js/train/scenery.js';
+import { stationHour, DAY_LONG } from '../site/js/train/light.js';
+import { hutFlue } from '../site/js/train/lineside.js';
+import { SPEED, travel, wheelStrike } from '../site/js/train/ride.js';
+import { ARM, CARD_FLOATS, STAND_FLOATS, laneCentre, arm, cabinAt, createScenery, fieldAt, HALF_FOV, KEEPS, lift, passage, railwayAt, ROUTES, wooded, woodHeight } from '../site/js/train/scenery.js';
+import { growTrees } from '../site/js/train/trees.js';
 import { buildRailway, RAIL_FLOATS } from '../site/js/train/railway.js';
 
 it('keeps the station approach continuous and the line clear of conflicting scenery', () => {
@@ -35,10 +38,13 @@ it('keeps the station approach continuous and the line clear of conflicting scen
           expect(deck).toBeLessThan(sill);
         }
       }
+      if (kind === 'level') expect(wooded(x, 56)).toBeGreaterThanOrEqual(0.94);
+      if (kind === 'level' || kind === 'siding') expect(lift(x)).toBeLessThanOrEqual(5);
       if (kind === 'snowFence') expect(wooded(x, 48)).toBeLessThanOrEqual(0.45);
     }
   }
-  expect(seen.size).toBe(8);
+  expect(seen).toEqual(new Set(['station', 'maintenance', 'signal', 'snowFence', 'level', 'siding']
+    .flatMap(kind => [kind + 0, kind + 1])));
   expect(railwayAt(0)).toEqual(first); // same section after eviction
 });
 
@@ -72,6 +78,8 @@ it('packs the railway and bridge meshes into contiguous draw ranges in either se
   for (const winter of [false, true]) {
     const { at, runs } = buildRailway(winter);
     expect(at.every(Number.isFinite)).toBe(true);
+    for (const { count } of runs.siding) expect(count / 3).toBeLessThan(3000);
+    for (const { count } of runs.level) expect(count / 3).toBeLessThan(800);
     let end = 0;
     for (const pair of Object.values(runs)) for (const { first, count } of pair) {
       expect(first).toBe(end);
@@ -121,5 +129,56 @@ it('keeps the same boat crossing decision while the train changes speed', () => 
     const inlet = arm(Math.floor(x / ARM));
     x += SPEED * travel(x, inlet.none ? Infinity : x - inlet.x, x - railwayAt(x).station).rate / 60;
     clock += 1 / 60;
+  }
+});
+
+it('reads the accelerated sun or the local clock at Vikstrand', () => {
+  expect(stationHour('cycle', new Date(0))).toBe(6);
+  expect(stationHour('cycle', new Date(DAY_LONG * 1.75))).toBe(0);
+  for (const mode of ['real', 'night']) {
+    expect(stationHour(mode, new Date(2026, 11, 1, 14, 30))).toBe(14.5);
+  }
+});
+
+it('anchors winter smoke over the maintenance chimney through a buffer rebuild', () => {
+  const scene = createScenery('norway', buildNoise(), true);
+  for (const x of [2274, 2281]) {
+    scene.update(x);
+    const { site, cards, base, cardCount } = scene.view;
+    const flue = hutFlue(site.variant);
+    const at = cards.subarray(0, cardCount * CARD_FLOATS).findIndex((n, i) => i % CARD_FLOATS === 10 && n === 6) - 10;
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(cards[at] + base).toBeCloseTo(site.x + flue.x);
+    expect(cards[at + 1]).toBeCloseTo(3.85 + flue.y + 1.06);
+    expect(cards[at + 2]).toBeCloseTo(29 + flue.z);
+  }
+});
+
+it('keeps both road bends clear of trees and dips over the crest before the surface ends', () => {
+  const noise = buildNoise(), scene = createScenery('norway', noise, true, Object.keys(growTrees(true)));
+  for (const at of [2157, 61805]) {
+    const { lane } = railwayAt(at);
+    for (const dx of [-58, -12, 0, 12, 58]) {
+      scene.update(at + dx);
+      const { base, stands, standCount } = scene.view;
+      expect(scene.view.lane).toEqual(lane);
+      for (let i = 0; i < standCount; i++) {
+        const [x, , d] = stands.subarray(i * STAND_FLOATS, i * STAND_FLOATS + 3);
+        if (d >= 37 && d <= 85) expect(Math.abs(x + base - laneCentre(lane, d))).toBeGreaterThan(3.49);
+      }
+    }
+    const crest = woodHeight(noise, laneCentre(lane, 75), 75);
+    const end = woodHeight(noise, laneCentre(lane, 85), 85);
+    expect(crest).toBeGreaterThan(end + 1);
+  }
+});
+
+it('sounds the switch at the curved end of either siding', () => {
+  for (const at of [8209, 18388]) {
+    const { sites, points } = railwayAt(at);
+    const siding = sites.find(s => s.kind === 'siding');
+    expect(points - siding.x).toBe(siding.variant ? -46 : 46);
+    expect(wheelStrike(points - 0.1, points, points)).toBe(1);
+    expect(wheelStrike(points + 13.9, points + 14, points)).toBe(0.55);
   }
 });

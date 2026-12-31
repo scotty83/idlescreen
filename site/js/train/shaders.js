@@ -7,7 +7,7 @@
 
 import { HALF_SPAN } from './crossings.js';
 import { SIZE as NOISE_SIZE } from './noise.js';
-import { ARM, GRID_PERIOD, BREEZE, GATE, MAX_FLOCK } from './scenery.js';
+import { ARM, GRID_PERIOD, BREEZE, GATE, LANE, MAX_FLOCK } from './scenery.js';
 
 // The ground's season is fixed when the ride starts. Let the driver fold
 // away the other season's shading. Falling snow still varies along the line.
@@ -587,8 +587,18 @@ export const LAND_MIRROR = terrainProgram(true);
 // One walk across the two ground meshes. Distances are in metres from
 // the gate and the bottom step, so the tracks stay put as the train passes.
 const FOOTPATH = `
+uniform vec2 uLane; // road centre and direction of bend
 uniform vec4 uPath; // gate x and distance, step offset and distance
 vec3 footpath(vec3 c, vec2 p, float fine, float broad) {
+  if (uLane.y != 0.0 && p.y < ${LANE.far}.0) {
+    float bend = smoothstep(${LANE.start}.0, ${LANE.end}.0, p.y);
+    float side = abs(p.x - uLane.x - uLane.y * ${LANE.offset}.0 * bend);
+    float rut = 1.0 - smoothstep(0.09, 0.39, abs(side - 0.87 + 0.06 * broad));
+    float edge = 1.0 - smoothstep(1.86, 2.84, side + 0.53 * fine + 0.26 * broad);
+    float grit = textureLod(uNoise, vec2(p.x - uLane.x, p.y) * 0.09, 1.0 + 0.026 * p.y).x;
+    vec3 gravel = mix(vec3(0.39, 0.36, 0.33), vec3(0.71, 0.76, 0.83), uSnow);
+    c = mix(c, gravel * (1.0 + 0.27 * fine + 0.09 * broad + 0.15 * grit - 0.13 * rut), edge);
+  }
   if (uPath.w == 0.0) return c;
   float x = p.x - uPath.x, d = p.y, pixel = fwidth(d);
   if (d > uPath.w + 0.12 || d < uPath.y - 5.0 || abs(x) > 7.0) return c;
@@ -795,12 +805,24 @@ layout(location=0) in vec3 aAt;
 layout(location=1) in vec4 aPaint;
 layout(location=2) in vec2 aLabel;
 uniform vec3 uSite;
+uniform vec3 uRail; // minute and hour angles, level crossing pulse
 out vec3 vLocal;
 out vec4 vPaint;
 out vec2 vLabel;
 void main() {
   vLocal = aAt; vPaint = aPaint; vLabel = aLabel;
-  vec3 p = aAt + uSite;
+  if (aLabel.x == -1.0 && aLabel.y > 0.0) {
+    if (aLabel.y < 2.5) {
+      float angle = aLabel.y == 1.0 ? uRail.x : uRail.y;
+      float c = cos(angle), s = sin(angle);
+      vec2 axle = vec2(0.0, 6.6);
+      vLocal.xy = axle + mat2(c, -s, s, c) * (aAt.xy - axle);
+    } else {
+      // A dim red lens remains visible between flashes.
+      vPaint.rgb *= 0.20 + 0.80 * uRail.z;
+    }
+  }
+  vec3 p = vLocal + uSite;
   gl_Position = place(p.x, p.y, p.z);
 }`,
   frag: `${HEAD}${NOISE}
@@ -1552,7 +1574,7 @@ void main() {
   vM = vec4(aAt.z, y, aMore.y, aCorner.y);
   float x = aAt.x + uShift + (aCorner.x - 0.5) * aMore.x;
   // The longer harbour plume has more room downwind of the chimney.
-  if (aMore.z == 1.0) x -= 0.22 * aCut.x * aMore.x;
+  if (aMore.z == 1.0 || aMore.z == 6.0) x -= 0.22 * aCut.x * aMore.x;
   vCloud = 0.0; vMist = 0.0;
   if (vW.z < 0.5) { // only the painted scenery uses these
     vCloud = oct(9, vec2(x, aAt.z)).x;
@@ -1623,12 +1645,17 @@ void main() {
   if (vW.z > 0.5) { // a thin wisp rising from a winter chimney
     float up = vW.y, phase = 6.2831853 * (vHue - uSmoke) + 5.0 * up;
     float drift = 0.22 * vUv.x - up * ((0.25 + 0.31 * vUv.x) * up + 0.06 * sin(phase * 2.0) + 0.04 * sin(phase * 3.0));
-    float across = (vW.x - 0.5 - drift) / (0.030 + 0.13 * up);
+    // Broaden only the sunlit hut plume against the mottled snowy pines.
+    float dayHut = (1.0 - vM.z) * (1.0 - uLit);
+    float across = (vW.x - 0.5 - drift) / ((0.030 + 0.13 * up) * (1.0 + dayHut));
     float a = exp(-across * across) * (1.0 - smoothstep(0.0, 0.94, up)) * (0.46 + 0.09 * sin(phase * 4.0));
     a *= 1.0 + vUv.x * (0.30 + 0.15 * sin(phase));
     // Silver against moonlit snow, grey against the sunlit bank.
     vec3 smoke = mix(vec3(0.66, 0.72, 0.80), vec3(0.54, 0.55, 0.57), smoothstep(0.35, 1.0, uSun.x));
     smoke = mix(smoke, vec3(0.93, 0.92, 0.89), vUv.x * (1.0 - uLit));
+    // A near chimney has little atmospheric haze to soften it at night.
+    smoke = mix(smoke, vec3(1.0), dayHut) * mix(1.0, vM.z, uLit);
+    a *= 1.0 + (1.0 - vM.z) * 0.62;
     o = vec4(air(smoke, vM.x, vM.y) * a, a);
     return;
   }

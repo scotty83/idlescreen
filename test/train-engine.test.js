@@ -10,7 +10,7 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uTip', 'uSite', 'uPlatform', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
+  const uniforms = ['uTip', 'uSite', 'uRail', 'uLane', 'uPlatform', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
   const gl = { canvas, lost: false, values: {}, nearDraws: [], diveDraws: [], animalDraws: [] };
   const special = {
     shaderSource: vi.fn(),
@@ -259,6 +259,40 @@ describe('a train view', () => {
     expect(uSite[2]).toBe(58);
     expect(uPlatform).toBe(0);
     train.stop();
+  });
+
+  it('keeps the crossing road under the signal and the clock on preview time', async () => {
+    const { railwayAt } = await import('../site/js/train/scenery.js');
+    const crossing = railwayAt(2000).sites.find(s => s.kind === 'level');
+    const lane = await engine.createTrain(host(), { route: 'norway', from: crossing.x, tour: 0 });
+    beat(1000);
+    const { values } = contexts.at(-1);
+    expect(values.uLane).toEqual([values.uSite[0], crossing.variant ? -1 : 1]);
+    expect(values.uRail[2]).toBeGreaterThanOrEqual(0);
+    expect(values.uRail[2]).toBeLessThanOrEqual(1);
+    lane.stop();
+    const station = await engine.createTrain(host(), { route: 'norway', from: railwayAt(12000).station, tour: 18 });
+    beat(2000);
+    expect(contexts.at(-1).values.uRail).toEqual([0, 3 * Math.PI, 0]);
+    expect(contexts.at(-1).values.uLane).toEqual([0, 0]);
+    station.stop();
+    const preview = await engine.createTrain(host(), { route: 'norway', from: railwayAt(12000).station, tour: 15.06 });
+    beat(2500);
+    expect(contexts.at(-1).values.uRail).toEqual([0, 2 * Math.PI, 0]);
+    preview.stop();
+  });
+
+  it('shows fractional hours on the station clock outside the preview', async () => {
+    const { railwayAt } = await import('../site/js/train/scenery.js');
+    vi.setSystemTime(new Date(2026, 11, 1, 14, 30));
+    try {
+      const halfHour = await engine.createTrain(host(), { route: 'norway', from: railwayAt(12000).station, light: 'night' });
+      beat(3000);
+      const [minute, hour] = contexts.at(-1).values.uRail;
+      expect(minute).toBeCloseTo(Math.PI);
+      expect(hour).toBeCloseTo(14.5 * Math.PI / 6);
+      halfHour.stop();
+    } finally { vi.useRealTimers(); }
   });
 
   it('slows at a signed platform and honours the sway setting on bends', async () => {
@@ -1105,13 +1139,14 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(21);
+    expect(v.el.querySelectorAll('.trainwin__cabin--tunnel')).toHaveLength(2);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(22);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();
     const plates = [...v.el.querySelectorAll('.trainwin__cabin')];
     v.stop();
-    expect(plates.map((c) => c.width)).toEqual(Array(21).fill(0));
+    expect(plates.every(c => c.width === 0)).toBe(true);
     v.sit(next); // a swipe that lands after the view has gone
     expect(live()).toBe(0);
   });

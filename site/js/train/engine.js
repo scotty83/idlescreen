@@ -15,9 +15,10 @@ import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, spruceTerrain, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, cloudBank, KEEPS, landHeight } from './scenery.js';
 import { WILD_FLOATS, buildWildlife, flight, headAngle, surfacing } from './wildlife.js';
+import { PLATFORM_LIGHTS } from './stations.js';
 import { RAIL_FLOATS, buildRailway, stationSigns } from './railway.js';
 import { SPEED, FARTHEST, ride, travel } from './ride.js';
-import { moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
+import { stationHour, moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, openContext, trainFalls, beginRun, largePictures, ridePace } from './board.js';
 import { growTrees, TREE_FLOATS, CUT_HEIGHT, RIDGES } from './trees.js';
@@ -519,7 +520,7 @@ function createRenderer(gl, route, art, winter, still) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip, across, down, yaw = 0, lean = 0 }, spill, pane, speed, boatOrigin) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip, across, down, yaw = 0, lean = 0 }, spill, pane, speed, boatOrigin, hour) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const aurora = auroraAt(clock);
@@ -543,11 +544,11 @@ function createRenderer(gl, route, art, winter, still) {
     const cover = shade * (roof?.gallery ? 0.38 : 1);
     // Three fixtures at the same spacing as the tunnel shader. Their
     // overlapping pools change gently, even directly below a light.
-    let tunnelLight = 0;
+    let fixtureLight = 0;
     if (cover && !roof.gallery) {
       const offset = x - roof.x, pitch = roof.length * 0.30;
       const glow = (dx) => 1 / (1 + 0.15 * dx * dx);
-      tunnelLight = cover * (0.18 + 0.10 * (glow(offset + pitch) + glow(offset) + glow(offset - pitch)));
+      fixtureLight = cover * (0.18 + 0.10 * (glow(offset + pitch) + glow(offset) + glow(offset - pitch)));
     }
     const wall = cut ? Math.min(1, Math.max(0, (1.5 * cut.h + 7 - Math.abs(x - cut.x)) / 14)) : 0;
     const enclosure = Math.max(wall * 0.2, shade * (roof?.gallery ? 0.52 : 1));
@@ -610,6 +611,11 @@ function createRenderer(gl, route, art, winter, still) {
       if (u.uArm) { gl.uniform4fv(u.uArm, arms); gl.uniform1f(u.uCell, x - Math.floor(x / ARM) * ARM); }
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
       if (u.uShift) gl.uniform1f(u.uShift, shift);
+      if (u.uLane) {
+        const crossing = scenery.view.lane;
+        if (crossing) gl.uniform2f(u.uLane, crossing.x - x, crossing.variant ? -1 : 1);
+        else gl.uniform2f(u.uLane, 0, 0);
+      }
       if (u.uPath) {
         const yard = scenery.view.homes[0]; // sorted nearest first, at most one on this bank
         if (yard?.path) gl.uniform4f(u.uPath, yard.x - x, yard.path.start, yard.path.dx, yard.path.end);
@@ -902,6 +908,7 @@ function createRenderer(gl, route, art, winter, still) {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, S.SHELTER_PARTS);
     }
     const { site, field } = scenery.view;
+    let lampOffset = 0;
     const bridge = field?.bridge && Math.abs(field.x - x) < 46;
     if (bridge || (site && Math.abs(site.x - x) < site.half + 22)) {
       const kind = bridge ? 'footbridge' : site.kind;
@@ -912,6 +919,18 @@ function createRenderer(gl, route, art, winter, still) {
       else gl.uniform3f(u.uSite, site.x - x, 3.85, 29);
       gl.uniform1f(u.uLit, look.lit);
       gl.uniform1f(u.uPlatform, kind === 'station' ? site.variant + 1 : 0);
+      if (kind === 'station') {
+        gl.uniform3f(u.uRail, (hour % 1) * 2 * Math.PI, hour * Math.PI / 6, 0);
+        if (look.lit && !still) for (const lamp of PLATFORM_LIGHTS[site.variant]) {
+          const dx = site.x - x + lamp;
+          if (Math.abs(dx) >= 1.55) continue;
+          lampOffset = dx / 1.55;
+          fixtureLight = 0.19 * look.lit * (1 - lampOffset ** 2) ** 2;
+          break;
+        }
+      } else if (kind === 'level') {
+        gl.uniform3f(u.uRail, 0, 0, still ? 1 : plain(0.5 + 1.6 * Math.sin(clock * 6.28)));
+      }
       unit(1, tex.signs || tex.walls); gl.uniform1i(u.uSigns, 1);
       gl.bindVertexArray(railway); gl.drawArrays(gl.TRIANGLES, first, count);
     }
@@ -1013,7 +1032,7 @@ function createRenderer(gl, route, art, winter, still) {
     // Let the rumble build while the other train is between the portals.
     const passing = span?.passing ? plain(Math.min(span.centre - span.portals[0] + 60, span.portals[1] - span.centre + 60) / 120) : 0;
     const moon = moonlight(x, above, bank, shift, mood, fall, passed, (1 - 0.55 * veil) * (1 - obscured));
-    return { ...cast(shift, clock, mood, fall, aurora), passing, cover, enclosure, tunnelLight, moon };
+    return { ...cast(shift, clock, mood, fall, aurora), passing, cover, enclosure, fixtureLight, lampOffset, moon };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow
@@ -1285,16 +1304,20 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     for (const b of stage.querySelectorAll(`[data-lamp=${lamp}]`)) b.setAttribute('aria-pressed', String(lit));
   }
 
+  let dial = 0;
   function relight(now) {
     if (tour !== null && light === 'cycle') {
       // Hold each look for a while, then dissolve to the next.
       const leg = 18, t = (toured / leg) % 3, i = Math.floor(t), k = Math.min(1, Math.max(0, (t - i - 0.72) / 0.28));
       const w = [0, 0, 0]; w[i] = 1 - k; w[(i + 1) % 3] = k;
       mood = { day: w[0], gold: w[1], night: w[2] };
+      // The preview holds midday, dusk and midnight in turn.
+      dial = [12, 18, 24][(i + Math.round(k)) % 3];
     } else if (now - moodAsOf > (light === 'real' ? 20000 : -1)) {
       moodAsOf = now;
       const date = new Date();
       mood = moodNow(light, date, loc);
+      dial = stationHour(light, date);
       // Only as the hour comes: a lamp somebody taps stays as they left it until the next.
       if (tour === null && lampsDue(light, date) !== due) { due = !due; turn('wall', due); turn('table', due); }
     } else return;
@@ -1312,27 +1335,28 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     const inlet = arm(Math.floor(x / ARM));
-    const motion = travel(x, inlet.none ? Infinity : x - inlet.x, x - railwayAt(x).station);
+    const { station, points } = railwayAt(x);
+    const motion = travel(x, inlet.none ? Infinity : x - inlet.x, x - station);
     const speed = SPEED * motion.rate;
     x += dt * speed; clock += dt; toured += dt;
     relight(now); size();
     // Finish fades immediately when still. Only cache the full golden hour,
     // never a passing mix of daylight and gold.
     seat.step(still ? Infinity : dt, mood.gold === 1);
-    seat.swing(dt, x, sway);
-    const rock = rides(dt, x, sway);
+    seat.swing(dt, x, sway, points);
+    const rock = rides(dt, x, sway, points);
     // A live sway change partway through a bend should not jump the horizon.
     bend = sway && !still ? Math.min(1, bend + dt) : Math.max(0, bend - dt);
     rock.lean = bend * motion.bank; // a side window looks up or down as the carriage banks
     rock.yaw = bend * motion.yaw;
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon, passing, cover, enclosure, tunnelLight } = paint.draw(x, clock, mood, still ? 0 : speed * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt, speed), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill, pane, speed, boatOrigin);
+    const { look, sides, moon, passing, cover, enclosure, fixtureLight, lampOffset } = paint.draw(x, clock, mood, still ? 0 : speed * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt, speed), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill, pane, speed, boatOrigin, dial);
     const forest = wooded(x, 60);
-    sound?.move(rock.lift, forest, passing, enclosure, motion.rate);
+    sound?.move(rock.lift, forest, passing, enclosure, motion.rate, points);
     pose(rock);
     if (timed) gpu.end();
-    seat.outside(look, sides, moon, forest, cover, tunnelLight);
+    seat.outside(look, sides, moon, forest, cover, fixtureLight, lampOffset);
   }
 
   // Every frame goes through here. A step down makes a new reflection target,

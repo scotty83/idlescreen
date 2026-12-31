@@ -1,7 +1,27 @@
 // A ride starts silent. Only a tap on the speaker opens an audio device
 // and fetches the loop. The settings preview never has a speaker.
 import { MUTED_ICON, SOUND_ICON } from '../icons.js';
-import { SPEED } from './ride.js';
+import { SPEED, wheelStrike } from './ride.js';
+
+// Two axle impacts under the floor. Short, damped resonances with a soft
+// attack, made once per unmute and fed through the same filters as the rails.
+function clacks(context) {
+  const rate = context.sampleRate;
+  const buffer = context.createBuffer(1, Math.ceil(0.5 * rate), rate);
+  const data = buffer.getChannelData(0);
+  for (const [lag, level] of [[0, 1], [0.30, 0.8]]) {
+    let seed = 29;
+    for (let i = 0; i < 0.19 * rate; i++) {
+      const t = i / rate, phase = t * 2 * Math.PI;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const hit = 0.07 * Math.sin(109 * phase) * Math.exp(-31 * t)
+        + 0.05 * Math.sin(247 * phase) * Math.exp(-54 * t)
+        + 0.09 * (seed / 2147483648 - 1) * Math.exp(-92 * t);
+      data[Math.round(lag * rate) + i] = level * hit * (1 - Math.exp(-1200 * t));
+    }
+  }
+  return buffer;
+}
 
 export function trainSound(gear, distance) {
   if (!globalThis.AudioContext) return null;
@@ -39,6 +59,8 @@ export function trainSound(gear, distance) {
       if (!res.ok) throw new Error('Train sound unavailable');
       const buffer = await context.decodeAudioData(await res.arrayBuffer());
       if (current?.context !== context) return;
+      // Prepare outside the render loop, before the first set of points.
+      if (context.createBuffer) current.clacks = clacks(context);
       const source = context.createBufferSource(), level = context.createGain();
       source.buffer = buffer;
       source.loop = true;
@@ -64,6 +86,7 @@ export function trainSound(gear, distance) {
       // Join the loop where the wheels are, including after a mute.
       if (source.playbackRate) source.playbackRate.value = rate;
       source.start(0, (distance() / SPEED) % buffer.duration);
+      current.lastX = distance();
       current.playbackRate = source.playbackRate;
       current.rate = rate;
       current.high = high;
@@ -93,7 +116,7 @@ export function trainSound(gear, distance) {
   gear.before(button);
   return {
     // The same spring that lifts the view gently swells the rolling sound.
-    move(lift, forest, passing, enclosure = 0, speed = 1) {
+    move(lift, forest, passing, enclosure = 0, speed = 1, points) {
       // Keep the latest scene while muted or decoding, ready for the first sample.
       rate = speed;
       // Let the window air recede and give up a little bass to keep level.
@@ -101,6 +124,19 @@ export function trainSound(gear, distance) {
       low = 2.6 * passing - 1.1 * enclosure;
       body = 4.8 * enclosure;
       if (!current?.level) return;
+      const x = distance(), strike = wheelStrike(current.lastX, x, points);
+      current.lastX = x;
+      if (strike && current.clacks) {
+        const { context, treble } = current;
+        const hit = context.createBufferSource(), gain = context.createGain();
+        hit.buffer = current.clacks;
+        hit.playbackRate.value = rate;
+        gain.gain.value = strike;
+        hit.connect(gain);
+        gain.connect(treble);
+        hit.onended = () => gain.disconnect();
+        hit.start();
+      }
       const now = current.context.currentTime;
       if (now < current.next) return;
       current.next = now + 0.08;
