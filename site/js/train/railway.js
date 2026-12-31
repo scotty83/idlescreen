@@ -207,7 +207,7 @@ function siding({ box, beam, face }, winter, variant) {
 export function buildRailway(winter) {
   const data = [], runs = {};
   // Plain paint uses [-1, 0]. The railway shader reserves [-1, 1..3]
-  // for the minute and hour hands at (0, 6.6) and the crossing lenses.
+  // for the minute and hour hands and the crossing lenses.
   function face(points, color, glow = 0, uv) {
     const rgb = [16, 8, 0].map(shift => ((color >> shift) & 255) / 255);
     for (let j = 2; j < points.length; j++) {

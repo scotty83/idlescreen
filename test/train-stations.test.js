@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { station } from '../site/js/train/stations.js';
+import { CLOCK_AXLES, station } from '../site/js/train/stations.js';
 
 const PARTS = { box: 12, beam: 12 };
 
 function build(winter, variant) {
-  const points = [], signs = [], faces = [], glows = [];
+  const points = [], signs = [], faces = [], glows = [], hands = [];
   let triangles = 0;
   const light = (color, glow = 0) => {
     expect(Number.isInteger(color) && color >= 0 && color <= 0xffffff).toBe(true);
@@ -26,7 +26,8 @@ function build(winter, variant) {
       triangles += PARTS.beam;
       points.push(a, b);
     },
-    face(corners, color, glow) {
+    face(corners, color, glow, uv) {
+      if (uv?.[0][0] === -1 && uv[0][1] > 0) hands.push([uv[0][1], corners]);
       light(color, glow);
       triangles += corners.length - 2;
       faces.push(corners);
@@ -34,7 +35,7 @@ function build(winter, variant) {
     },
     sign: (...sign) => { triangles += 2; signs.push(sign); },
   }, winter, variant);
-  return { points, signs, faces, glows, triangles };
+  return { points, signs, faces, glows, hands, triangles };
 }
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -57,7 +58,7 @@ function flaw(corners) {
 describe('Norwegian stations', () => {
   for (const variant of [0, 1]) for (const winter of [false, true]) {
     it(`builds station ${variant} ${winter ? 'under snow' : 'in summer'}`, () => {
-      const { points, signs, faces, glows, triangles } = build(winter, variant);
+      const { points, signs, faces, glows, hands, triangles } = build(winter, variant);
       expect(triangles).toBeLessThan(5000);
       expect(points.flat().every(Number.isFinite)).toBe(true);
       const range = (k) => [Math.min(...points.map((p) => p[k])), Math.max(...points.map((p) => p[k]))];
@@ -67,6 +68,13 @@ describe('Norwegian stations', () => {
       expect(range(2)[1]).toBeLessThanOrEqual(6);
       expect(range(1)[0]).toBeLessThanOrEqual(-1); // footings reach the falling ground
       expect(faces.map((f) => [flaw(f), f]).filter(([bad]) => bad)).toEqual([]);
+      const [cx, cy] = CLOCK_AXLES[variant];
+      expect(hands.map(([tag]) => tag)).toEqual([1, 2]);
+      for (const [, corners] of hands) {
+        expect(corners.every(([x, y]) => Math.hypot(x - cx, y - cy) < 0.32)).toBe(true);
+        expect(corners.some(([, y]) => y < cy)).toBe(true);
+        expect(corners.some(([, y]) => y > cy)).toBe(true);
+      }
       // Slice the long roof (including its snow) at each upper gable.
       // The clock bay must clear it completely. The dormer sills must
       // stand above it even at the back of the trim against the wall.

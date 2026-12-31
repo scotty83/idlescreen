@@ -132,7 +132,7 @@ it('keeps the same boat crossing decision while the train changes speed', () => 
   }
 });
 
-it('reads the accelerated sun or the local clock at Vikstrand', () => {
+it('reads the accelerated sun or the local time at both stations', () => {
   expect(stationHour('cycle', new Date(0))).toBe(6);
   expect(stationHour('cycle', new Date(DAY_LONG * 1.75))).toBe(0);
   for (const mode of ['real', 'night']) {

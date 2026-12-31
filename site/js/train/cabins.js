@@ -243,29 +243,26 @@ export async function loadCabin(id, picture, big, on, winter, stale = () => fals
     ctx.fillStyle = edge; ctx.fillRect(0, 0, 448, 78);
   }
 
-  // Paint the table once in two overlapping sections. Their complementary
-  // fades give the tunnel an even wash. At a platform the projected light
-  // crosses from one side to the other using only compositor opacity.
-  const pools = [0, 1].map(side => {
-    const pool = layer('tunnel', 780, 280);
+  // Light from the tunnel fixtures on the unlit table. Tint a small crop
+  // once, below the glass and behind the moving pieces, then fade it as
+  // each light passes. The day plate can stay hidden even with lamps off.
+  const pool = layer('tunnel', 1200, 280);
+  {
     const { c, ctx } = pool, { width, height } = c;
-    const dx = side * 420, x = (W - 1200) / 2 + dx, y = H - height;
+    const x = (W - width) / 2, y = H - height;
     c.style.cssText = `inset:auto;left:${100 * x / W}%;bottom:0;width:${100 * width / W}%;height:${100 * height / H}%;visibility:hidden;will-change:opacity`;
     ctx.drawImage(art.day, x * scale, y * scale, width * scale, height * scale, 0, 0, width, height);
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = '#ff9a49';
     ctx.fillRect(0, 0, width, height);
     ctx.globalCompositeOperation = 'destination-in';
-    const edge = ctx.createLinearGradient(side ? width : 0, 0, side ? 0 : width, 0);
-    edge.addColorStop(0, 'transparent'); edge.addColorStop(240 / width, '#000');
-    edge.addColorStop(420 / width, '#000'); edge.addColorStop(1, 'transparent');
-    ctx.fillStyle = edge; ctx.fillRect(0, 0, width, height);
-    const fade = ctx.createLinearGradient(0, 0, 0, height);
-    fade.addColorStop(0, 'transparent'); fade.addColorStop(0.2, '#000');
-    fade.addColorStop(0.8, '#000'); fade.addColorStop(1, 'transparent');
-    ctx.fillStyle = fade; ctx.fillRect(0, 0, width, height);
-    return pool;
-  });
+    for (const [dx, dy] of [[width, 0], [0, height]]) {
+      const edge = ctx.createLinearGradient(0, 0, dx, dy);
+      edge.addColorStop(0, 'transparent'); edge.addColorStop(0.2, '#000');
+      edge.addColorStop(0.8, '#000'); edge.addColorStop(1, 'transparent');
+      ctx.fillStyle = edge; ctx.fillRect(0, 0, width, height);
+    }
+  }
 
   function paint(p) {
     if (!p.stale || p.c.style.visibility === 'hidden') return;
@@ -319,15 +316,12 @@ export async function loadCabin(id, picture, big, on, winter, stale = () => fals
   // The loose pieces are one picture each, day and night together, so that what
   // moves is as little as can be. Dusk is slow: they are seldom redrawn.
   let dressed = -1, moonDressed = -1, warmed = -1, fixture = 0;
-  let platform = false;
-  const tableLight = () => fixture * (1 - (platform ? 0.68 : 1) * Math.max(level.wall, level.table));
+  const tableLight = () => fixture * (1 - Math.max(level.wall, level.table));
   function dress(fresh) {
     const moon = ambient * (1 - shelter);
     const warm = tableLight();
     const all = fresh || Math.abs(dusk - dressed) >= 0.01;
-    // The small props can follow the continuous platform sweep in fewer
-    // steps. Always clear the last trace of warmth between lamps.
-    const changed = Math.abs(warm - warmed) >= (platform ? 0.03 : 0.01) || (warm === 0 && warmed !== 0);
+    const changed = Math.abs(warm - warmed) >= 0.01;
     if (!all && !changed && moonDressed === moon) return;
     if (all) dressed = dusk;
     if (all || changed) warmed = warm;
@@ -470,7 +464,7 @@ export async function loadCabin(id, picture, big, on, winter, stale = () => fals
   return {
     // Light reaching the rock through the glass, including mid-fade.
     get spill() { return 0.6 * level.wall + 0.4 * level.table; },
-    id, glass, plates: [...(frost ? [frost] : []), echo.c, ...glints.map((p) => p.c), day.c, night.c, ...[...pools, ...hung, ...pieces, ...beams].map((p) => p.c)],
+    id, glass, plates: [...(frost ? [frost] : []), echo.c, ...glints.map((p) => p.c), day.c, night.c, pool.c, ...[...hung, ...pieces, ...beams].map((p) => p.c)],
     kept: pieces.map((p) => p.full.c), // never on the page, but as large: to be let go with the rest
     steam,
     // Where a finger finds each lamp, as fractions of the plate.
@@ -498,13 +492,10 @@ export async function loadCabin(id, picture, big, on, winter, stale = () => fals
     // What the window throws in, left and right: `look` is day, gold or night,
     // the rest how strongly, 0 to 1, and `moon` the same for each column of
     // moonlight. Shelter ranges from open air (0) to a tunnel (1).
-    outside(look, sides, moon, forest = 0, cover = 0, fixtureLight = 0, lampOffset = 0) {
+    outside(look, sides, moon, forest = 0, cover = 0, tunnelLight = 0) {
       const reflect = cover || shelter;
-      // The table stays still. Only the falloff of each passing lamp moves.
-      const passing = !cover && fixtureLight > 0;
-      const moved = fixture !== fixtureLight || passing !== platform;
-      platform = passing;
-      fixture = fixtureLight;
+      const moved = fixture !== tunnelLight;
+      fixture = tunnelLight;
       if (cover !== shelter) {
         shelter = cover;
         shade(cover === 0 || cover === 1);
@@ -520,12 +511,7 @@ export async function loadCabin(id, picture, big, on, winter, stale = () => fals
         c.style.visibility = v === 0 ? 'hidden' : 'visible'; // main.css has them hidden
       };
       const reflection = (0.55 + 0.60 * forest) * open + 2.2 * cover;
-      const warm = tableLight();
-      // A lamp to the right casts through the window onto the left.
-      const wash = platform ? 0.65 : 1;
-      const sweep = platform ? 0.35 * Math.tanh(3 * lampOffset) : 0;
-      show(pools[0], warm * (wash + sweep));
-      show(pools[1], warm * (wash - sweep));
+      show(pool, tableLight());
       show(echo, dusk * (0.046 * level.table + 0.018 * level.wall) * reflection);
       if (reflect) for (const p of glints) show(p, 0.085 * cover * level[p.lamp]);
       pieces.forEach((p) => {

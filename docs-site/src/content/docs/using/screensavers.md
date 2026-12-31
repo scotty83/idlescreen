@@ -34,9 +34,9 @@ Choose **Always dashboard** to turn the screensaver off.
 ![The train window screensaver: a wood-panelled cabin with green seats and a table lamp, and a fjord with boats and a village outside](../../../assets/train-window.jpeg)
 
 The train follows gentle bends around headlands and slows as it passes small stations.
-At dusk and at night, light from the platform lamps moves across the table.
-The clock at Vikstrand follows the simulated day with **A day in 20 min** and shows the board's
-local time in the other lighting modes.
+At dusk and at night, lamps light the platforms outside the window.
+The clocks at Vikstrand and Bjørkli follow the simulated day with **A day in 20 min**.
+In the other lighting modes, both show the board's local time.
 
 Look for timber wagons and freight vans on sidings, and flashing red lights
 above the lowered barriers at road crossings. Signals, equipment cabinets,

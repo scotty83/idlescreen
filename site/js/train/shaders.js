@@ -805,7 +805,7 @@ layout(location=0) in vec3 aAt;
 layout(location=1) in vec4 aPaint;
 layout(location=2) in vec2 aLabel;
 uniform vec3 uSite;
-uniform vec3 uRail; // minute and hour angles, level crossing pulse
+uniform vec4 uRail; // minute and hour angles, axle xy (at crossings, z is the pulse)
 out vec3 vLocal;
 out vec4 vPaint;
 out vec2 vLabel;
@@ -815,7 +815,7 @@ void main() {
     if (aLabel.y < 2.5) {
       float angle = aLabel.y == 1.0 ? uRail.x : uRail.y;
       float c = cos(angle), s = sin(angle);
-      vec2 axle = vec2(0.0, 6.6);
+      vec2 axle = uRail.zw;
       vLocal.xy = axle + mat2(c, -s, s, c) * (aAt.xy - axle);
     } else {
       // A dim red lens remains visible between flashes.
@@ -886,7 +886,7 @@ void main() {
     float bay = max(x - (clock ? 2.3 : 0.95), gap);
     if (!clock) {
       bay = length(max(vec2(bay, -0.54 - vLocal.z), 0.0));
-      float turret = length(max(vec2(abs(vLocal.x - 2.2) - 0.65, 1.25 - vLocal.z), 0.0));
+      float turret = length(max(vec2(abs(vLocal.x - 2.2) - 0.65, 1.0 - vLocal.z), 0.0));
       if (vLocal.y < 7.15) bay = min(bay, turret); // keep the bell roof in the sun
     }
     float flue = clock ? abs(abs(vLocal.x) - 3.7) : abs(vLocal.x - 6.6);

@@ -15,8 +15,8 @@ import { CABINS, MOON_COLUMNS, loadCabin } from './cabins.js';
 import { buildNoise, mips, sampleNoise, SIZE } from './noise.js';
 import { LAND_FROM, LAND_TO, LAND_GRID, MIRROR_GRID, GRID_PERIOD, gridSpacing, spruceTerrain, landGap, ROUTES, ARM, OCTAVES, HALF_FOV, BROW, MAX_FLOCK, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, WOOD_FLOATS, createScenery, railwayAt, arm, passage, shelterShade, wood, wooded, armsNear, lift, cloudBank, KEEPS, landHeight } from './scenery.js';
 import { WILD_FLOATS, buildWildlife, flight, headAngle, surfacing } from './wildlife.js';
-import { PLATFORM_LIGHTS } from './stations.js';
 import { RAIL_FLOATS, buildRailway, stationSigns } from './railway.js';
+import { CLOCK_AXLES } from './stations.js';
 import { SPEED, FARTHEST, ride, travel } from './ride.js';
 import { stationHour, moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
@@ -544,11 +544,11 @@ function createRenderer(gl, route, art, winter, still) {
     const cover = shade * (roof?.gallery ? 0.38 : 1);
     // Three fixtures at the same spacing as the tunnel shader. Their
     // overlapping pools change gently, even directly below a light.
-    let fixtureLight = 0;
+    let tunnelLight = 0;
     if (cover && !roof.gallery) {
       const offset = x - roof.x, pitch = roof.length * 0.30;
       const glow = (dx) => 1 / (1 + 0.15 * dx * dx);
-      fixtureLight = cover * (0.18 + 0.10 * (glow(offset + pitch) + glow(offset) + glow(offset - pitch)));
+      tunnelLight = cover * (0.18 + 0.10 * (glow(offset + pitch) + glow(offset) + glow(offset - pitch)));
     }
     const wall = cut ? Math.min(1, Math.max(0, (1.5 * cut.h + 7 - Math.abs(x - cut.x)) / 14)) : 0;
     const enclosure = Math.max(wall * 0.2, shade * (roof?.gallery ? 0.52 : 1));
@@ -908,7 +908,6 @@ function createRenderer(gl, route, art, winter, still) {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, S.SHELTER_PARTS);
     }
     const { site, field } = scenery.view;
-    let lampOffset = 0;
     const bridge = field?.bridge && Math.abs(field.x - x) < 46;
     if (bridge || (site && Math.abs(site.x - x) < site.half + 22)) {
       const kind = bridge ? 'footbridge' : site.kind;
@@ -920,16 +919,10 @@ function createRenderer(gl, route, art, winter, still) {
       gl.uniform1f(u.uLit, look.lit);
       gl.uniform1f(u.uPlatform, kind === 'station' ? site.variant + 1 : 0);
       if (kind === 'station') {
-        gl.uniform3f(u.uRail, (hour % 1) * 2 * Math.PI, hour * Math.PI / 6, 0);
-        if (look.lit && !still) for (const lamp of PLATFORM_LIGHTS[site.variant]) {
-          const dx = site.x - x + lamp;
-          if (Math.abs(dx) >= 1.55) continue;
-          lampOffset = dx / 1.55;
-          fixtureLight = 0.19 * look.lit * (1 - lampOffset ** 2) ** 2;
-          break;
-        }
+        const [cx, cy] = CLOCK_AXLES[site.variant];
+        gl.uniform4f(u.uRail, (hour % 1) * 2 * Math.PI, hour * Math.PI / 6, cx, cy);
       } else if (kind === 'level') {
-        gl.uniform3f(u.uRail, 0, 0, still ? 1 : plain(0.5 + 1.6 * Math.sin(clock * 6.28)));
+        gl.uniform4f(u.uRail, 0, 0, still ? 1 : plain(0.5 + 1.6 * Math.sin(clock * 6.28)), 0);
       }
       unit(1, tex.signs || tex.walls); gl.uniform1i(u.uSigns, 1);
       gl.bindVertexArray(railway); gl.drawArrays(gl.TRIANGLES, first, count);
@@ -1032,7 +1025,7 @@ function createRenderer(gl, route, art, winter, still) {
     // Let the rumble build while the other train is between the portals.
     const passing = span?.passing ? plain(Math.min(span.centre - span.portals[0] + 60, span.portals[1] - span.centre + 60) / 120) : 0;
     const moon = moonlight(x, above, bank, shift, mood, fall, passed, (1 - 0.55 * veil) * (1 - obscured));
-    return { ...cast(shift, clock, mood, fall, aurora), passing, cover, enclosure, fixtureLight, lampOffset, moon };
+    return { ...cast(shift, clock, mood, fall, aurora), passing, cover, enclosure, tunnelLight, moon };
   }
 
   // What all this throws into the carriage, left and right: by day the shadow
@@ -1351,12 +1344,12 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     rock.yaw = bend * motion.yaw;
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon, passing, cover, enclosure, fixtureLight, lampOffset } = paint.draw(x, clock, mood, still ? 0 : speed * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt, speed), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill, pane, speed, boatOrigin, dial);
+    const { look, sides, moon, passing, cover, enclosure, tunnelLight } = paint.draw(x, clock, mood, still ? 0 : speed * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt, speed), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill, pane, speed, boatOrigin, dial);
     const forest = wooded(x, 60);
     sound?.move(rock.lift, forest, passing, enclosure, motion.rate, points);
     pose(rock);
     if (timed) gpu.end();
-    seat.outside(look, sides, moon, forest, cover, fixtureLight, lampOffset);
+    seat.outside(look, sides, moon, forest, cover, tunnelLight);
   }
 
   // Every frame goes through here. A step down makes a new reflection target,

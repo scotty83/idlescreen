@@ -16,12 +16,6 @@ const HIGH = 7, LOW = 4.4; // clear of the eye, whatever the cabin or the grade
 const SNOW = 0xe4eaf0, IRON = 0x2c3133, STONE = 0x77766f, OAK = 0x75583f;
 const LAMP = 1, WINDOW = 0.6, POOL = 0.14;
 
-// Keep the warm pools in the carriage aligned with the fixtures outside.
-// The swan necks at Vikstrand reach 78 cm along the line.
-const POSTS = [[-11.3, -18.3, 12.6, 16.9], [-11.9, -17.8, 10.6, 17.6]];
-const CANOPY = [[-4.8, 0, 4.8], [-2.05, 2.2, 6.4]];
-export const PLATFORM_LIGHTS = POSTS.map((row, i) => [...row.map(x => i ? x : x + 0.78), ...CANOPY[i]]);
-
 const PAINTS = [
   // Oxide red under slate, with cream joinery
   { wall: 0x8a3b30, trim: 0xe3dac5, door: 0x38564c, roof: 0x474d51, brick: 0x80523f,
@@ -201,7 +195,7 @@ function kit(mesh, winter, paint) {
         shape([[l, y0], [r, y0], [r, height(r) - 0.03], [l, height(l) - 0.03]], 0.035, tint(color, 0.88));
       }
     }
-    return { flat, shape, board, disc, window, door, goods, lantern, battens, snowOn };
+    return { at, flat, shape, board, disc, window, door, goods, lantern, battens, snowOn };
   }
 
   // A pitched building. Its ridge runs along x, or along z with a gable to
@@ -448,6 +442,22 @@ function kit(mesh, winter, paint) {
   return { block, cap, turned, drift, pool, wall, house, roof, peak, chimney, canopy, platform, bench, lamp, sign, fence, tub, churn, trolley, logs, postbox };
 }
 
+// Shared with the vertex shader so the hands pivot on each dial.
+export const CLOCK_AXLES = [[0, 6.6], [2.2, 6.69]];
+
+function clock(mesh, wall, variant, rim) {
+  const [x, y] = CLOCK_AXLES[variant];
+  const radius = variant ? 0.35 : 0.32;
+  wall.disc(x, y, 0.4, 0.07, rim, 0, 24);
+  wall.disc(x, y, radius, 0.1, 0xd9d3c2, 0.34, 24);
+  // Both hands start at twelve. Positive V tags them for rotation.
+  for (const [hand, length, w] of [[1, radius - 0.06, 0.029], [2, radius - 0.13, 0.04]]) {
+    const z = wall.at - 0.1 - hand * 0.03;
+    mesh.face([[x - w, y - 0.05, z], [x + w, y - 0.05, z], [x + w, y + length, z], [x - w, y + length, z]],
+      IRON, 0, Array(4).fill([-1, hand]));
+  }
+}
+
 // A red station with a broad middle gable, a goods wing and a flagpole.
 function gabled(mesh, k, paint, winter) {
   const { wall: red, trim } = paint;
@@ -482,15 +492,7 @@ function gabled(mesh, k, paint, winter) {
   for (const x of [-0.72, 0.72]) upper.window(x, 4.85, 0.92, 1.1, x < 0 ? 1 : 0);
   for (const x of [-2.2, 2.2]) upper.board(x - 0.1, x + 0.1, 3.6, gable.eave + 0.14, 0.1, trim);
   // A clock between the windows and the timberwork
-  upper.disc(0, 6.6, 0.4, 0.07, trim, 0, 18);
-  upper.disc(0, 6.6, 0.32, 0.1, 0xd9d3c2, 0.34, 18);
-  // Both hands start at twelve. Positive V on plain paint tags the hands
-  // for rotation around the axle in the railway vertex shader.
-  for (const [hand, length, w] of [[1, 0.26, 0.029], [2, 0.19, 0.04]]) {
-    const z = gable.from - 0.10 - hand * 0.03;
-    mesh.face([[-w, 6.55, z], [w, 6.55, z], [w, 6.6 + length, z], [-w, 6.6 + length, z]],
-      IRON, 0, Array(4).fill([-1, hand]));
-  }
+  clock(mesh, upper, 0, trim);
 
   side.goods(8, DECK, 1.7, 2.1, 0x55483d);
   side.window(10, 1.45, 0.85, 1.2, -1);
@@ -510,7 +512,7 @@ function gabled(mesh, k, paint, winter) {
   k.chimney(3.7, 1.9, 7.4, 9.3);
 
   k.canopy({ from: -6.5, to: 6.5, back: -0.8, front: -3.5, high: 3.6, low: 3.2,
-    posts: [-6.1, -3.6, -1.25, 1.25, 3.6, 6.1], lamps: CANOPY[0] });
+    posts: [-6.1, -3.6, -1.25, 1.25, 3.6, 6.1], lamps: [-4.8, 0, 4.8] });
   k.sign(0, 3.86, -3.36, 3.5, 0, 3.3);
 
   k.bench(-3.6, -1.35);
@@ -533,7 +535,10 @@ function gabled(mesh, k, paint, winter) {
   k.logs(-9.4, -7, -0.55, 4);
   k.sign(-14.6, 2.45, -2.1, 3.7, 0, DECK - 0.1);
   k.bench(-9.3, -2.6);
-  for (const x of POSTS[0]) k.lamp(x, -3.4);
+  k.lamp(-11.3, -3.4);
+  k.lamp(-18.3, -3.4);
+  k.lamp(12.6, -3.4);
+  k.lamp(16.9, -3.4);
   k.bench(15, -1.7);
   k.fence(-20.6, -14.4, 0.7);
   k.fence(12, 20.6, 0.7);
@@ -623,8 +628,9 @@ function towered(mesh, k, paint, winter) {
   }
 
   // The turret stands astride the ridge.
-  k.block(1.55, 2.85, 6.2, 7.15, 1.25, 2.55, ochre);
-  k.block(1.45, 2.95, 7.15, 7.29, 1.15, 2.65, trim);
+  // The clock box projects past the snow line on the sloping roof.
+  k.block(1.55, 2.85, 6.2, 7.15, 1, 2.55, ochre);
+  k.block(1.45, 2.95, 7.15, 7.29, 0.92, 2.65, trim);
   for (const x of [1.63, 2.77]) for (const z of [1.33, 2.47]) k.block(x - 0.08, x + 0.08, 7.29, 8.02, z - 0.08, z + 0.08, trim);
   k.turned(2.2, 1.9, [[7.42, 0.27], [7.55, 0.2], [7.78, 0.16], [7.9, 0.06]], 0x8a7447);
   k.block(1.63, 2.77, 7.9, 8.02, 1.85, 1.95, trim);
@@ -632,13 +638,12 @@ function towered(mesh, k, paint, winter) {
   k.turned(2.2, 1.9, [[8.02, 1.12], [8.22, 0.86], [9.15, 0]], paint.roof, { n: 4 });
   if (winter) k.turned(2.2, 1.9, [[8.1, 1.07], [8.36, 0.82], [9.24, 0]], SNOW, { n: 4 });
   k.block(2.15, 2.25, 9, 9.65, 1.85, 1.95, IRON);
-  const face = k.wall(1.25);
-  face.disc(2.2, 6.92, 0.21, 0.04, 0xd9d3c2, 0.34, 14);
+  clock(mesh, k.wall(1), 1, IRON);
   k.chimney(-6.2, 2.4, 8.1, 9.9);
   k.chimney(6.6, 1.9, 6, 7.75);
 
   k.canopy({ from: -3.35, to: 8.1, back: -0.6, front: -3.3, high: 3.55, low: 3.15,
-    posts: [-2.95, -1.1, 1.1, 3.2, 5.3, 7.7], lamps: CANOPY[1], tooth: 0.5 });
+    posts: [-2.95, -1.1, 1.1, 3.2, 5.3, 7.7], lamps: [-2.05, 2.2, 6.4], tooth: 0.5 });
   k.sign(2.2, 3.8, -3.16, 3.5, 1, 3.25);
 
   k.bench(3.2, -1.2, 2.1);
@@ -666,7 +671,7 @@ function towered(mesh, k, paint, winter) {
   k.logs(-11.6, -9.5, -0.5, 4);
   k.sign(-14.7, 2.45, -2.1, 3.7, 1, DECK - 0.1);
   k.bench(-10.6, -2.3);
-  for (const x of POSTS[1]) k.lamp(x, -3.5, true);
+  for (const x of [-11.9, -17.8, 10.6, 17.6]) k.lamp(x, -3.5, true);
   k.fence(-20.6, -9.8, 0.7);
   k.fence(16.9, 20.6, 0.7);
   for (const drift of [[-16.3, -0.5, 1.6, 0.3, 0.44], [-13, -0.45, 1.2, 0.35, 0.34], [17.5, -0.6, 0.95, 0.5, 0.46], [8.9, -0.4, 0.7, 0.6, 0.4]]) k.drift(...drift);

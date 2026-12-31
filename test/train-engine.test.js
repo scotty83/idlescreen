@@ -261,6 +261,22 @@ describe('a train view', () => {
     train.stop();
   });
 
+  it.each([6000, 12000])('keeps platform lights outside the unlit cabin at section %i', async (section) => {
+    const { railwayAt } = await import('../site/js/train/scenery.js');
+    const { station } = railwayAt(section);
+    const view = await engine.createTrain(host(), { route: 'norway', from: station - 23, tour: 36, touch: true });
+    beat(1000);
+    for (const lamp of ['wall', 'table']) view.tap(view.el.querySelector(`[data-lamp=${lamp}]`));
+    const pools = view.el.querySelectorAll('.trainwin__cabin--tunnel');
+    expect(pools.length).toBeGreaterThan(0);
+    for (let i = 1; i <= 145; i++) {
+      beat(1000 + i * 50);
+      for (const pool of pools) expect(Number(pool.style.opacity)).toBe(0);
+    }
+    expect(view.stats().x).toBeGreaterThan(station + 20);
+    view.stop();
+  });
+
   it('keeps the crossing road under the signal and the clock on preview time', async () => {
     const { railwayAt } = await import('../site/js/train/scenery.js');
     const crossing = railwayAt(2000).sites.find(s => s.kind === 'level');
@@ -273,25 +289,28 @@ describe('a train view', () => {
     lane.stop();
     const station = await engine.createTrain(host(), { route: 'norway', from: railwayAt(12000).station, tour: 18 });
     beat(2000);
-    expect(contexts.at(-1).values.uRail).toEqual([0, 3 * Math.PI, 0]);
+    expect(contexts.at(-1).values.uRail).toEqual([0, 3 * Math.PI, 0, 6.6]);
     expect(contexts.at(-1).values.uLane).toEqual([0, 0]);
     station.stop();
     const preview = await engine.createTrain(host(), { route: 'norway', from: railwayAt(12000).station, tour: 15.06 });
     beat(2500);
-    expect(contexts.at(-1).values.uRail).toEqual([0, 2 * Math.PI, 0]);
+    expect(contexts.at(-1).values.uRail).toEqual([0, 2 * Math.PI, 0, 6.6]);
     preview.stop();
   });
 
-  it('shows fractional hours on the station clock outside the preview', async () => {
+  it('shows fractional hours on both station clocks outside the preview', async () => {
     const { railwayAt } = await import('../site/js/train/scenery.js');
     vi.setSystemTime(new Date(2026, 11, 1, 14, 30));
     try {
-      const halfHour = await engine.createTrain(host(), { route: 'norway', from: railwayAt(12000).station, light: 'night' });
-      beat(3000);
-      const [minute, hour] = contexts.at(-1).values.uRail;
-      expect(minute).toBeCloseTo(Math.PI);
-      expect(hour).toBeCloseTo(14.5 * Math.PI / 6);
-      halfHour.stop();
+      for (const [section, x, y] of [[12000, 0, 6.6], [6000, 2.2, 6.69]]) {
+        const halfHour = await engine.createTrain(host(), { route: 'norway', from: railwayAt(section).station, light: 'night' });
+        beat(3000);
+        const [minute, hour, cx, cy] = contexts.at(-1).values.uRail;
+        expect(minute).toBeCloseTo(Math.PI);
+        expect(hour).toBeCloseTo(14.5 * Math.PI / 6);
+        expect([cx, cy]).toEqual([x, y]);
+        halfHour.stop();
+      }
     } finally { vi.useRealTimers(); }
   });
 
@@ -1139,8 +1158,8 @@ describe('the cabin', () => {
     v.sit(next);
     expect(v.cabin).toBe('heritage');
     expect(lamps(v).map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false']);
-    expect(v.el.querySelectorAll('.trainwin__cabin--tunnel')).toHaveLength(2);
-    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(22);
+    expect(v.el.querySelectorAll('.trainwin__cabin--tunnel')).toHaveLength(1);
+    expect(v.el.querySelectorAll('.trainwin__cabin')).toHaveLength(21);
     expect(last(true).map((d) => d.name)).toEqual(['heritage-night', 'heritage-lit-wall']);
     HTMLImageElement.prototype.decode = async () => { throw new Error('gone'); };
     expect(await v.fetchCabin('dining')).toBeNull();

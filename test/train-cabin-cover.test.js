@@ -178,25 +178,3 @@ it('keeps moonlight out of the drink under cover, even with the optional glass m
   outside(seat, 0, 'night');
   expect(moon().at(-1).alpha).toBe(1);
 });
-
-it('sweeps the projected light across the table and restores an even wash in tunnels', async () => {
-  const on = { wall: false, table: false };
-  const seat = await loadCabin('dining', picture, false, on, true);
-  const [left, right] = layers(seat, 'tunnel');
-  const lamp = (offset, cover = 0) => seat.outside('night', [0, 0], Array(MOON_COLUMNS).fill(0), 1, cover, 0.15, offset);
-  drawn.length = 0;
-  lamp(0.5);
-  expect(opacity(left)).toBeGreaterThan(opacity(right));
-  lamp(-0.5);
-  expect(opacity(left)).toBeLessThan(opacity(right));
-  lamp(0, 1);
-  expect([opacity(left), opacity(right)]).toEqual([0.15, 0.15]);
-  on.wall = true;
-  seat.step(Infinity);
-  lamp(0.5);
-  expect(opacity(left)).toBeGreaterThan(0);
-  expect(opacity(left)).toBeLessThan(0.05);
-  outside(seat, 0, 'night');
-  expect([opacity(left), opacity(right)]).toEqual([0, 0]);
-  expect(drawn.some(({ canvas }) => canvas === left || canvas === right)).toBe(false);
-});
