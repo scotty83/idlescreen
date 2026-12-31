@@ -41,6 +41,16 @@ export function moodNow(light, date, loc) {
   return moodAt(3 + 25 * Math.sin(date.getTime() / DAY_LONG * 2 * Math.PI));
 }
 
+// Separate dawn from dusk even if the board is in another time zone.
+// Fade the effect near a polar sunrise where the sun barely climbs.
+export function morningLight(light, date, loc) {
+  if (light === 'night') return 0;
+  if (light !== 'real') return ease(0, 0.5, Math.cos(date.getTime() / DAY_LONG * 2 * Math.PI));
+  const lat = loc?.lat ?? 40.75, lon = loc?.lon ?? -73.99;
+  const height = ms => sunAltitude(new Date(date.getTime() + ms), lat, lon);
+  return ease(0, 1, height(300000) - height(-300000));
+}
+
 // The dial follows the same twenty-minute day as the sun. Fixed night
 // still tells board time, as does a ride following the local sun.
 export function stationHour(light, date) {

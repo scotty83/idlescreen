@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
 import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO, HALF_FOV } from '../site/js/train/scenery.js';
-import { isWinter, snowLies, sunAltitude, moodAt, moodNow, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
+import { isWinter, snowLies, sunAltitude, moodAt, moodNow, morningLight, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, RIDGES, TREE_FLOATS } from '../site/js/train/trees.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -131,6 +131,30 @@ describe('the scenery', () => {
       expect(path.at(-1)[1]).toBeLessThan(0.5);
     }
     expect(found).toBeGreaterThan(20);
+  });
+
+  it('keeps winter mist over open water as the scenery origin changes', () => {
+    function wisps(s, at) {
+      s.update(at);
+      const { cards, cardCount, base } = s.view;
+      const result = [];
+      for (let i = 0; i < cardCount * CARD_FLOATS; i += CARD_FLOATS) {
+        if (cards[i + 10] !== -1) continue;
+        const x = base + cards[i], d = cards[i + 2];
+        expect(cards[i + 1]).toBe(0);
+        expect(d).toBeGreaterThan(500);
+        for (const t of [-0.45, 0, 0.45]) {
+          expect(landHeight(noise, x + t * cards[i + 8], d)).toBeLessThan(0);
+        }
+        result.push([x.toFixed(3), ...cards.slice(i + 1, i + CARD_FLOATS)]);
+      }
+      return result;
+    }
+    const winter = createScenery('norway', noise, true);
+    const initial = wisps(winter, 158659);
+    expect(initial.length).toBeGreaterThan(0);
+    expect(wisps(winter, 158661)).toEqual(initial);
+    expect(wisps(createScenery('norway', noise, false), 158659)).toEqual([]);
   });
 
   it('adds a fan of spray at water level only in summer', () => {
@@ -2160,6 +2184,16 @@ describe('the light setting', () => {
     for (const v of Object.values(share)) expect(v).toBeGreaterThan(0.15);
     expect(moodNow('cycle', new Date(1.8e12), ny)).toEqual(moodNow('cycle', new Date(1.8e12 + DAY_LONG), ny));
   });
+  it('distinguishes a rising sun from a setting sun in both time modes', () => {
+    expect(morningLight('cycle', new Date(0))).toBe(1);
+    expect(morningLight('cycle', new Date(DAY_LONG / 2))).toBe(0);
+    expect(morningLight('cycle', new Date(DAY_LONG))).toBe(1);
+    const dawn = new Date('2026-12-21T12:20:00Z');
+    expect(morningLight('real', dawn, ny)).toBeGreaterThan(0.95);
+    expect(morningLight('real', new Date('2026-12-21T21:30:00Z'), ny)).toBe(0);
+    expect(morningLight('night', dawn, ny)).toBe(0);
+  });
+
   it('can follow the sun outside, or stay at night', () => {
     const noon = new Date('2026-06-21T17:00:00Z'), late = new Date('2026-06-21T05:00:00Z');
     expect(moodNow('real', noon, ny).day).toBe(1);

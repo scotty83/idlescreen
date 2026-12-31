@@ -10,8 +10,8 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uTip', 'uSite', 'uRail', 'uLane', 'uPlatform', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
-  const gl = { canvas, lost: false, values: {}, nearDraws: [], diveDraws: [], animalDraws: [] };
+  const uniforms = ['uTip', 'uSite', 'uRail', 'uLane', 'uPlatform', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uVapour', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
+  const gl = { canvas, lost: false, values: {}, vapour: [], nearDraws: [], diveDraws: [], animalDraws: [] };
   const special = {
     shaderSource: vi.fn(),
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
@@ -19,7 +19,10 @@ function fakeGl(canvas) {
     getActiveUniform: (p, i) => ({ name: uniforms[i] }), getUniformLocation: (p, name) => name,
     uniform1i: (name, v) => { if (name) gl.values[name] = v; },
     uniform1f: (name, v) => { if (name) gl.values[name] = v; },
-    uniform2f: (name, ...v) => { if (name) gl.values[name] = v; },
+    uniform2f: (name, ...v) => {
+      if (name) gl.values[name] = v;
+      if (name === 'uVapour') gl.vapour.push([gl.values.uMirror, ...v]);
+    },
     uniform2fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform3f: (name, ...v) => { if (name) gl.values[name] = v; },
     uniform4fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
@@ -436,6 +439,47 @@ describe('a train view', () => {
     expect(await shower(10700, 0, true)).toEqual([0, 0]);
     expect(await shower(36660)).toEqual([0, 0]);
     expect(await shower(714)).toEqual([0, 0]);
+  });
+
+  it('moves the winter cascade through the ice and lifts mist only at dawn', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { DAY_LONG } = await import('../site/js/train/light.js');
+    vi.setSystemTime(0);
+    let view;
+    try {
+      view = await engine.createTrain(host(), { route: 'norway', from: 158667, winter: true });
+      let t = performance.now();
+      const { values } = contexts.at(-1);
+      beat(t += 50);
+      const [dawn, phase] = values.uVapour, flow = values.uFlow;
+      expect(dawn).toBeCloseTo(1);
+      expect(contexts.at(-1).vapour.slice(-2)).toEqual([[1, dawn, phase], [0, dawn, phase]]);
+      beat(t += 50);
+      expect(values.uVapour[1]).toBeGreaterThan(phase);
+      expect((flow - values.uFlow + 1) % 1).toBeCloseTo(0.05 / 52, 6);
+      vi.setSystemTime(DAY_LONG / 20); // an hour and twelve minutes into the morning
+      beat(t += 50);
+      expect(values.uVapour[0]).toBeGreaterThan(0);
+      expect(values.uVapour[0]).toBeLessThan(dawn);
+      for (const time of [DAY_LONG / 4, DAY_LONG / 2, 3 * DAY_LONG / 4]) {
+        vi.setSystemTime(time);
+        beat(t += 50);
+        expect(values.uVapour[0]).toBe(0);
+      }
+      view.stop();
+      vi.setSystemTime(0);
+      view = await engine.createTrain(host(), { route: 'norway', from: 10700, winter: true });
+      const storm = contexts.at(-1).values;
+      expect(storm.uPane[2]).toBe(1);
+      expect(storm.uVapour[0]).toBe(0);
+      view.stop();
+      view = await engine.createTrain(host(), { route: 'norway', from: 158667, winter: true, tour: 18 });
+      expect(contexts.at(-1).values.uVapour[0]).toBe(0); // the tour's golden hour is dusk
+    } finally {
+      view?.stop();
+      vi.useRealTimers();
+    }
   });
 
   it('drifts gusts over the water and keeps meltwater on the glass only in snowfall', async () => {

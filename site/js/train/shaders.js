@@ -1563,6 +1563,7 @@ export const CARDS = {
   vert: `${HEAD}${NOISE}${MIST}${PLACE}
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 aAt; layout(location=2) in vec4 aCut; layout(location=3) in vec4 aMore;
+uniform vec2 uVapour; // winter sunrise strength and drift
 uniform float uShift, uRaise; // uRaise: our own side, against the far one
 out vec2 vUv; out vec4 vM; out vec3 vW; flat out float vHue; out float vCloud, vMist;
 void main() {
@@ -1576,7 +1577,13 @@ void main() {
   // The longer harbour plume has more room downwind of the chimney.
   if (aMore.z == 1.0 || aMore.z == 6.0) x -= 0.22 * aCut.x * aMore.x;
   vCloud = 0.0; vMist = 0.0;
-  if (vW.z < 0.5) { // only the painted scenery uses these
+  if (uSnow > 0.5 && aMore.z < 0.0) {
+    // UV runs down the card. A whole turn in both axes carries the
+    // vapour up and to the left without a seam when the clock wraps.
+    if (uVapour.x <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    vUv += uVapour.y;
+    vM.z *= uVapour.x * (1.0 - 0.36 * uMirror);
+  } else if (vW.z < 0.5) { // only the painted scenery uses these
     vCloud = oct(9, vec2(x, aAt.z)).x;
     vMist = scarf(x, aAt.z, y, oct(3, vec2(x, aAt.z)).x);
   }
@@ -1596,6 +1603,20 @@ flat in float vHue; in float vCloud, vMist;
 uniform sampler2D uArt, uGlow, uNoise; uniform float uLit, uSmoke;
 void main() {
   if (vM.y < 0.0 && uMirror > 0.5) discard;
+  if (uSnow > 0.5 && vW.z < 0.0) {
+    // A thin layer on the water, breaking up into wisps as it rises.
+    float up = vW.y;
+    vec2 p = vUv + vec2(0.018 * up, 0.0);
+    float fold = texture(uNoise, p).x;
+    float curl = texture(uNoise, p * 3.0 + 0.026 * fold).x;
+    float veil = 1.0 - smoothstep(0.0, 1.0, up - 0.56 * fold - 0.24 * curl);
+    float a = vM.z * veil * clamp(0.55 + fold + 0.45 * curl, 0.0, 1.0)
+            * (1.0 - smoothstep(0.0, 1.0, abs(2.0 * vW.x - 1.0)))
+            * smoothstep(0.0, 0.22, up) * (1.0 - smoothstep(0.65, 1.0, up));
+    vec3 vapour = mix(uHaze, uAmb + 0.48 * uSun, 0.63);
+    o = vec4(vapour * a, a);
+    return;
+  }
   if (vW.z > 4.5) { // powder tumbling off a spruce or skimming a drift
     vec2 q = (vW.xy - 0.5) * 2.0;
     vec2 p = vUv * 0.091 - vec2(0.0, vHue * 0.047);
@@ -1681,6 +1702,9 @@ uniform float uShift, uPx;
 out vec4 vM; out vec2 vAir; out vec3 vWeather;
 void main() {
   float d = aAt.z, wide = max(aMore.z, d * uPx * 0.8), a = aMore.x;
+  // Use the widened banks in the opacity correction too, to keep the
+  // ice translucent against the rock even at full resolution.
+  if (uSnow > 0.5) wide *= 2.12;
   vM = vec4(aAt.w, aMore.y, wide, aMore.w * min(1.0, 0.35 + 0.65 * aMore.z / wide) * (1.0 - 0.6 * uMirror));
   vAir = vec2(d, aAt.y);
   vec2 at = vec2(aAt.x + uShift, aAt.y) + vec2(cos(a), sin(a)) * aAt.w * wide;
@@ -1715,9 +1739,34 @@ void main() {
   // Held to the rock, so it stays put as the water runs: where a ledge breaks
   // the fall, and where the rock parts it.
   float rock = texture(uNoise, vec2(vM.y / 2600.0, 0.31)).x, part = smoothstep(0.10, 0.35, texture(uNoise, vec2(vM.y / 4300.0, 0.77)).x);
-  float a = (1.0 - smoothstep(0.35, 1.0, abs(vM.x) + 0.45 * strand)) * vM.w * (0.72 + 1.1 * clamp(rock, -0.45, 0.25));
-  a *= 1.0 - 0.8 * part * (1.0 - smoothstep(0.08, 0.38, abs(vM.x + 0.6 * rock)));
-  vec3 c = mix(vec3(0.90, 0.95, 0.98), vec3(0.62, 0.78, 0.90), uSnow) * (0.95 + 0.35 * strand) * (uAmb + uSun * 0.42);
+  float a;
+  vec3 c = vec3(0.90, 0.95, 0.98) * (0.95 + 0.35 * strand) * (uAmb + uSun * 0.42);
+  if (uSnow > 0.5) {
+    // Ice builds out over the ledges. Long blue flutes stay fixed to
+    // the rock while a narrow stream still runs through the middle.
+    // Each stream starts at its own offset along the rock. Let that
+    // break up matching shelves on neighbouring falls at the same height.
+    float height = vAir.y - 0.18 * vM.y;
+    float flute = texture(uNoise, vec2(across / 132.0, height / 1880.0)).x;
+    // Use vertical metres here: a single step over a precipice can
+    // drop much farther than its length on the map. Taper the trailing
+    // ice into teeth of uneven length below each shelf.
+    float shelf = texture(uNoise, vec2(vM.x * 0.028, (height - 13.0 * flute) / 1090.0)).x;
+    float crack = texture(uNoise, vec2(vM.x * 0.045, height / 455.0)).x;
+    float edge = abs(vM.x + 0.32 * rock + 0.18 * shelf);
+    float lip = 0.56 + 0.79 * shelf + 0.33 * flute + 0.22 * crack;
+    float ice = (1.0 - smoothstep(lip - 0.18, lip + 0.22, edge))
+              * (1.0 - smoothstep(0.73, 1.0, abs(vM.x)));
+    float core = (1.0 - smoothstep(0.04, 0.28, edge + 0.18 * strand))
+               * smoothstep(-0.27, 0.26, rock - 0.26 * part + 0.55 * crack);
+    float frost = smoothstep(-0.32, 0.41, flute + 0.53 * shelf + 0.29 * crack + 0.14 * vM.x);
+    vec3 frozen = mix(vec3(0.44, 0.62, 0.74), vec3(0.92, 0.97, 1.0), frost) * (uAmb + 0.36 * uSun);
+    c = mix(frozen, c, core);
+    a = vM.w * max(ice * clamp(0.77 + 0.46 * rock + 0.52 * crack, 0.23, 1.0), core);
+  } else {
+    a = (1.0 - smoothstep(0.35, 1.0, abs(vM.x) + 0.45 * strand)) * vM.w * (0.72 + 1.1 * clamp(rock, -0.45, 0.25));
+    a *= 1.0 - 0.8 * part * (1.0 - smoothstep(0.08, 0.38, abs(vM.x + 0.6 * rock)));
+  }
   o = vec4(skyLight(air(c, vAir.x, vAir.y), vWeather) * a, a);
 }`,
 };

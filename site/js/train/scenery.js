@@ -1068,7 +1068,7 @@ for (let r = 0; r + 1 < WOOD_ROWS.length; r++) for (let c = 0; c < WOOD_COLS; c+
 
 // Shared by the tree shader and snow released at the peak of a gust.
 export const BREEZE = { along: 144, across: 240, period: 36 };
-export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up on our own side, 10 branch snow, 11 spindrift), hue
+export const CARD_FLOATS = 12; // x, y, d, height | u, v, w, h | width, shade, kind (-1 water mist, 0 picture, 1 chimney smoke, 2 ground shadow, 3 gull, 4 wake; 5 and up on our own side, 10 branch snow, 11 spindrift), hue
 export const STAND_FLOATS = 8; // x, y, d, height | cos and sin of its turn, shade, hue
 // How wide a model is for its height, where that is not as a tree.
 const GIRTH = { nearcut1: 3.6, nearcut2: 3.6, nearcut3: 3.6, nearmarker: 0.4, nearsheep: 1.45, nearwall: 5, nearfence: 5, nearpost: 0.1, nearmailbox: 0.35, nearbike: 1.9, nearrock1: 1.9, nearrock2: 2.5, nearrock3: 1.7, nearstone1: 1.9, nearstone2: 1.8, nearstump: 1.4, nearfern: 2, nearsnag: 0.3, nearshrub: 0.8, nearbrush: 0.8 };
@@ -1226,6 +1226,19 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, isle: !!ISLES[name], turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }
     lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), put, i);
+    // Low plumes over the open channel, behind the harbours. Cache them
+    // with the islands so they drift in place across scenery rebuilds.
+    if (winter && lane.harbour) {
+      const inlet = arm(i), r = chance(i, 0x5ea5);
+      if (!inlet.none) for (let j = 0; j < 5; j++) {
+        const d = 540 + 142 * j + 96 * r();
+        const x = armMiddle(inlet, d) + (r() - 0.5) * 1.35 * inlet.wide;
+        const wide = Math.min(120 + 150 * r(), 1.1 * inlet.wide);
+        if ([-0.45, 0, 0.45].some(t => landHeight(noise, x + t * wide, d) > -1)) continue;
+        list.push({ x, d, y: 0, h: 13 + 16 * r(), wide, u: r(), v: r(), w: wide / 1050, th: 0.065,
+          shade: 0.36 + 0.26 * r(), kind: -1, hue: 0 });
+      }
+    }
     cells[k].set(i, list);
     return list;
   }
@@ -1296,12 +1309,14 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       const path = stream(noise, (i + r()) * REACH, r), body = 1.3 + r() * 2.2;
       if (!path) continue;
       const step = path.map(() => 0.65 + 0.7 * r()); // over ledges it spreads, in clefts it closes up
+      // Start each winter stream at a different point in the ice texture.
+      const offset = winter ? r() * 2100 : 0;
       const corners = path.map(([x, y, d], k) => {
         const a = path[Math.max(0, k - 1)], b = path[Math.min(path.length - 1, k + 1)], q = k / (path.length - 1);
         const across = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2;
         // It jogs from ledge to ledge rather than sliding.
         const jog = (step[(k >> 1) + 1] ?? 1) - 1, off = jog * 16 * Math.min(1, q * 5, (1 - q) * 5);
-        return [x + Math.cos(across) * off, y + Math.sin(across) * off * 0.3, d, across, k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.90 ? 14 * (q - 0.90) : 0)) * (1 + d / 2600),
+        return [x + Math.cos(across) * off, y + Math.sin(across) * off * 0.3, d, across, offset + k * 12, body * (step[k >> 1] + step[(k >> 1) + (k & 1)]) / 2 * (0.55 + 0.85 * q + (q > 0.90 ? 14 * (q - 0.90) : 0)) * (1 + d / 2600),
           Math.min(1, q * 8) * (0.30 + 0.70 * smooth(0.55, 1.25, (a[1] - b[1]) / Math.hypot(a[0] - b[0], a[2] - b[2]))) * (q > 0.90 ? 1 - 6 * (q - 0.90) : 1)];
       });
       // One soft fan at the foot of the stream. Intersect the last

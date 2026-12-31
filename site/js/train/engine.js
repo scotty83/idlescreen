@@ -18,7 +18,7 @@ import { WILD_FLOATS, buildWildlife, flight, headAngle, surfacing } from './wild
 import { RAIL_FLOATS, buildRailway, stationSigns } from './railway.js';
 import { CLOCK_AXLES } from './stations.js';
 import { SPEED, FARTHEST, ride, travel } from './ride.js';
-import { stationHour, moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
+import { stationHour, morningLight, moodNow, moodName, lampsDue, snowLies, lookFor, auroraAt } from './light.js';
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, openContext, trainFalls, beginRun, largePictures, ridePace } from './board.js';
 import { growTrees, TREE_FLOATS, CUT_HEIGHT, RIDGES } from './trees.js';
@@ -520,7 +520,7 @@ function createRenderer(gl, route, art, winter, still) {
   // `moved` is how far the train goes while the shutter is open, in metres. It
   // follows the last frame's real length, so a refresh the screen skips is
   // bridged by a longer smear.
-  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip, across, down, yaw = 0, lean = 0 }, spill, pane, speed, boatOrigin, hour) {
+  function draw(x, clock, mood, moved = 0, passed = 0, fall = winter ? snowing(x) : 0, { lift: rise, tip, across, down, yaw = 0, lean = 0 }, spill, pane, speed, boatOrigin, hour, morning) {
     const look = lookFor(route, mood);
     look.thick *= 1 + 2.6 * fall;
     const aurora = auroraAt(clock);
@@ -641,7 +641,7 @@ function createRenderer(gl, route, art, winter, still) {
     const fallsBehind = span?.passing && scenery.view.fallCorners && scenery.view.nearestFall > span.d + 30;
     const waterfalls = (mirror) => {
       const u = use(prog.falls, mirror);
-      gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width)); gl.uniform1f(u.uFlow, winter ? 0 : frac(-clock / 34));
+      gl.uniform1f(u.uPx, 2 * HALF_FOV / (mirror ? seen.w : width)); gl.uniform1f(u.uFlow, frac(-clock / (winter ? 52 : 34)));
       gl.bindVertexArray(falls.vao); gl.drawArrays(gl.TRIANGLES, 0, scenery.view.fallCorners);
     };
     const backdrop = (mirror) => {
@@ -860,6 +860,7 @@ function createRenderer(gl, route, art, winter, still) {
       const u = use(prog.cards, mirror);
       unit(1, tex.atlas); unit(2, tex.glow);
       gl.uniform1i(u.uArt, 1); gl.uniform1i(u.uGlow, 2); gl.uniform1f(u.uLit, look.lit); gl.uniform1f(u.uSmoke, frac(clock / 16)); gl.uniform1f(u.uRaise, above - bank);
+      if (winter) gl.uniform2f(u.uVapour, morning * mood.gold * (1 - fall), frac(clock / 240));
       drawRun(cards, scenery.view.cardCount);
       gl.uniform1f(u.uShift, 0); // these are placed from the train itself
       drawRun(movers, scenery.view.moverCount);
@@ -1297,7 +1298,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     for (const b of stage.querySelectorAll(`[data-lamp=${lamp}]`)) b.setAttribute('aria-pressed', String(lit));
   }
 
-  let dial = 0;
+  let dial = 0, morning = 0;
   function relight(now) {
     if (tour !== null && light === 'cycle') {
       // Hold each look for a while, then dissolve to the next.
@@ -1306,11 +1307,13 @@ export async function createTrain(host, { route, before = null, gear = null, loc
       mood = { day: w[0], gold: w[1], night: w[2] };
       // The preview holds midday, dusk and midnight in turn.
       dial = [12, 18, 24][(i + Math.round(k)) % 3];
+      morning = 0;
     } else if (now - moodAsOf > (light === 'real' ? 20000 : -1)) {
       moodAsOf = now;
       const date = new Date();
       mood = moodNow(light, date, loc);
       dial = stationHour(light, date);
+      if (winter) morning = morningLight(light, date, loc);
       // Only as the hour comes: a lamp somebody taps stays as they left it until the next.
       if (tour === null && lampsDue(light, date) !== due) { due = !due; turn('wall', due); turn('table', due); }
     } else return;
@@ -1344,7 +1347,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
     rock.yaw = bend * motion.yaw;
     const timed = gpu.begin();
     // The preview has no time to wait for a shower: snow by day, a little under the northern lights.
-    const { look, sides, moon, passing, cover, enclosure, tunnelLight } = paint.draw(x, clock, mood, still ? 0 : speed * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt, speed), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill, pane, speed, boatOrigin, dial);
+    const { look, sides, moon, passing, cover, enclosure, tunnelLight } = paint.draw(x, clock, mood, still ? 0 : speed * shutter(dt) * Math.min(dt, 0.04), still ? 0 : flakeRun(dt, speed), winter && tour !== null ? mood.day * 0.95 + mood.gold * 0.3 + mood.night * 0.25 : undefined, rock, seat.spill, pane, speed, boatOrigin, dial, morning);
     const forest = wooded(x, 60);
     sound?.move(rock.lift, forest, passing, enclosure, motion.rate, points);
     pose(rock);

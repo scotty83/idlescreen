@@ -66,7 +66,9 @@ can hide whole peaks. The fjord reflects the passing clouds. Shafts
 of sunlight reach into the valleys as cloud shadows cross the hills.
 In summer, distant rain can leave a faint veil below the clouds.
 During heavier showers, raindrops run down the window.
-Look for spray drifting from the foot of a waterfall.
+In summer, spray drifts from the foot of waterfalls. In winter, narrow
+streams still run between the frozen edges. On clear winter mornings,
+wisps of mist rise from the water behind the islands.
 
 Gusts ripple the reflections on open water. In sheltered inlets the
 water stays calmer. In winter, patches of ice form along the banks.
