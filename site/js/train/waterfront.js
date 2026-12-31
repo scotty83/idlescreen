@@ -33,7 +33,7 @@ function bankOverlaps(ground, a, b) {
 // Use the timber landing already modelled along the front of each shed.
 // The boat shares its orientation and scale. Leave room for its roll and
 // check the whole berth, including the bow beyond the end of the landing.
-function moor(row, occupied, ground, centre, r) {
+function moor(row, occupied, ground, centre, side, r) {
   const docks = row.filter(h => !h.bank && h.name !== 'boathouse');
   const find = (candidates, craft) => {
     for (const name of craft) {
@@ -58,7 +58,7 @@ function moor(row, occupied, ground, centre, r) {
   const facing = h => Math.cos(h.turn + Math.atan2(h.x - centre, h.d));
   const inner = docks.filter(h => h.d >= 430 && inWindow(h, centre)).sort((a, b) => facing(b) - facing(a));
   const outer = docks.filter(h => h.d < 430).sort((a, b) => Math.cos(b.turn) - Math.cos(a.turn));
-  const boats = row[0].x < centre ? ['trawler', 'sjark'] : ['sjark', 'trawler'];
+  const boats = side < 0 ? ['trawler', 'sjark'] : ['sjark', 'trawler'];
   if (!find(outer.filter(h => Math.cos(h.turn) > 0.6 && inWindow(h, centre)), boats) && !find(outer, boats)) return false;
   // If the last shed is a boathouse without a landing, try the next
   // usable quay toward the bend before giving up on the inner berth.
@@ -141,7 +141,7 @@ export function waterfront(i, ground, neighbours) {
       build(edge(a.x, d, side, 0, 3 * a.mouth));
     }
     const row = lots.slice(start);
-    if (!moor(row, occupied, ground, a.x, r)) return null;
+    if (!moor(row, occupied, ground, a.x, side, r)) return null;
   }
   return lots;
 }

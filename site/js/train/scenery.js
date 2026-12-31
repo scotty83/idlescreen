@@ -1326,8 +1326,14 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       }
       if (HOMES[name]) { // a building: `h` is how large, `flip` how far it is turned
         const { top, wide, front } = HOMES[name], face = d - Math.min(front, 4.4) * h;
+        const cos = Math.cos(flip), sin = Math.sin(flip);
         if (own) list.push({ x: x + wide * 0.3, d: face, y: woodHeight(noise, x, face), h: wide * 1.5, u: (woodHeight(noise, x + 2, face) - woodHeight(noise, x, face)) / 2, v: (woodHeight(noise, x, face + 2) - woodHeight(noise, x, face)) / 2, w: 0, th: 0, wide: wide * 2.7, shade: 1, kind: 7, hue: 0 });
-        else if (grounded) list.push({ x: x + wide * h * 0.12, d: face - 0.5, y: y - 1.1, h: 2, u: 0, v: 0, w: 0, th: 0, wide: wide * h * 2.7, shade: 1, kind: 2, hue: 0 });
+        else if (grounded) {
+          const offset = wide * h * 0.12, out = d - face + 0.5;
+          const sx = lane.harbour ? x + cos * offset + sin * out : x + offset;
+          const sd = lane.harbour ? d + sin * offset - cos * out : face - 0.5;
+          list.push({ x: sx, d: sd, y: y - 1.1, h: 2, u: 0, v: 0, w: 0, th: 0, wide: wide * h * 2.7, shade: 1, kind: 2, hue: 0 });
+        }
         // Never draw from the lane's generator here: changing a light
         // must not move the next building or change the reflected view.
         const r = chance(Math.floor(x * 10), 0xb37), rooms = ROOMS[name];
@@ -1335,7 +1341,6 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
         const left = rooms && dark < 0.15 ? 0 : brightness;
         const right = !rooms ? left : dark > 0.85 ? 0 : 0.80 + 0.20 * r();
         const lights = { left, right, tint: r(), dusk: 0.07 + 0.49 * r(), rooms };
-        const cos = Math.cos(flip), sin = Math.sin(flip);
         if (winter && rooms?.[2] != null && !own && r() < 0.36) {
           const [, , across, back = 0, cap = HOUSES['norway-winter'].models[name].top] = rooms;
           list.push({ x: x + h * (cos * across - sin * back), d: d + h * (sin * across + cos * back),

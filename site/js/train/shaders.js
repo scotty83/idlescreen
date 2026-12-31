@@ -1356,6 +1356,10 @@ void main() {
   vec3 land = terrain(vec2(root, p.y));
   // A row can bridge this crease below the point sampled by the tree.
   if (gCrease < 0.0) return;
+  // The low streets have their own trees, planted around the buildings.
+  // Compare in the root's fixed cell so the clearing never moves with the train.
+  int inlet = gCell + 1;
+  if (uTops[inlet].y < 0.0 && p.y < 760.0 && land.x < 26.0 && abs(root - uBanks[inlet].x) < 320.0) return;
   float broad = gOct[3].x;
   // How steeply the ground meets the line of sight: 0 at the crest, more where it
   // faces the window, less where it is turned away. From one edge of the window to

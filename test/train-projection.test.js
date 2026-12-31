@@ -277,11 +277,12 @@ function compare(seasons, size, noise, inlets, passes, levels) {
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-  const forest = passes.map(pass => pass.map(({ along, base, roots, banks, octaves, grid }) => {
+  const forest = passes.map(pass => pass.map(({ along, base, roots, banks, highs, octaves, grid }) => {
     gl.uniform1f(loc('uAlong'), along);
     gl.uniform1f(loc('uGridBase'), base);
     gl.uniform2fv(loc('uRoots[0]'), roots);
     gl.uniform4fv(loc('uBanks[0]'), banks);
+    gl.uniform2fv(loc('uTops[0]'), highs);
     gl.uniform4fv(loc('uOct[0]'), octaves);
     const stands = new Float32Array(grid.length * 4);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(grid.flat()), gl.STREAM_DRAW);
@@ -293,7 +294,8 @@ function compare(seasons, size, noise, inlets, passes, levels) {
     if (gl.getError() !== gl.NO_ERROR) throw Error('Hillside spruce capture failed');
     return Array.from(stands);
   }));
-  return { shimmer, contrast, forest, results, hidden, bank, ice, drops, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
+  const [streets] = forest.pop();
+  return { shimmer, contrast, forest, streets, results, hidden, bank, ice, drops, ripples, plume, splash, positions: Array.from(positions), tips: Array.from(tips) };
 }
 
 function measure() {
@@ -333,6 +335,14 @@ function measure() {
       const octaves = OCTAVES.flatMap(([c, s]) => [c, s, c * x % 1, s * x % 1]);
       return { along: x - base, base: base - cell * ARM, ...spruceTerrain(cell), octaves, grid };
     }));
+    // Sample both low quays and the hillside houses at the narrow inlet.
+    // This strip stays below 20 m including the shader's root jitter.
+    const cell = 109, x = arm(cell).x, base = Math.floor(x / GRID_PERIOD) * GRID_PERIOD;
+    const grid = [];
+    for (let d = 350; d <= 590; d += 5) for (let dx = 65; dx <= 99; dx += 3) {
+      for (const side of [-1, 1]) grid.push([Math.floor((x + side * dx) / 3) - Math.floor(x / 3), d, 3]);
+    }
+    passes.push([{ along: x - base, base: base - cell * ARM, ...spruceTerrain(cell), octaves: passes[0][0].octaves, grid }]);
     const args = JSON.stringify([seasons, SIZE, Buffer.from(noise.buffer).toString('base64'), inlets, passes]);
     writeFileSync(file, `<!doctype html><body><script>
       try { document.body.textContent = JSON.stringify((${compare})(...${args}, ${mips})); }
@@ -419,6 +429,11 @@ describe.skipIf(!chrome)('train shaders', () => {
     const heights = capture.tips.filter((_, i) => i % 6 === 2);
     expect(new Set(heights.slice(0, 3)).size).toBeGreaterThan(1);
     for (const i of [2, 8, 14]) expect(capture.tips[i]).toBeCloseTo(capture.tips[i + 15], 4);
+  });
+
+  it('keeps hillside spruce out of the waterfront streets on both banks', () => {
+    expect(capture.streets.length).toBeGreaterThan(0);
+    expect(capture.streets.every(v => v === 0)).toBe(true);
   });
 
   it('keeps the same hillside spruces at the same heights as the train passes', () => {
