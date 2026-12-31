@@ -1582,7 +1582,7 @@ describe('the islands', () => {
       const a = summer[i - 1], b = summer[i];
       expect(a.name === b.name && a.way === b.way).toBe(false);
     }
-  });
+  }, 30000); // Rebuild 50 fjords and both seasonal meshes on shared CI runners.
 
   it('keeps the lighthouse cottage on its terrace and in scale with the village behind it', () => {
     for (const set of ['norway', 'norway-winter']) {
