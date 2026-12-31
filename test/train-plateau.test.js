@@ -23,7 +23,7 @@ function floor({ woods, woodIndices, woodCorners }, x, d) {
 }
 
 describe('the high plateau', () => {
-  it('takes the place of a missing fjord, well clear of its neighbours, every half hour or so', () => {
+  it('takes the place of a missing fjord, well clear of its neighbours, roughly once or twice in two hours', () => {
     for (const { i, x, half } of all) {
       expect(arm(i).none).toBe(true);
       const [a, b] = [arm(i - 1), arm(i + 1)];
@@ -32,9 +32,20 @@ describe('the high plateau', () => {
       expect(2 * half / SPEED).toBeGreaterThan(80); // seconds on the level
     }
     const minutes = 500 * ARM / SPEED / 60 / all.length;
-    expect(minutes).toBeGreaterThan(25);
-    expect(minutes).toBeLessThan(50);
+    expect(minutes).toBeGreaterThan(65);
+    expect(minutes).toBeLessThan(140);
     expect(Array.from({ length: 500 }, (_, i) => arm(i)).filter((a) => a.none).length).toBeGreaterThan(all.length * 1.3); // the others keep their woods
+  });
+
+  it('leaves twenty minutes even between the descent and the next climb at top speed', () => {
+    let end = -Infinity;
+    for (let i = -500; i < 2000; i++) {
+      const p = plateau(i);
+      if (!p) continue;
+      const start = p.x - p.half - EDGE;
+      expect((start - end) / (SPEED * 1.6)).toBeGreaterThan(20 * 60);
+      end = p.x + p.half + EDGE;
+    }
   });
 
   it('is climbed too gently to feel, and only there', () => {

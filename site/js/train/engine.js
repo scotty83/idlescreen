@@ -917,20 +917,21 @@ function createRenderer(gl, route, art, winter, still) {
       // And the boats, which are built the same way.
       unit(1, tex.hulls); unit(2, tex.ports); gl.bindVertexArray(fleet.vao);
       // Moored boats share their quay's local frame and have no wake.
+      const moored = (quay, berth, way) => {
+        const a = berth.x * way, b = berth.z;
+        const bob = Math.sin(clock * 1.1 + quay.sin * 8 + a);
+        gl.uniform4f(u.uHome, quay.x - x + quay.size * (a * quay.cos - b * quay.sin), 0.05 * bob,
+          quay.d + quay.size * (a * quay.sin + b * quay.cos), quay.size * berth.size);
+        gl.uniform4f(u.uTurn, quay.cos, quay.sin, 0.93, 0);
+        gl.uniform3f(u.uRide, way * berth.way, 0.008 * bob, 0.02 * Math.sin(clock * 1.24 + a));
+        const hull = fleet.runs[berth.name];
+        gl.drawArrays(gl.TRIANGLES, hull.first, hull.count);
+      };
       for (const isle of scenery.view.islands) {
         const berths = isle.landing ? DINGHY : homes.islands[isle.name].berths;
-        if (!berths) continue;
-        for (const berth of berths) {
-          const a = berth.x * isle.way, b = berth.z;
-          const bob = Math.sin(clock * 1.1 + isle.sin * 8 + a);
-          gl.uniform4f(u.uHome, isle.x - x + isle.size * (a * isle.cos - b * isle.sin), 0.05 * bob,
-            isle.d + isle.size * (a * isle.sin + b * isle.cos), isle.size * berth.size);
-          gl.uniform4f(u.uTurn, isle.cos, isle.sin, 0.93, 0);
-          gl.uniform3f(u.uRide, isle.way * berth.way, 0.008 * bob, 0.02 * Math.sin(clock * 1.24 + a));
-          const hull = fleet.runs[berth.name];
-          gl.drawArrays(gl.TRIANGLES, hull.first, hull.count);
-        }
+        if (berths) for (const berth of berths) moored(isle, berth, isle.way);
       }
+      for (const h of scenery.view.homes) if (h.berth) moored(h, h.berth, 1);
       for (const b of scenery.view.boats) {
         gl.uniform4f(u.uHome, b.x, b.y, b.d, b.size); gl.uniform4f(u.uTurn, b.cos, b.sin, 1, 0); gl.uniform3f(u.uRide, b.way, b.pitch, b.roll);
         const { first, count, detail } = fleet.runs[b.name], gear = b.hauling ? detail : 0;

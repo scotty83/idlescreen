@@ -50,7 +50,8 @@ The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
 The train picks up speed as scattered spruce give way to open heath
-on the high plateau. It also runs faster along the walls of the river
+on the high plateau. At least 20 minutes of the ride separate one plateau
+from the next. The train also runs faster along the walls of the river
 gorge, easing back as the rapids come into view.
 
 Numbered kilometre posts pass close to the window. As the train passes
@@ -86,10 +87,15 @@ Look for red cabins, long net sheds and ochre warehouses along the timber
 quays. Fishing boats bob at their moorings. As dusk falls, the buildings
 light up at different times. Windows and quay lamps reflect in the water.
 
-On some of the largest fjords, a coastal town rises above the ferry
-landing. A green warehouse with twin gables stands on the quay.
-Look for the white merchant's house with a balcony, the blue post office
-and the church on the hill.
+Some large towns sit on islands in the middle of the fjord. Look for
+the green warehouse with twin gables at the ferry landing, the white
+merchant's house with a balcony, the blue post office and the church
+on the hill.
+
+Other towns wrap around both sides of a narrow fjord entrance.
+As the train reaches the middle, you can see fishing boats moored
+on both banks at once. Rows of sheds follow the shoreline into
+the inlet, with houses on the slopes above.
 
 In winter, woodsmoke drifts between the rooftops. On the open fjord,
 look for small fishing boats hauling in nets. You can follow the line

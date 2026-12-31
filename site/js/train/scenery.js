@@ -6,12 +6,13 @@
 // Distances are metres. `x` runs along the track, `d` straight out from the
 // window, and the train moves toward +x, so the view slides to the left.
 
-import { ARM, arm, armMiddle, HALF_FOV, chance, draw, turns } from './fjords.js';
+import { ARM, arm, armMiddle, HALF_FOV, chance, draw, turns, portRoll, townSites } from './fjords.js';
 export { ARM, arm, armMiddle, HALF_FOV, turns };
 import { ATLAS } from './atlas.js';
 import { HOUSES } from './houses.js';
 import { BOATS } from './boats.js';
 import { BANK, BEACON_OFFSET } from './homes.js';
+import { waterfront } from './waterfront.js';
 import { HARBOURS, PORTS } from './harbours.js';
 import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
@@ -458,7 +459,15 @@ function terrainAt(noise, x, d, ridges, treeLineOnly) {
   for (const m of armsAt(Math.floor(x / ARM))) {
     const off = x - armMiddle(m, d), wide = m.wide * Math.max(0, 1 - d / m.long);
     // Past its end its two sides meet: rounded there, or they would fold the land in a line.
-    const q = Math.hypot(off, ROUND * smooth(1, 1.2, d / m.long)) - m.wide * (1 - d / m.long) + wide * (0.25 * Math.sin(d / 480 + 3 * m.turn + (off < 0 ? -1.7 : 1.7)) + cove);
+    let q = Math.hypot(off, ROUND * smooth(1, 1.2, d / m.long)) - m.wide * (1 - d / m.long) + wide * (0.25 * Math.sin(d / 480 + 3 * m.turn + (off < 0 ? -1.7 : 1.7)) + cove);
+    // A gently sloping waterfront at the throat of a much larger basin.
+    // Fade back into the original walls beyond the village (see terrain()).
+    if (m.mouth && d < 1600) {
+      const across = x - m.x - 0.025 * d * Math.sin(d / 1100 + m.turn);
+      const edge = Math.abs(across) - m.mouth * (1 - 0.55 * cove);
+      const shore = edge - 0.52 * clamp(edge, 0, 50);
+      q += (shore - q) * (1 - smooth(650, 1600, d));
+    }
     e = Math.min(e, q);
     clear *= 1 - (1 - smooth(250, 1500, q)) * (1 - clamp((d / m.long - 1) / 0.4, 0, 1));
   }
@@ -685,7 +694,8 @@ function lanes(noise, sprites, winter) {
       }
       return all;
     };
-    const all = lay().filter(([, x, d]) => landAloft(noise, x, d) < 0.02);
+    const all = lay().filter(([, x, d]) => landAloft(noise, x, d) < 0.02 &&
+      !armsAt(Math.floor(x / ARM)).some(a => a.mouth && Math.abs(x - a.x) < 310));
     villages.set(i, all);
     return all;
   }
@@ -716,7 +726,17 @@ function lanes(noise, sprites, winter) {
       // The town takes the place of whatever the fjord would have had. The
       // villages on either side keep the names they were given above.
       const large = town(group);
-      if (large) sites[large.i - start] = { ...large.site, name: 'town', flip: group % 2 !== 0 };
+      if (large) {
+        const { i, site } = large;
+        if (site) sites[i - start] = { ...site, name: 'town', flip: group % 2 !== 0 };
+        else {
+          const { x } = arm(i), first = Math.floor((x - 410) / HAMLET), last = Math.floor((x + 410) / HAMLET);
+          const nearby = [];
+          for (let j = first; j <= last; j++) nearby.push(...village(j));
+          const streets = waterfront(i, ground, nearby);
+          sites[i - start] = streets && { streets };
+        }
+      }
       harbours.set(group, sites);
     }
     return harbours.get(group)[i - start];
@@ -729,12 +749,10 @@ function lanes(noise, sprites, winter) {
     const k = Math.floor(group / 3);
     if (!towns.has(k)) {
       if (towns.size >= 3) towns.delete(towns.keys().next().value);
-      const first = chance(k, 0x70f1)() < 0.5 ? 0 : 1;
-      const options = [first, 1 - first].map(n => {
-        const g = 3 * k + n, i = [0, 1, 2, 3].map(j => 4 * g + j).find(j => arm(j).rise === 22);
-        return { group: g, i, site: settle(i), vacant: !locate(i) };
-      }).filter(o => o.site);
-      towns.set(k, options.find(o => o.vacant) ?? options[0] ?? null);
+      const options = townSites(k).map(i => ({ group: Math.floor(i / 4), i, site: arm(i).mouth ? null : settle(i) }));
+      const inlet = options.find(o => arm(o.i).mouth);
+      const open = options.filter(o => o.site);
+      towns.set(k, inlet ?? open.find(o => !locate(o.i)) ?? open[0] ?? null);
     }
     const found = towns.get(k);
     return found?.group === group ? found : null;
@@ -757,8 +775,9 @@ function lanes(noise, sprites, winter) {
     return null;
   }
   function locate(i, fallback = false) {
-    const a = arm(i), port = chance(i, 0x2d35);
+    const a = arm(i), port = portRoll(i);
     if (a.rise < 18 || (port() > 0.76 && !fallback)) return;
+    if (a.mouth) return {}; // keep the village name sequence before replacing it with streets
     const d = 398 + 65 * port(), roof = passage(i).roof;
     const side = roof ? Math.sign(a.x - roof.x) : port() < 0.5 ? 1 : -1;
     const offset = side * (0.68 * (a.wide - 170) + 22 * port());
@@ -785,11 +804,19 @@ function lanes(noise, sprites, winter) {
       // reach the coarser bank in the water. Leave bare rock bare, and
       // omit a flat shadow where the ground drops away beneath it.
       const plant = (kind, x, d, y, tall, shade, shadow) => {
+        if (street.some(h => Math.hypot(x - h.x, d - h.d) < 13 + tall * 0.6)) return;
         const soil = Math.min(meshHeight(noise, x, d, LAND_GRID), meshHeight(noise, x, d, MIRROR_GRID));
         if (soil < 1.8 || y - soil > tall * 0.25) return;
         const root = Math.min(y, soil - 0.4);
         put(kind, x, d, root, tall, shade, shadow && y - root < 0.5);
       };
+      const street = [];
+      for (const inlet of armsAt(Math.floor(x0 / ARM))) {
+        if (!inlet.mouth || Math.abs(inlet.x - x0) > 410) continue;
+        const i = Math.floor(inlet.x / ARM);
+        const plots = harbour(i)?.streets;
+        if (plots) for (const h of plots) if (h.x > x0 - 30 && h.x < x0 + 90) street.push(h);
+      }
       const about = [-1, 0, 1].flatMap((k) => village(Math.floor(x0 / HAMLET) + k)).filter(([, x]) => x > x0 - 30 && x < x0 + 90);
       for (let i = 0; i < 58; i++) {
         const x = x0 + r() * 60, d = 225 + r() ** 1.3 * 800, h = ground(x, d);
@@ -821,7 +848,7 @@ function lanes(noise, sprites, winter) {
       let x = x0 + r() * 460;
       const d = 224 + r() * 8, home = Math.floor(x / HAMLET);
       if (settled(home)) x = (home + 1) * HAMLET + r() * 30;
-      if (x > x0 + 695) return;
+      if (x > x0 + 695 || armsAt(Math.floor(x / ARM)).some(a => a.mouth && Math.abs(x - a.x) < 310)) return;
       const name = turns(NEAR_ISLES, i, 0x91b);
       if (!name || (name === 'beacon' && armsAt(Math.floor(x / ARM)).some((a) => !a.none && Math.abs(a.x - x) <= 600))) return; // a fjord may have its own
       // Keep the keeper's cottage close to the scale of the village behind it.
@@ -834,8 +861,15 @@ function lanes(noise, sprites, winter) {
     { len: ARM, reach: 1500, harbour, fill(x0, r, put, i) {
       const a = arm(i), d = 620 + r() * 420, x = armMiddle(a, d) + (r() - 0.5) * a.wide * 0.9;
       const flip = r() < 0.5, name = turns(FAR_ISLES, i, 0x3a7);
-      if (name && !a.none && afloat(name, x, d, ISLES[name])) put(name, x, d, -0.4, ISLES[name], 1, false, flip);
       const site = harbour(i);
+      if (site?.streets) {
+        for (const h of site.streets) {
+          const home = put(h.name, h.x, h.d, h.y, h.size, 1, h.bank, h.turn);
+          if (home && h.berth) home.berth = h.berth;
+        }
+        return;
+      }
+      if (name && !a.none && afloat(name, x, d, ISLES[name])) put(name, x, d, -0.4, ISLES[name], 1, false, flip);
       if (site) put(site.name, site.x, site.d, 0, site.size, 1, false, site.flip);
     } },
     // The woods on our own side: thick in stands, with clearings, and now and
@@ -968,6 +1002,9 @@ function lanes(noise, sprites, winter) {
     { len: 84, reach: 60, fill(x0, r, put) {
       if (r() < 0.3) return;
       const at = x0 + r() * 60, some = 1 + Math.floor(r() * 3);
+      // Keep both quays visible together for a few seconds at midchannel.
+      const inlet = arm(Math.floor(at / ARM));
+      if (inlet.mouth && Math.abs(at - inlet.x) < 55) return;
       const cut = spur(Math.floor(at / ARM));
       if ((cut && Math.abs(at - cut.x) < 41) || gorgeAt(at, 130 - GORGE_HALF)) return; // nor before a gorge
       const open = wooded(at, 48) <= 0.5, n = open ? some : 1; // before a wood one is enough, and all there is time to draw
@@ -1300,9 +1337,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
         const lights = { left, right, tint: r(), dusk: 0.07 + 0.49 * r(), rooms };
         const cos = Math.cos(flip), sin = Math.sin(flip);
         if (winter && rooms?.[2] != null && !own && r() < 0.36) {
-          const [, , across, back = 0] = rooms;
+          const [, , across, back = 0, cap = HOUSES['norway-winter'].models[name].top] = rooms;
           list.push({ x: x + h * (cos * across - sin * back), d: d + h * (sin * across + cos * back),
-            y: y + HOUSES['norway-winter'].models[name].top * h, h: 8 * h, wide: 10 * h,
+            y: y + cap * h, h: 8 * h, wide: 10 * h,
             u: 0, v: 0, w: 0, th: 0, shade: 1, kind: 1, hue: r() });
         }
         let path;
@@ -1312,8 +1349,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
           const start = pathStart(Math.round((x - 15) / YARD), winter);
           path = { start, dx: cos * door - sin * step, end: d + sin * door + cos * step };
         }
-        list.push({ x, d, y, h: top * h, wide: 2 * wide * h, home: { name, x, y, d, size: h, cos, sin, shade, own: !!own, bank: grounded && !own, lights, path } });
-        return;
+        const home = { name, x, y, d, size: h, cos, sin, shade, own: !!own, town: !!lane.harbour, bank: grounded && !own, lights, path };
+        list.push({ x, d, y, h: top * h, wide: (lane.harbour ? 23 : 2 * wide) * h, home });
+        return home;
       }
       const tree = d < SOLID_TO && byKind.has(name) ? name : null;
       if (!tree && !sprites[name]) return; // model-only details have no flat stand-in
@@ -1342,7 +1380,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     if (winter && lane.harbour) {
       const inlet = arm(i), r = chance(i, 0x5ea5), site = lane.harbour(i);
       // The town reaches farther out than a village. No plume cuts its hill.
-      const from = site?.name === 'town' ? site.d + 80 * site.size : 0;
+      const from = site?.streets ? Math.max(...site.streets.map(h => h.d)) + 40 : site?.name === 'town' ? site.d + 80 * site.size : 0;
       if (!inlet.none && !gorgeAt(inlet.x)) for (let j = 0; j < 5; j++) {
         const d = 540 + 142 * j + 96 * r();
         const x = armMiddle(inlet, d) + (r() - 0.5) * 1.35 * inlet.wide;

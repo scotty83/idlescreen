@@ -35,6 +35,21 @@ export function turns(list, i, salt) {
 export const ARM = 2000;
 const size = (i) => turns(['narrow', 'usual', 'middling', 'grand'], i, 0x4e1); // one of each in every four
 const missing = (i) => { const [a, b, c] = [i - 1, i, i + 1].map((k) => chance(k, 0x1f35)()); return b < 0.5 && b < a && b < c && size(i) !== 'grand'; };
+// The two grand fjords up for a town in each 24 km stretch. Prefer a
+// vacant waterfront. Decide before drawing any terrain so the profile is
+// identical for distant hills, reflections, trees and the buildings.
+export const portRoll = i => chance(i, 0x2d35);
+export function townSites(k) {
+  const first = chance(k, 0x70f1)() < 0.5 ? 0 : 1;
+  return [first, 1 - first].map(n => {
+    const start = (3 * k + n) * 4;
+    return [start, start + 1, start + 2, start + 3].find(i => size(i) === 'grand');
+  });
+}
+function townInlet(k) {
+  const sites = townSites(k);
+  return sites.find(i => portRoll(i)() > 0.76) ?? sites[0];
+}
 const arms = new Map(); // asked for all the time, and always the same few
 export function arm(i) {
   let a = arms.get(i);
@@ -47,6 +62,12 @@ export function arm(i) {
   else if (kind === 'narrow') a = { x, wide: 125 + u * 45, long: 3200 + v * 1600, turn, rise: 12 };
   else if (kind !== 'grand') a = { x, wide: 190 + u * 120, long: 4000 + v * 3500, turn, rise: 18 };
   else a = { x, wide: 340 + u * 110, long: 5500 + v * 2000, turn, rise: 22 };
+  // Every other town can have a sheltered entrance. Keep the broad
+  // island view on pronounced bends where one headland would dominate.
+  const k = Math.floor(i / 12);
+  if (a.rise === 22 && k % 2 !== 0 && Math.abs(Math.sin(turn + 0.4)) < 0.94 && townInlet(k) === i) {
+    a.mouth = 64 + 22 * v;
+  }
   arms.set(i, a);
   return a;
 }

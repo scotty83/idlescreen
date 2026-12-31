@@ -1133,7 +1133,7 @@ describe('the hamlets', () => {
     for (const winter of [true, false]) {
       const { update, view } = createScenery('norway', noise, winter);
       const smoke = new Set();
-      for (const x of [5800, 9200, 48600, 63000, 78600]) {
+      for (const x of [5800, 9200, 24330, 24860, 48600, 63000, 78600]) {
         update(x);
         for (let i = 0; i < view.cardCount; i++) {
           const at = i * CARD_FLOATS;
@@ -1162,7 +1162,7 @@ describe('the hamlets', () => {
   });
 
   it('stand where the land does not cut across them', () => {
-    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 60000).filter((h) => !h.own);
+    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 60000).filter((h) => !h.own && !h.town);
     expect(seen.length).toBeGreaterThan(60);
     // Halfway up each front, at either end: no ground just before it stands higher.
     for (const { name, x, y, d, size } of seen) for (const side of [-0.9, 0.9]) for (const back of [0, 5, 12]) {
@@ -1191,7 +1191,7 @@ describe('the hamlets', () => {
   }, 30000);
 
   it('stand with the shore behind them and to either side, those on the water', () => {
-    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 225000).filter((h) => !h.own && !h.bank);
+    const noise = buildNoise(), seen = ride(createScenery('norway', noise), 225000).filter((h) => !h.own && !h.bank && !h.town);
     expect(seen.length).toBeGreaterThan(80);
     for (const { name, x, d, size, cos, sin } of seen) for (const u of [-1, 0, 1]) {
       const { wide, back } = MODELS[name], at = [x + (cos * u * wide - sin * back) * size + u * 12, d + (sin * u * wide + cos * back) * size];
@@ -1202,8 +1202,10 @@ describe('the hamlets', () => {
   it("keep their banks off one another's walls", () => {
     const noise = buildNoise(), s = createScenery('norway', noise), { at, runs } = raiseHomes('norway');
     const seen = [...ride(s, 120000), ...ride(s, 148000, 150, undefined, 146000), ...ride(s, 281500, 150, undefined, 279500)].filter((h) => !h.own).sort((a, b) => a.x - b.x), deep = [];
-    seen.forEach((a, i) => seen.slice(Math.max(0, i - 3), i + 4).forEach((b) => {
-      if (a === b || !a.bank || Math.abs(a.x - b.x) > 45) return;
+    // Along an inlet many houses share the same x. Check the whole
+    // neighbourhood in both directions, including the quays below.
+    seen.forEach((a) => seen.forEach((b) => {
+      if (a === b || !a.bank || Math.abs(a.x - b.x) > 45 || Math.abs(a.d - b.d) > 45) return;
       const { wide, front, back } = MODELS[b.name], { first, count, bank } = runs[a.name];
       for (let v = first + count; v < first + count + bank; v++) {
         const o = v * HOME_FLOATS, [px, , pz] = [at[o] * a.size, 0, at[o + 2] * a.size], far = Math.max(0, at[o + 7]);
@@ -1220,7 +1222,7 @@ describe('the hamlets', () => {
     const cells = new Map();
     for (const h of ride(createScenery('norway', buildNoise()), 190000, 200)) {
       const cell = Math.floor((h.x - 40) / 430);
-      if (h.own || cell < 0) continue; // only partly met, the ride having begun beside it
+      if (h.own || h.town || cell < 0) continue; // only partly met, the ride having begun beside it
       if (!cells.has(cell)) cells.set(cell, []);
       cells.get(cell).push(h);
     }
@@ -1238,7 +1240,7 @@ describe('the hamlets', () => {
 
   it('have some yellow in six out of ten, the warehouse beside a red house on the water, and red the most common still', () => {
     const cells = new Map(), YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse', 'fishloft'], count = (names) => [...cells.values()].flat().filter((h) => names.includes(h.name)).length;
-    for (const h of ride(createScenery('norway', buildNoise()), 300000, 200)) if (!h.own) cells.set(Math.floor(h.x / 430), [...cells.get(Math.floor(h.x / 430)) ?? [], h]);
+    for (const h of ride(createScenery('norway', buildNoise()), 300000, 200)) if (!h.own && !h.town) cells.set(Math.floor(h.x / 430), [...cells.get(Math.floor(h.x / 430)) ?? [], h]);
     const share = [...cells.values()].filter((stood) => stood.some((h) => [...YELLOWS, 'rorbuer'].includes(h.name))).length / cells.size; // one cabin of the rorbuer is yellow
     expect(share).toBeGreaterThan(0.53); expect(share).toBeLessThan(0.68);
     expect(count(REDS)).toBeGreaterThan(1.6 * count(YELLOWS));
@@ -1251,7 +1253,7 @@ describe('the hamlets', () => {
 
   it('all look out over the water, much the same way', () => {
     const seen = ride(createScenery('norway', buildNoise()), 60000);
-    for (const h of seen) expect(Math.abs(Math.atan2(h.sin, h.cos)), h.name).toBeLessThan(0.13);
+    for (const h of seen) if (!h.town) expect(Math.abs(Math.atan2(h.sin, h.cos)), h.name).toBeLessThan(0.13);
   });
 
   it('are there until the whole of a building is out of the window', () => {
@@ -1537,11 +1539,13 @@ describe('the islands', () => {
   it('varies the waterfront between fjords and keeps each village in open water in both seasons', () => {
     const noise = buildNoise();
     function visit(winter) {
-      const s = createScenery('norway', noise, winter), ports = [];
+      const s = createScenery('norway', noise, winter), ports = [], sequence = [];
       for (let i = 0; i < 50; i++) {
         const a = arm(i);
         s.update(a.x);
+        if (s.view.homes.some(h => h.town)) sequence.push('mainland');
         for (const h of s.view.islands) if (PORTS[h.name]) {
+          sequence.push(h.name + h.way);
           expect(a.rise).toBeGreaterThanOrEqual(18);
           for (const x of [-100, 0, 100]) for (const z of [-40, 0, 40]) {
             expect(landHeight(noise, h.x + h.size * (x * h.cos - z * h.sin),
@@ -1573,15 +1577,12 @@ describe('the islands', () => {
           expect(s.view.islands).toContainEqual(h);
         }
       }
-      return ports;
+      expect(ports.length).toBeGreaterThanOrEqual(18);
+      return sequence;
     }
     const summer = visit(false);
     expect(visit(true)).toEqual(summer);
-    expect(summer.length).toBeGreaterThanOrEqual(18);
-    for (let i = 1; i < summer.length; i++) {
-      const a = summer[i - 1], b = summer[i];
-      expect(a.name === b.name && a.way === b.way).toBe(false);
-    }
+    for (let i = 1; i < summer.length; i++) expect(summer[i]).not.toBe(summer[i - 1]);
   }, 30000); // Rebuild 50 fjords and both seasonal meshes on shared CI runners.
 
   it('keeps the lighthouse cottage on its terrace and in scale with the village behind it', () => {

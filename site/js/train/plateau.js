@@ -1,5 +1,5 @@
 // The high plateau. Where a fjord is missing there are kilometres to spare, and in
-// most such places the line climbs clear of the trees instead: heath, bare rock and
+// a few such places the line climbs clear of the trees instead: heath, bare rock and
 // old snow, with rounded fells beyond and nothing taller than one's knee. The climb
 // up, the birches at the edge of it and the way back down all belong to the place,
 // so the train may pass at any speed, or start in the middle of it.
@@ -15,13 +15,19 @@ const LEAST = 340, MOST = 900; // half of what lies level between the two
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-// The one in the place of missing fjord `i`, or null: about one every half hour.
+// Keep nine cells between summits, including across a restart or
+// a seek. Compare candidates, not previous winners, so the lookback is bounded.
+const candidate = i => arm(i).none && chance(i, 0xb2e3)() < 0.6;
 const known = new Map();
 export function plateau(i) {
   if (known.has(i)) return known.get(i);
   if (known.size > 40) known.clear();
   let found = null;
-  if (arm(i).none && chance(i, 0xb2e3)() < 0.6) {
+  if (candidate(i)) {
+    for (let j = i - 1; j > i - 9; j--) if (candidate(j)) {
+      known.set(i, null);
+      return null;
+    }
     const a = arm(i - 1), b = arm(i + 1), from = a.x + a.wide + CLEAR, to = b.x - b.wide - CLEAR;
     const half = Math.min(MOST, (to - from) / 2 - EDGE);
     if (half >= LEAST) found = { x: (from + to) / 2, half };
@@ -48,8 +54,12 @@ export const climb = (x) => CLIMB * high(x);
 export const crosses = (from, to) => near(Math.floor((from + to) / 2 / ARM)).some((p) => from < p.x + p.half + EDGE && to > p.x - p.half - EDGE);
 
 // For the shader, beside each fjord it is given: from the fjord's place to the middle
-// of the plateau there, and half its length. No length, no plateau.
-export const offers = (i) => { const p = plateau(i); return p ? [p.x - arm(i).x, p.half] : [0, 0]; };
+// of the plateau there, and half its length. A fjord cannot also be a
+// plateau, so a negative half-length carries its sheltered mouth width.
+export function offers(i) {
+  const p = plateau(i), a = arm(i);
+  return p ? [p.x - a.x, p.half] : [0, a.mouth ? -a.mouth : 0];
+}
 
 // ---- the far land (mirrored in shaders.js, terrain()) ----
 

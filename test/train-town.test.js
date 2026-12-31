@@ -95,7 +95,7 @@ describe('the larger town', () => {
     }
   });
 
-  it('comes by now and then on grand fjords, in open water, the same in both seasons', () => {
+  it('keeps some towns in open water and places others along both banks in both seasons', () => {
     const noise = buildNoise();
     function visit(winter) {
       const s = createScenery('norway', noise, winter), towns = [], mesh = raiseHomes(winter ? 'norway-winter' : 'norway');
@@ -104,6 +104,17 @@ describe('the larger town', () => {
         s.update(arm(i).x);
         const port = s.view.islands.find(h => PORTS[h.name]);
         if (port && port.name !== 'town') villages++;
+        if (!port && arm(i).rise === 22) {
+          const seen = new Map();
+          for (const dx of [-600, -400, -200, 0, 200, 400, 600]) {
+            s.update(arm(i).x + dx);
+            for (const h of s.view.homes) if (h.town) seen.set(h.x, h);
+          }
+          if (seen.size) {
+            towns.push({ i, streets: [...seen.values()] });
+            expect(s.view.whale).toBeNull();
+          }
+        }
         if (port?.name !== 'town') continue;
         expect(arm(i).rise).toBe(22);
         towns.push({ i, port });
@@ -129,11 +140,100 @@ describe('the larger town', () => {
     expect(visit(true)).toEqual(summer);
     expect(summer.towns.length).toBeGreaterThanOrEqual(8);
     expect(summer.villages).toBeGreaterThan(4 * summer.towns.length);
-    expect(new Set(summer.towns.map(({ port }) => port.way)).size).toBe(2);
+    expect(new Set(summer.towns.filter(t => t.port).map(t => t.port.way)).size).toBe(2);
+    expect(summer.towns.filter(t => t.streets).map(t => t.i)).toEqual([12, 43, 89, 109]);
+    summer.towns.forEach(({ i, streets }) => {
+      if (!streets) return;
+      for (const side of [-1, 1]) {
+        const row = streets.filter(h => (h.x - arm(i).x) * side > 0);
+        expect(row.length).toBeGreaterThanOrEqual(15);
+        expect(row.length).toBeLessThanOrEqual(25);
+        expect(row.some(h => h.d < 430 && h.cos > 0.6)).toBe(true);
+        expect(row.some(h => h.d > 480 && side * h.sin < -0.6)).toBe(true);
+        expect(row.filter(h => h.bank).length).toBeGreaterThanOrEqual(5);
+        expect(row.filter(h => !h.bank).length).toBeGreaterThanOrEqual(5);
+      }
+      const lots = streets.map(h => ({ ...h, z: h.d, turn: Math.atan2(h.sin, h.cos) }));
+      lots.forEach((h, j) => {
+        const { wide, front, back } = models[h.name];
+        const at = (u, v) => landHeight(noise, h.x + h.size * (h.cos * u - h.sin * v), h.d + h.size * (h.sin * u + h.cos * v));
+        for (const u of [-wide, 0, wide]) {
+          if (h.bank) {
+            expect(at(u, 0)).toBeGreaterThan(0);
+            expect(at(u, back)).toBeLessThan(h.y + 2);
+          } else {
+            expect(at(u, -front)).toBeLessThan(0);
+            expect(at(u, back + 5)).toBeGreaterThan(0);
+          }
+        }
+        for (const other of lots.slice(0, j)) {
+          const dist = Math.hypot(h.x - other.x, h.d - other.d);
+          if (dist < 30) expect(gap(corners(h), corners(other))).toBeGreaterThan(0.5);
+          if (h.name === other.name) expect(dist).toBeGreaterThanOrEqual(75);
+        }
+      });
+    });
     for (let k = 1; k < summer.towns.length; k++) {
       expect(summer.towns[k].i - summer.towns[k - 1].i).toBeGreaterThan(4);
     }
   }, 30000);
+
+  it('docks boats along both headlands and keeps both inner landings in view together', () => {
+    const noise = buildNoise(), { at, runs } = raiseBoats();
+    for (const winter of [false, true]) {
+      const s = createScenery('norway', noise, winter);
+      for (const i of [12, 43, 89, 109]) {
+        const centre = arm(i).x, docks = new Map();
+        expect(arm(i).mouth).toBeGreaterThan(0);
+        expect(landHeight(noise, centre, 410)).toBeLessThan(0);
+        for (const dx of [-600, -400, -200, 0, 200, 400, 600]) {
+          s.update(centre + dx);
+          for (const h of s.view.homes) if (h.berth) docks.set(h.x, h);
+        }
+        s.update(centre);
+        for (const side of [-1, 1]) {
+          expect(landHeight(noise, centre + side * 120, 410)).toBeGreaterThan(0);
+          const row = [...docks.values()].filter(h => side * (h.x - centre) > 0);
+          expect(row.some(h => h.d < 430 && h.cos > 0.6)).toBe(true);
+          const inner = s.view.homes.filter(h => h.town && side * (h.x - centre) > 0 && Math.abs(h.x - centre) < 0.45 * h.d);
+          expect(inner.length).toBeGreaterThanOrEqual(4);
+          const quay = inner.find(h => h.berth && h.d >= 430);
+          expect(quay).toBeDefined();
+          const x = quay.x - quay.sin * quay.berth.z * quay.size, depth = quay.d + quay.cos * quay.berth.z * quay.size;
+          // A nearer headland must not hide the inner boat at midchannel.
+          for (let d = 200; d < depth; d += 8) {
+            expect(landHeight(noise, centre + (x - centre) * d / depth, d)).toBeLessThan(31 * (1 - d / depth));
+          }
+        }
+        for (const h of docks.values()) {
+          expect(h.bank).toBe(false);
+          const b = h.berth, { first, count } = runs[b.name];
+          let gap = Infinity, shallowest = -Infinity;
+          for (let j = first; j < first + count; j++) {
+            const u = b.x + b.way * b.size * at[j * HOME_FLOATS], v = b.z + b.size * at[j * HOME_FLOATS + 2];
+            gap = Math.min(gap, -models[h.name].front - v);
+            const x = h.x + h.size * (h.cos * u - h.sin * v), d = h.d + h.size * (h.sin * u + h.cos * v);
+            shallowest = Math.max(shallowest, landHeight(noise, x, d));
+          }
+          expect(gap).toBeGreaterThan(0.3);
+          expect(gap).toBeLessThan(2);
+          expect(shallowest).toBeLessThan(-1);
+        }
+      }
+    }
+  });
+
+  it('keeps both waterfronts when the last shed has no landing', () => {
+    const s = createScenery('norway', buildNoise());
+    for (const i of [10887, 26223, 29585]) {
+      const centre = arm(i).x;
+      s.update(centre);
+      for (const side of [-1, 1]) {
+        const row = s.view.homes.filter(h => h.town && side * (h.x - centre) > 0);
+        expect(row.some(h => h.berth && h.d >= 370 && Math.abs(h.x - centre) < 0.45 * h.d)).toBe(true);
+      }
+    }
+  });
 
   it('leaves every other village as it was', () => {
     // Arm, name and direction, recorded before the town was added.

@@ -154,7 +154,7 @@ float cove(float wave, float broad, float shore) {
 // The far shore. Mirrored on the CPU by landHeight() in scenery.js.
 // Where the line climbs above the trees (plateau.js) the mountains are worn down onto a
 // rolling floor. `uHigh` lies beside the fjords: how far from each to the middle of
-// the plateau there, and half its length, 0 where there is none.
+// the plateau there, and half its length. Negative values give the town inlet half-width.
 const TERRAIN = `${ARMS}
 #ifdef FIXED_ROOTS
 uniform vec2 uTops[5]; // beside uBanks, and as they are
@@ -203,6 +203,17 @@ vec3 terrain(vec2 p) { // height, d/dx, d/dd
     float g = clamp((p.y / m.z - 1.0) / 0.2, 0.0, 1.0), s0 = 260.0 * g * g * (3.0 - 2.0 * g), ds0 = 260.0 * 6.0 * g * (1.0 - g) / (0.2 * m.z), far = max(length(vec2(off, s0)), 0.01), lean = s0 > 0.0 ? off / far : bank;
     float q = far - m.y * (1.0 - p.y / m.z) + wide * cove(wave, b.x, s.x);
     vec2 dq = vec2(lean, -lean * 0.10 * (sin(at) + p.y / 1100.0 * cos(at)) + s0 * ds0 / far + m.y / m.z + wide * 0.25 * cos(wave) / 480.0) + wide * (0.42 * b.yz + 0.30 * s.yz);
+    if (HIGH[i].y < 0.0 && p.y < 1600.0) {
+      float across = p.x - m.x - 0.025 * p.y * sin(at);
+      float edge = abs(across) + HIGH[i].y * (1.0 - 0.55 * (0.42 * b.x + 0.30 * s.x));
+      vec2 dedge = sign(across) * vec2(1.0, -0.025 * (sin(at) + p.y / 1100.0 * cos(at)))
+                 - HIGH[i].y * 0.55 * (0.42 * b.yz + 0.30 * s.yz);
+      float shore = edge - 0.52 * clamp(edge, 0.0, 50.0);
+      if (edge > 0.0 && edge < 50.0) dedge *= 0.48;
+      float t = clamp((p.y - 650.0) / 950.0, 0.0, 1.0), weight = 1.0 - t * t * (3.0 - 2.0 * t);
+      dq += (dedge - dq) * weight - vec2(0.0, (shore - q) * 6.0 * t * (1.0 - t) / 950.0);
+      q += (shore - q) * weight;
+    }
     if (q < e) { e = q; de = dq; }
     float k = clamp((q - 250.0) / 1250.0, 0.0, 1.0), f = clamp((p.y / m.z - 1.0) / 0.4, 0.0, 1.0); // and none past its end
     float near = (1.0 - k * k * (3.0 - 2.0 * k)) * (1.0 - f);
