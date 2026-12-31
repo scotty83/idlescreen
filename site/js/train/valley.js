@@ -69,7 +69,11 @@ function valleyPlan(variant) {
   const rise = (u, d) => {
     const bank = d - channel(u), inland = Math.max(0, bank);
     const knoll = 2.7 * Math.sin(u / 63 + d / 44) + 1.1 * Math.cos(u / 23 - d / 31);
-    return 1.96 + (0.072 * inland + knoll * 0.67 + 0.6 * Math.cos(u / 60 + phase))
+    // Let the pasture roll gently above the gravel line. Only the carved
+    // river and the outer shore should break through the water plane.
+    const roll = knoll * 0.67 + 0.6 * Math.cos(u / 60 + phase);
+    const hill = bank < 0 ? 0.26 * (roll + Math.hypot(roll, 0.6)) : 0.072 * inland + roll;
+    return 1.96 + hill
       * smooth(18, 55, Math.abs(bank)) + 0.133 * Math.max(0, d - 240) + 0.025 * Math.max(0, 110 - d);
   };
   for (const yard of yards) yard.y = rise(yard.u, yard.d);

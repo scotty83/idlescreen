@@ -21,7 +21,7 @@ import { hutFlue } from './lineside.js';
 import { SPEED, SIDING_LEAD, SIDING_START, SIDING_RADIUS } from './ride.js';
 import { WHALE_REACH } from './wildlife.js';
 import { HEATH_STEP, above, crosses, heath, high, offers, strewn, upland, worn } from './plateau.js';
-import { valley, valleyAt, farmLane, VALLEY_FAR, VALLEY_PAD, plans } from './valley.js';
+import { valley, valleyAt, farmLane, routeLift, VALLEY_FAR, VALLEY_PAD, plans } from './valley.js';
 import { GORGE_FROM, GORGE_HALF, gorgeAt, gorgeHeight, gorgeInView, gorgeWoods, gorgeSpray, gorgeWater } from './gorge.js';
 
 export const ROUTES = {
@@ -1035,7 +1035,7 @@ function lanes(noise, sprites, winter) {
       for (let i = 0; i < 5; i++) {
         const d = 16 + r() * 7, h = 1.6 + r() * 1.2, x = x0 + r() * 20;
         // Up with the bank where the line runs high, or they would sink below the sill.
-        put(r() < 0.6 ? 'nearsprig' : 'nearbush', x, d, 9 + KEEPS * lift(x) - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
+        put(r() < 0.6 ? 'nearsprig' : 'nearbush', x, d, 9 + KEEPS * routeLift(x, lift(x)) - d * 0.1875 + 0.35 + r() * 0.75 - h, h, 0.66 + r() * 0.3);
       }
     } },
     // A gap in the rails at a cottage entrance. Elsewhere a short wall
@@ -1095,7 +1095,7 @@ function lanes(noise, sprites, winter) {
     // the others are drawn by their place in this list.
     { len: 40, reach: 900, gorge: true, seed: 0x90e5, fill(x0, r, put) { gorgeWoods(noise, x0, 40, r, put); } },
     // Farmyards can extend past their cell. Allow for the farthest trees and the view angle.
-    { len: ARM, reach: 2400, farm: true, seed: 0xca7e, fill(x0, r, put, i) {
+    { len: ARM, reach: 2600, farm: true, seed: 0xca7e, fill(x0, r, put, i) {
       const v = valley(i);
       if (v) farmLane(v, r, put);
     } },

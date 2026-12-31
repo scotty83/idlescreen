@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildFarm, FARM_FLOATS, STRIP } from '../site/js/train/farm.js';
+import { buildFarm, FARM_FLOATS, STRIP, stoneWalls } from '../site/js/train/farm.js';
 import { arm } from '../site/js/train/fjords.js';
 import { farmLane, plans, routeLift, valley, valleyAt, VALLEY_HALF } from '../site/js/train/valley.js';
 import { buildNoise, rng } from '../site/js/train/noise.js';
@@ -109,4 +109,21 @@ it('keeps tree trunks clear of cattle and hay bales on both valley layouts', () 
   }
   expect(nearest).toBeGreaterThanOrEqual(3);
   expect(nearest).toBeLessThan(Infinity);
+});
+
+it('keeps the entire pasture above the gravel band and drops isolated wall fragments', () => {
+  for (const plan of plans) {
+    let lowest = Infinity;
+    for (let u = -500; u <= 450; u += 5) {
+      const shore = plan.channel(u) - plan.half(u);
+      for (let d = 50; d <= shore - 12; d += 5) lowest = Math.min(lowest, plan.ground(u, d));
+    }
+    expect(lowest).toBeGreaterThan(1.8);
+    const walls = [...stoneWalls(plan)];
+    expect(walls.length).toBeGreaterThan(8);
+    for (const wall of walls) {
+      expect(wall.length).toBeGreaterThanOrEqual(5);
+      for (let i = 1; i < wall.length; i++) expect(wall[i].d - wall[i - 1].d).toBeCloseTo(2.3);
+    }
+  }
 });

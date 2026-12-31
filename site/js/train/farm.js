@@ -6,7 +6,7 @@ import { rng } from './noise.js';
 export const FARM_FLOATS = 12, STRIP = 40;
 
 export function buildFarm(plan, winter) {
-  const { ground, heights, yards, road, channel, half } = plan;
+  const { ground, heights, yards, road, channel } = plan;
   const r = rng(37473), data = [], bins = Array.from({ length: 2 * VALLEY_HALF / STRIP }, () => []);
   const bin = u => bins[Math.floor((u + VALLEY_HALF) / STRIP)];
   const grid = heights();
@@ -51,21 +51,13 @@ export function buildFarm(plan, winter) {
       last = start;
     }
   }
-  // Drystone boundaries. Each course follows the contour, with breaks
-  // for the lane, the farm entrances and the river.
-  for (let edge = -560; edge <= 336; edge += 112) {
+  for (const wall of stoneWalls(plan)) {
     let prev;
-    for (let d = 75; d < 302; d += 2.3) {
-      const u = edge + fieldBend(d), y = ground(u, d);
-      if (Math.abs(d - channel(u)) < half(u) + 9 || Math.abs(d - road(u)) < 5 || y < 1.5 ||
-          yards.some(a => Math.abs(a.u - u) < 48 && Math.abs(a.d - d) < 19)) {
-        prev = null;
-        continue;
-      }
+    for (const { u, y, d } of wall) {
       const top = y + 0.68 + r() * 0.29, start = data.length / FARM_FLOATS;
       for (const sign of [-1, 1]) {
-        point(u + sign * 0.46, y - 0.45, d, sign, 0, 0, 0x423e36);
-        point(u + sign * 0.31, top, d, sign, 0.6, 0, 0x787468);
+        point(u + sign * 0.46, y - 0.45, d, sign, 0, 0, winter ? 0x707989 : 0x423e36);
+        point(u + sign * 0.31, top, d, sign, 0.6, 0, winter ? 0xb2bfcb : 0x787468);
         point(u + sign * 0.31, top, d, 0, 1, 0, winter ? 0xd9e3ee : 0x958e7b);
       }
       if (prev != null) for (const [a, b] of [[0, 1], [2, 5], [4, 3]]) {
@@ -116,4 +108,21 @@ export function buildFarm(plan, winter) {
   const index = new Uint16Array(offsets.at(-1));
   bins.forEach((strip, i) => index.set(strip, offsets[i]));
   return { at: new Float32Array(data), index, offsets };
+}
+
+// Leave breaks for the lane, farm entrances and river. A wall needs
+// at least four spans of dry ground to make a useful field boundary.
+export function* stoneWalls({ ground, channel, half, road, yards }) {
+  for (let edge = -560; edge <= 336; edge += 112) {
+    let wall = [];
+    for (let d = 75; d < 302; d += 2.3) {
+      const u = edge + fieldBend(d), y = ground(u, d);
+      if (Math.abs(d - channel(u)) < half(u) + 9 || Math.abs(d - road(u)) < 5 || y < 1.5 ||
+          yards.some(a => Math.abs(a.u - u) < 48 && Math.abs(a.d - d) < 19)) {
+        if (wall.length >= 5) yield wall;
+        wall = [];
+      } else wall.push({ u, d, y });
+    }
+    if (wall.length >= 5) yield wall;
+  }
 }
