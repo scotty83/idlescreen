@@ -57,6 +57,7 @@ export function routeLift(x, up) {
 
 // Two courses for the river. The same coordinates describe the surface,
 // the lane along its far bank, and the planting and livestock on either side.
+export const fieldBend = d => 12 * Math.sin(d / 51) + d * 0.17;
 function valleyPlan(variant) {
   const phase = variant * 2.6;
   const channel = u => 147 + 25 * Math.sin(u / 88 + phase) + 9 * Math.sin(u / 34 - phase)
@@ -106,14 +107,24 @@ function valleyPlan(variant) {
     return x + z < 1 ? grid[i] * (1 - x - z) + grid[i + ROW] * x + grid[i + 1] * z
       : grid[i + ROW + 1] * (x + z - 1) + grid[i + ROW] * (1 - z) + grid[i + 1] * (1 - x);
   }
-  return { channel, half, road, ground, heights, yards };
+  // The same clearings stay open in winter, when the pasture is empty.
+  // Keep their seed independent of the walls and the trees.
+  const pasture = [], r = chance(variant, 0x9261);
+  for (let plot = -5; plot < 4; plot++) {
+    const cattle = plot === -3 || plot === 0 || plot === 2;
+    for (let j = 0; j < (cattle ? 8 : 12); j++) {
+      const d = 90 + 39 * r(), u = plot * 112 + fieldBend(d) + 11 + j * 7 + r() * 3;
+      if (d <= channel(u) - half(u) - 13) pasture.push({ u, d, cattle });
+    }
+  }
+  return { channel, half, road, ground, heights, yards, pasture };
 }
 export const plans = [valleyPlan(0), valleyPlan(1)];
 
 // Feed the same scenery lanes as the existing villages so winter, smoke,
 // rooms and the reflections in the channel all follow the rest of the ride.
 export function farmLane(v, r, put) {
-  const { channel, half, road, ground, yards } = plans[v.variant];
+  const { channel, half, road, ground, yards, pasture } = plans[v.variant];
   const world = u => v.x + v.stretch * u;
   for (const [j, { u, d, y }] of yards.entries()) {
     const side = r() < 0.5 ? 1 : -1;
@@ -138,7 +149,9 @@ export function farmLane(v, r, put) {
       if (y < 1.9 || Math.abs(b - road(a)) < 5 || (a < 490 && Math.abs(b - channel(a)) < half(a) + 5)) continue;
       const birch = !ridge && (!rear || r() < 0.37);
       const name = (birch ? 'birch' : 'spruce') + (1 + Math.floor(r() * 4));
-      put(name, world(a), b, y - (ridge ? 0.85 : 0.45), (birch ? 5 : 9) + (rear || ridge ? 9 : 3) * r(), 0.71 + r() * 0.26);
+      const size = (birch ? 5 : 9) + (rear || ridge ? 9 : 3) * r(), shade = 0.71 + r() * 0.26;
+      if (b < 133 && pasture.some(p => Math.abs(a - p.u) < 3 && Math.abs(b - p.d) < 3)) continue;
+      put(name, world(a), b, y - (ridge ? 0.85 : 0.45), size, shade);
     }
   }
 }

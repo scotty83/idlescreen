@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 import { buildFarm, FARM_FLOATS, STRIP } from '../site/js/train/farm.js';
 import { arm } from '../site/js/train/fjords.js';
-import { plans, routeLift, valley, valleyAt, VALLEY_HALF } from '../site/js/train/valley.js';
-import { buildNoise } from '../site/js/train/noise.js';
+import { farmLane, plans, routeLift, valley, valleyAt, VALLEY_HALF } from '../site/js/train/valley.js';
+import { buildNoise, rng } from '../site/js/train/noise.js';
 import { createScenery, lift, passage, wooded } from '../site/js/train/scenery.js';
 import { plateau } from '../site/js/train/plateau.js';
 
@@ -94,4 +94,19 @@ it('seats every farm on its own terrace, with the same buildings on a winter res
     return homes;
   };
   expect(visit(true)).toEqual(visit(false));
+});
+
+it('keeps tree trunks clear of cattle and hay bales on both valley layouts', () => {
+  let nearest = Infinity;
+  for (const i of [26, 35, 262]) {
+    const v = valley(i), { pasture } = plans[v.variant];
+    expect(pasture.some(p => p.cattle)).toBe(true);
+    expect(pasture.some(p => !p.cattle)).toBe(true);
+    farmLane(v, rng((Math.imul(i, 2654435761) ^ 0xca7e) >>> 0), (name, x, d) => {
+      if (d > 140) return;
+      for (const p of pasture) nearest = Math.min(nearest, Math.hypot(x - v.x - p.u * v.stretch, d - p.d));
+    });
+  }
+  expect(nearest).toBeGreaterThanOrEqual(3);
+  expect(nearest).toBeLessThan(Infinity);
 });

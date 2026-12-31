@@ -1,10 +1,9 @@
 // Two reusable landscapes. Group triangles into strips along the railway so
 // even the walls, animals and equipment share one draw in each view.
-import { VALLEY_HALF, VALLEY_FAR, STEP, FROM, ROW } from './valley.js';
+import { VALLEY_HALF, VALLEY_FAR, STEP, FROM, ROW, fieldBend } from './valley.js';
 import { rng } from './noise.js';
 
 export const FARM_FLOATS = 12, STRIP = 40;
-const warp = d => 12 * Math.sin(d / 51) + d * 0.17;
 
 export function buildFarm(plan, winter) {
   const { ground, heights, yards, road, channel, half } = plan;
@@ -21,7 +20,7 @@ export function buildFarm(plan, winter) {
       drive = Math.min(drive, across);
       yard = Math.min(yard, Math.max(across - 40, Math.abs(pad.d - d) - 11));
     }
-    data.push(u, grid[i], d, dx, 1, dz, d - road(u), drive, yard, -1, u - warp(d), d - channel(u));
+    data.push(u, grid[i], d, dx, 1, dz, d - road(u), drive, yard, -1, u - fieldBend(d), d - channel(u));
     if (u < VALLEY_HALF && d < VALLEY_FAR) {
       const j = i + ROW;
       bin(u).push(i, j, i + 1, j, j + 1, i + 1);
@@ -57,7 +56,7 @@ export function buildFarm(plan, winter) {
   for (let edge = -560; edge <= 336; edge += 112) {
     let prev;
     for (let d = 75; d < 302; d += 2.3) {
-      const u = edge + warp(d), y = ground(u, d);
+      const u = edge + fieldBend(d), y = ground(u, d);
       if (Math.abs(d - channel(u)) < half(u) + 9 || Math.abs(d - road(u)) < 5 || y < 1.5 ||
           yards.some(a => Math.abs(a.u - u) < 48 && Math.abs(a.d - d) < 19)) {
         prev = null;
@@ -76,34 +75,30 @@ export function buildFarm(plan, winter) {
     }
   }
   if (!winter) {
-    for (let plot = -5; plot < 4; plot++) {
-      const cattle = plot === -3 || plot === 0 || plot === 2;
-      for (let j = 0; j < (cattle ? 8 : 12); j++) {
-        const d = 90 + 39 * r(), u = plot * 112 + warp(d) + 11 + j * 7 + r() * 3;
-        const y = ground(u, d);
-        if (d > channel(u) - half(u) - 13 || y < 1.1) continue;
-        faces = bin(u);
-        // A foot of shade follows the surface, even on the sloping plots.
-        const shade = point(u, y + 0.054, d, 0, 1, 0, 0x302b17);
-        for (let k = 0; k < 8; k++) {
-          const angle = Math.PI * k / 4, a = u + 1.33 * Math.cos(angle), b = d + 0.86 * Math.sin(angle);
-          point(a, ground(a, b) + 0.043, b, 0, 1, 0, 0x585124);
-          faces.push(shade, shade + k + 1, shade + (k + 1) % 8 + 1);
-        }
-        if (!cattle) {
-          solid(u, y + 0.66, d, 1.64, 1.64, 1.6, 0xc19953, 10);
-          solid(u, y + 0.66, d - 0.81, 1.28, 1.28, 0.03, 0xaa7e42, 10);
-          continue;
-        }
-        const hide = r() < 0.48 ? 0x352c28 : 0x80432e, dir = r() < 0.5 ? -1 : 1;
-        for (const leg of [-0.65, 0.65]) for (const z of [-0.27, 0.27]) {
-          solid(u + leg + z * 0.28, y + 0.45, d + z, 0.18, 1.17, 0.16, hide);
-        }
-        solid(u, y + 1.12, d, 2.18, 1.02, 0.92, hide, 8, true);
-        solid(u - 0.33 * dir, y + 1.11, d, 0.91, 1.06, 0.98, 0xe5ddc9, 7, true);
-        solid(u + 0.93 * dir, y + 0.86, d, 0.68, 1.08, 0.64, hide, 7, true);
-        solid(u + 1.24 * dir, y + 0.44, d, 0.66, 0.7, 0.51, hide, 7, true);
+    for (const { u, d, cattle } of plan.pasture) {
+      const y = ground(u, d);
+      if (y < 1.1) continue;
+      faces = bin(u);
+      // A foot of shade follows the surface, even on the sloping plots.
+      const shade = point(u, y + 0.054, d, 0, 1, 0, 0x302b17);
+      for (let k = 0; k < 8; k++) {
+        const angle = Math.PI * k / 4, a = u + 1.33 * Math.cos(angle), b = d + 0.86 * Math.sin(angle);
+        point(a, ground(a, b) + 0.043, b, 0, 1, 0, 0x585124);
+        faces.push(shade, shade + k + 1, shade + (k + 1) % 8 + 1);
       }
+      if (!cattle) {
+        solid(u, y + 0.66, d, 1.64, 1.64, 1.6, 0xc19953, 10);
+        solid(u, y + 0.66, d - 0.81, 1.28, 1.28, 0.03, 0xaa7e42, 10);
+        continue;
+      }
+      const hide = r() < 0.48 ? 0x352c28 : 0x80432e, dir = r() < 0.5 ? -1 : 1;
+      for (const leg of [-0.65, 0.65]) for (const z of [-0.27, 0.27]) {
+        solid(u + leg + z * 0.28, y + 0.45, d + z, 0.18, 1.17, 0.16, hide);
+      }
+      solid(u, y + 1.12, d, 2.18, 1.02, 0.92, hide, 8, true);
+      solid(u - 0.33 * dir, y + 1.11, d, 0.91, 1.06, 0.98, 0xe5ddc9, 7, true);
+      solid(u + 0.93 * dir, y + 0.86, d, 0.68, 1.08, 0.64, hide, 7, true);
+      solid(u + 1.24 * dir, y + 0.44, d, 0.66, 0.7, 0.51, hide, 7, true);
     }
     const u = yards[1].u - 25, d = road(u), y = ground(u, d);
     faces = bin(u);
