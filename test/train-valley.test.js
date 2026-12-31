@@ -19,7 +19,10 @@ it('follows the valley uphill to a covered passage and emerges over an ordinary 
     expect(roof.gallery).toBe(false);
     expect(roof.x).toBe(cut.x);
     expect(roof.x).toBe(v.portal);
-    expect(arm(i + 1).x - roof.x).toBeGreaterThan(100);
+    // Cross the ridge itself, before the fjord comes into full view.
+    const crest = (roof.x - v.x) / v.stretch;
+    expect(crest).toBeGreaterThan(590);
+    expect(crest).toBeLessThan(705);
     expect(arm(i + 1).rise).toBe(18);
     const up = x => routeLift(x, lift(x));
     expect(up(v.x - 1000)).toBe(lift(v.x - 1000));

@@ -1097,10 +1097,10 @@ void main() {
     float blur = min(2.0, fwidth(dist));
     float road = 1.0 - smoothstep(1.8 - blur * 0.3, 2.9 + blur * 0.3, dist + fleck);
     float tracks = 1.0 - smoothstep(0.18, 0.49 + 0.28 * blur, abs(dist - 0.93));
-    float yard = 1.0 - smoothstep(-1.0, 4.0, vRoad.z + fleck);
+    float yard = 1.0 - smoothstep(-5.0, 5.0, vRoad.z + fleck + patchy * 8.0);
     vec3 lane = mix(vec3(0.56, 0.48, 0.38), vec3(0.57, 0.64, 0.74), uSnow) * (0.94 + fleck - 0.21 * tracks);
-    c = mix(c, lane, max(road, yard * 0.83) * (1.0 - smoothstep(440.0, 520.0, abs(p.x))));
-    c *= 1.0 - 0.45 * yard * smoothstep(9.0, 20.0, vRoad.x);
+    c = mix(c, lane, max(road, yard * 0.58) * (1.0 - smoothstep(440.0, 520.0, abs(p.x))));
+    c *= 1.0 - 0.18 * yard * smoothstep(12.0, 23.0, vRoad.x);
     vec3 shore = mix(gravel * vec3(0.66, 0.66, 0.62), gravel.g * vec3(0.81, 0.91, 1.05), uSnow);
     c = mix(shore, c, smoothstep(0.15, 1.65, vAt.y + fleck));
   }

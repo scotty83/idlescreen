@@ -26,10 +26,14 @@ export function valley(i) {
   let v = null;
   if (usable(i) && !usable(i - 2) && !usable(i - 3) && !usable(i - 4)) {
     const next = arm(i + 1), r = chance(i, 0x6da5);
-    let portal = next.x - 110 - 88 * r();
-    // Keep the kilometre board out of the rock.
-    if (Math.abs(portal - 1000 * Math.round(portal / 1000)) <= 49) portal -= 102;
-    v = { i, x: next.x - EXIT, portal, variant: 1 - (i & 1), stretch: 1.11 + 0.06 * r() };
+    const crest = 639 + 20 * r(), stretch = 1.11 + 0.06 * r();
+    // Cross the wooded ridge before the view opens down the next inlet.
+    // Move only as far as needed to clear the nearest kilometre board.
+    const x = next.x - EXIT;
+    let portal = x + crest * stretch;
+    const board = 1000 * Math.round(portal / 1000);
+    if (Math.abs(portal - board) < 50) portal = board + (portal < board ? -50 : 50);
+    v = { i, x, portal, variant: 1 - (i & 1), stretch };
   }
   if (places.size >= 32) places.clear();
   places.set(i, v);
@@ -51,7 +55,8 @@ export function routeLift(x, up) {
   if (!v) return up;
   const t = x - v.x;
   // Meet the ordinary climb to the next fjord while it is still rising.
-  const climb = 11 * smooth(-920, -410, t) + 5 * smooth(-300, 560, t);
+  const climb = 11 * smooth(-920, -410, t) + 5 * smooth(-300, 560, t)
+    + 2 * smooth(450, 650, t);
   return up + climb * (1 - up / arm(v.i + 1).rise) * (1 - smooth(EXIT - 250, EXIT, t));
 }
 
