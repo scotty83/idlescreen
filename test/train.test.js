@@ -8,16 +8,17 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
+import { high } from '../site/js/train/plateau.js';
 import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO, HALF_FOV } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, morningLight, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, RIDGES, TREE_FLOATS } from '../site/js/train/trees.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { ATLAS } from '../site/js/train/atlas.js';
-import { HARBOURS } from '../site/js/train/harbours.js';
+import { HARBOURS, PORTS } from '../site/js/train/harbours.js';
 import { HOUSES } from '../site/js/train/houses.js';
 import { BOATS } from '../site/js/train/boats.js';
-import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from '../site/js/train/homes.js';
+import { raiseHomes, raiseBoats, HOME_FLOATS, HOUSE_SHEETS, MOORING } from '../site/js/train/homes.js';
 import { CABINS, MOON_BOX, nextCabin } from '../site/js/train/cabins.js';
 import { ENTRIES } from '../site/js/train/cottages.js';
 import { SPIRES } from '../site/js/train/shaders.js';
@@ -53,6 +54,7 @@ describe('the land', () => {
 
   it('keeps open water in front of the far shore, and mountains behind it', () => {
     for (let x = 0; x < 60000; x += 530) {
+      if (high(x) > 0) continue; // up among the fells: train-plateau.test.js
       expect(landHeight(noise, x, 90)).toBeLessThan(0);
       expect(landHeight(noise, x, 8000)).toBeGreaterThan(30);
     }
@@ -518,7 +520,11 @@ describe('buildings', () => {
       expect(new Set(pair).size).toBe(pair.length);
       pair.forEach((name) => met.add(name));
     }
-    expect(met).toEqual(new Set(Object.keys(HOUSES.norway.models)));
+    const townOnly = ['merchant', 'seahouse', 'pension', 'villa', 'school', 'saltstore', 'postoffice', 'vicarage'];
+    expect(met).toEqual(new Set(Object.keys(HOUSES.norway.models).filter(name => !townOnly.includes(name))));
+    const town = new Set();
+    PORTS.town.build({ house: name => town.add(name), rock() {}, quay() {}, timber() {} });
+    for (const name of townOnly) expect(town.has(name), name).toBe(true);
     for (const name of met) for (const set of ['norway', 'norway-winter']) expect(HOUSES[set].models[name], name).toBeDefined();
   });
 });
@@ -1251,7 +1257,8 @@ describe('the hamlets', () => {
   it('are there until the whole of a building is out of the window', () => {
     const s = createScenery('norway', buildNoise());
     let last = new Map(), gone = 0;
-    for (let x = 300000; x < 400000; x += 20) {
+    // Include enough settled coast on either side of the empty plateaus.
+    for (let x = 300000; x < 440000; x += 20) {
       s.update(x);
       const now = new Map(s.view.homes.map((h) => [h.x, h]));
       const beyond = (h) => Math.abs(x - h.x) - h.d * 0.53 - MODELS[h.name].wide * h.size;
@@ -1291,6 +1298,35 @@ describe('the hamlets', () => {
 });
 
 describe('the building models', () => {
+  it('fits the town onto the same seasonal sheets without overlapping another face', () => {
+    for (const [set, { size: [w, h], models }] of Object.entries(HOUSES)) {
+      expect([w, h]).toEqual([2048, 2048]);
+      for (const [suffix, scale] of [['', 1], ['-lit', 2]]) {
+        expect(existsSync(`site/assets/train/houses-${set}${suffix}.webp`)).toBe(true);
+        const file = readFileSync(`site/assets/train/${HOUSE_SHEETS}-${set}${suffix}.webp`);
+        expect([file.readUInt16LE(26) & 0x3fff, file.readUInt16LE(28) & 0x3fff]).toEqual([w / scale, h / scale]);
+      }
+      // Allow a texel on the half-size window mask on each side of a face.
+      const used = new Uint8Array(w * h);
+      for (const [name, model] of Object.entries(models)) {
+        const data = new Int16Array(Uint8Array.from(atob(model.faces), c => c.charCodeAt(0)).buffer);
+        for (let i = 0; i < data.length;) {
+          const corners = data[i++], u = [], v = [];
+          for (let j = 0; j < corners; j++, i += 5) {
+            u.push((data[i + 3] + 32768) / 16);
+            v.push((data[i + 4] + 32768) / 16);
+          }
+          const left = Math.floor(Math.min(...u)) - 2, right = Math.ceil(Math.max(...u)) + 2;
+          const top = Math.floor(Math.min(...v)) - 2, bottom = Math.ceil(Math.max(...v)) + 2;
+          if (left < 0 || right > w || top < 0 || bottom > h) throw Error(`${set} ${name} lacks edge padding`);
+          for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+            if (used[y * w + x]++) throw Error(`${set} ${name} overlaps another face at ${x},${y}`);
+          }
+        }
+      }
+    }
+  });
+
   it('packs the rooms above the shingles in the 512 by 384 cottage texture', () => {
     const file = readFileSync('site/assets/train/cottage-rooms.webp');
     expect(file.toString('ascii', 8, 16)).toBe('WEBPVP8 ');
@@ -1440,9 +1476,9 @@ describe('the islands', () => {
     const mesh = raiseHomes('norway-winter'), noise = buildNoise(), seen = new Set();
     for (const winter of [false, true]) {
       const { update, view } = createScenery('norway', noise, winter);
-      for (const index of [3, 4, 7, 8, 12, 13, 16, 18, 20, 23, 24]) {
+      for (const index of [3, 4, 7, 8, 12, 13, 16, 18, 20, 23, 24, 29, 32]) {
         update(arm(index).x);
-        const port = view.islands.find(h => HARBOURS[h.name]);
+        const port = view.islands.find(h => PORTS[h.name]);
         for (let i = 0; i < view.cardCount * CARD_FLOATS; i += CARD_FLOATS) {
           if (view.cards[i + 10] !== 1 || view.cards[i + 4] !== 1) continue;
           expect(winter).toBe(true);
@@ -1462,7 +1498,7 @@ describe('the islands', () => {
         }
       }
     }
-    expect(seen.size).toBe(4);
+    expect(seen).toEqual(new Set(['soundfalse', 'soundtrue', 'havenfalse', 'haventrue', 'townfalse']));
   });
 
   it('keeps the working gear separate from the moored hull and deployed through a pass', () => {
@@ -1505,7 +1541,7 @@ describe('the islands', () => {
       for (let i = 0; i < 50; i++) {
         const a = arm(i);
         s.update(a.x);
-        for (const h of s.view.islands) if (HARBOURS[h.name]) {
+        for (const h of s.view.islands) if (PORTS[h.name]) {
           expect(a.rise).toBeGreaterThanOrEqual(18);
           for (const x of [-100, 0, 100]) for (const z of [-40, 0, 40]) {
             expect(landHeight(noise, h.x + h.size * (x * h.cos - z * h.sin),
@@ -1518,7 +1554,7 @@ describe('the islands', () => {
       // island must still be in the draw list, whichever skyline was baked.
       const { at, islands, lighting } = raiseHomes(winter ? 'norway-winter' : 'norway');
       const variants = new Map(ports.map(h => [h.name + h.alternate, h]));
-      expect(variants.size).toBe(Object.keys(HARBOURS).length * 2);
+      expect(variants.size).toBe(Object.keys(HARBOURS).length * 2 + 1); // the town has one skyline
       for (const h of variants.values()) {
         const model = islands[h.name], { first, count } = h.alternate ? model.alternate : model;
         const dusk = new Set();
@@ -1718,7 +1754,7 @@ describe('the islands', () => {
     for (let i = 1; i < along.length; i++) expect(along[i] - along[i - 1]).toBeGreaterThan(60);
     expect(met.length).toBeGreaterThan(40);
     expect(met.filter((name, i) => name === met[i - 1])).toEqual([]);
-    expect(new Set(far.values())).toEqual(new Set(['holm', 'beacon', 'spruces', 'pines', ...Object.keys(HARBOURS)]));
+    expect(new Set(far.values())).toEqual(new Set(['holm', 'beacon', 'spruces', 'pines', ...Object.keys(PORTS)]));
   }, 30000);
 });
 
@@ -1832,7 +1868,7 @@ describe('patterns on the land', () => {
       expect(wraps / travel, name).toBeCloseTo(1 / tile, 12);
     }
     const [, a, b] = engine.match(/u\.uGrain, frac\(x \/ (\d+)\), frac\(x \/ (\d+)\)/), grain = [...read('shaders').matchAll(/(?:(\d+)\.0 \* \()?(?:vP|p)\.x \/ (\d+)\.0 \+ uGrain\.([xy])/g)];
-    expect(grain).toHaveLength(4);
+    expect(grain).toHaveLength(6);
     for (const [, , tile, which] of grain) expect(tile).toBe(which === 'x' ? a : b);
   });
 });
@@ -1894,7 +1930,7 @@ describe('the far shore', () => {
         const island = s.view.islands.find((h) => {
           const dx = s.view.base + at - h.x, dz = d - h.d;
           const a = (dx * h.cos + dz * h.sin) / h.size, b = (dz * h.cos - dx * h.sin) / h.size;
-          if (HARBOURS[h.name]) return HARBOURS[h.name].trees.some(([, x, z, level]) =>
+          if (PORTS[h.name]) return PORTS[h.name].trees.some(([, x, z, level]) =>
             Math.abs(a * h.way - x) < 0.001 && Math.abs(b - z) < 0.001 && Math.abs(y / h.size - level + 0.25) < 0.001);
           return h.name === 'cabin' && (a / 14) ** 4 + (b / 5) ** 4 < 1;
         });

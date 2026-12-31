@@ -49,6 +49,10 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
+On some stretches, the view opens onto a high mountain plateau above
+the tree line. Elsewhere, look down into a narrow gorge where a river
+rushes between steep rock walls.
+
 Numbered kilometre posts pass close to the window. As the train passes
 the broken rock ledges at the end of a cutting, the view opens up over
 the fjord. In winter, snow settles on the ledges.
@@ -79,6 +83,12 @@ Across some of the wider fjords, fishing villages line the rocky islands.
 Look for red cabins, long net sheds and ochre warehouses along the timber
 quays. Fishing boats bob at their moorings. As dusk falls, the buildings
 light up at different times. Windows and quay lamps reflect in the water.
+
+On some of the largest fjords, a coastal town rises above the ferry
+landing. A green warehouse with twin gables stands on the quay.
+Look for the white merchant's house with a balcony, the blue post office
+and the church on the hill.
+
 In winter, woodsmoke drifts between the rooftops. On the open fjord,
 look for small fishing boats hauling in nets. You can follow the line
 of orange floats as it draws closer to the stern.

@@ -3,6 +3,7 @@
 import { rng } from './noise.js';
 import { SPEED } from './ride.js';
 import { ARM, arm, armMiddle, HALF_FOV, landHeight } from './scenery.js';
+import { gorge } from './gorge.js';
 
 export function meteor(x) {
   const stretch = 2300, i = Math.floor(x / stretch);
@@ -20,7 +21,7 @@ export const HALF_SPAN = 308;
 const HALF_TRAIN = 60; // five 24 m carriages
 export function bridge(noise, i) {
   const a = arm(i);
-  if (a.rise !== 12) return null;
+  if (a.rise !== 12 || gorge(i)) return null;
   const r = rng(Math.imul(i, 0x59893) ^ 0x66b);
   const d = 540 + 38 * r(), x = armMiddle(a, d), y = 32 + 10 * r();
   // The whole bridge must already be offscreen when its cell unloads.

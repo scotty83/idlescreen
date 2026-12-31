@@ -1,3 +1,5 @@
+import { TOWN } from './town.js';
+
 // Small fishing ports seen across the mouth of a fjord. Metres from the
 // island centre, with the train on the negative z side. Each waterfront
 // has its own berths so that the boats turn and reflect with the quay.
@@ -109,3 +111,6 @@ export const HARBOURS = {
     },
   },
 };
+
+// Every settlement on an island of its own, by the name of its mesh.
+export const PORTS = { ...HARBOURS, town: TOWN };

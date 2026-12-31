@@ -1,9 +1,12 @@
 // The buildings and the boats as triangles, unpacked from what houses.js and boats.js hold.
 import { HOUSES } from './houses.js';
 import { cottageSoffits, dressCottage } from './cottages.js';
-import { HARBOURS } from './harbours.js';
+import { PORTS } from './harbours.js';
 import { BOATS } from './boats.js';
 
+// The repacked town sheets match this set of UVs. Keep the previous sheets at
+// their original URLs for boards starting another ride before their next reload.
+export const HOUSE_SHEETS = 'houses-v2';
 export const HOME_FLOATS = 8; // position (out from the window is +z), normal, place on the sheet
 // Centre of the extended skerry along its local x axis, also used by the shallows.
 export const BEACON_OFFSET = 2.5;
@@ -289,10 +292,14 @@ function buildIslands(out, runs, winter, lights) {
   // Group the entire settlement in one run. The shelf under each group
   // of houses is level, with a broken rock skirt down to the water.
   function rock(x, z, width, depth, y) {
-    let ring = Array(32).fill([x, y, z]);
-    for (const [outward, high, rough] of [[0, y, 0], [3, y * 0.76, 0.6], [6, y * 0.33, 1], [9, -1, 0.8]]) {
+    // Round the lip of the taller hills, keeping the flat building sites intact.
+    const hill = y > 7, sides = hill ? 48 : 32;
+    let ring = Array(sides).fill([x, y, z]);
+    const slope = hill ? [[0, y, 0], [2.8, y - 0.55, 0.48], [6, y - 3.5, 1.1], [9, -1, 0.8]]
+      : [[0, y, 0], [3, y * 0.76, 0.6], [6, y * 0.33, 1], [9, -1, 0.8]];
+    for (const [outward, high, rough] of slope) {
       const next = ring.map((_, i) => {
-        const t = i * Math.PI / 16, c = Math.cos(t), s = Math.sin(t);
+        const t = i * 2 * Math.PI / sides, c = Math.cos(t), s = Math.sin(t);
         const rim = 1 / (c ** 6 + s ** 6) ** (1 / 6);
         const edge = (y > 4 ? 0.4 : 0.76) * (outward + rough * (1.5 * Math.cos(7 * t + x) + Math.sin(11 * t + z)));
         return [x + (width + edge) * c * rim, high + rough * Math.cos(9 * t + z), z + (depth + edge) * s * rim];
@@ -315,15 +322,20 @@ function buildIslands(out, runs, winter, lights) {
       }
     }
   }
-  for (const [name, port] of Object.entries(HARBOURS)) {
+  for (const [name, port] of Object.entries(PORTS)) {
     // Put a different skyline at either end of the shared waterfront.
     // Both views are contiguous, so either can be drawn in one call.
-    const kit = { rock, quay, house(name, x, z, ...rest) {
+    const kit = { rock, quay, timber, house(name, x, z, ...rest) {
       const from = out.length / HOME_FLOATS;
       building(name, x, z, ...rest);
       lights.push([name, from, 1 + Math.abs(Math.round(x * 137 + z * 79)) % 255]);
     } };
     const first = out.length / HOME_FLOATS;
+    if (!port.ridge) { // the town is rare enough to keep a single skyline
+      port.build(kit);
+      islands[name] = { first, count: out.length / HOME_FLOATS - first, berths: port.berths };
+      continue;
+    }
     port.ridge(kit, false);
     const start = out.length / HOME_FLOATS;
     port.build(kit);

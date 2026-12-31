@@ -6,19 +6,21 @@
 // Distances are metres. `x` runs along the track, `d` straight out from the
 // window, and the train moves toward +x, so the view slides to the left.
 
+import { ARM, arm, armMiddle, HALF_FOV, chance, draw, turns } from './fjords.js';
+export { ARM, arm, armMiddle, HALF_FOV, turns };
 import { ATLAS } from './atlas.js';
 import { HOUSES } from './houses.js';
 import { BOATS } from './boats.js';
 import { BANK, BEACON_OFFSET } from './homes.js';
-import { HARBOURS } from './harbours.js';
+import { HARBOURS, PORTS } from './harbours.js';
 import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 import { CUT_HEIGHT, RIDGES } from './trees.js';
 import { hutFlue } from './lineside.js';
 import { SPEED, SIDING_LEAD } from './ride.js';
 import { WHALE_REACH } from './wildlife.js';
-
-export const HALF_FOV = 0.53; // tan of half the horizontal view across the glass
+import { HEATH_STEP, above, crosses, heath, high, offers, strewn, upland, worn } from './plateau.js';
+import { GORGE_FROM, GORGE_HALF, gorgeAt, gorgeHeight, gorgeInView, gorgeWoods, gorgeSpray, hidesSea } from './gorge.js';
 
 export const ROUTES = {
   norway: { eye: 9, horizon: 0.56, seed: 1101 },
@@ -56,28 +58,6 @@ export function cloudBank(noise, mist, eye, ray, cloud, ceiling) {
 }
 
 const pick = (r, list) => list[Math.floor(r() * list.length)];
-const draw = (r, from, n) => {
-  const left = [...from], out = [];
-  while (out.length < n && left.length) out.push(...left.splice(Math.floor(r() * left.length), 1));
-  return out;
-};
-// A chance of its own for number `i` of anything, whoever asks and in whatever order.
-const chance = (i, salt) => rng((Math.imul(i, 0x2545f491) ^ salt) >>> 0);
-// What comes by as number `i` out of a list, a null being nothing at all: each once
-// before any comes again, in an order drawn afresh every time, and none twice
-// running (or, of a longer list, one of the last two).
-export function turns(list, i, salt) {
-  const n = list.length, at = Math.floor(i / n), kinds = (some) => some.filter(Boolean), gap = kinds(list).length > 5 ? 2 : 1;
-  const bag = (b) => {
-    const r = chance(b, salt);
-    let out = draw(r, list, n);
-    if (b % 2 === 0) return out; // the odd ones fit in between two that are settled
-    const last = kinds(bag(b - 1)).slice(-gap), next = kinds(bag(b + 1)).slice(0, gap);
-    while (kinds(out).slice(0, gap).some((k) => last.includes(k)) || kinds(out).slice(-gap).some((k) => next.includes(k))) out = draw(r, list, n);
-    return out;
-  };
-  return bag(at)[i - at * n];
-}
 // The character of the country, 0 to 1, slow to change as `t` counts on.
 const country = (t, salt) => {
   const i = Math.floor(t), a = chance(i, salt)(), b = chance(i + 1, salt)();
@@ -86,33 +66,9 @@ const country = (t, salt) => {
 
 // ---- the fjords ----
 
-// Every couple of kilometres there is room for an arm of the water to run back
-// into the mountains between steep walls. One in five is missing, never two
-// together nor one of the grand ones, and the rest are of three sizes. `x` is where its middle meets the
-// shore; it narrows all the way to `long`, and winds a little as it goes. `rise` is
-// how far the line climbs to pass it, metres.
-export const ARM = 2000;
 // The great ridges are blunt: one that runs straight at the window would
 // otherwise part snow from bare rock along a ruled line.
 const BLUNT = [0.008, 0.008, 0.02, 0.02, 0, 0], ROUND = 260, ARM_STEEP = 4.4, ARM_TALL = 0.06; // mirrored in shaders.js, terrain()
-const size = (i) => turns(['narrow', 'usual', 'middling', 'grand'], i, 0x4e1); // one of each in every four
-const missing = (i) => { const [a, b, c] = [i - 1, i, i + 1].map((k) => chance(k, 0x1f35)()); return b < 0.5 && b < a && b < c && size(i) !== 'grand'; };
-const arms = new Map(); // asked for all the time, and always the same few
-export function arm(i) {
-  let a = arms.get(i);
-  if (a) return a;
-  if (arms.size > 40) arms.clear();
-  const r = chance(i, 0x6a09), x = i * ARM + 600 + r() * 800, kind = size(i), [u, v] = [r(), r()], turn = r() * Math.PI * 2;
-  // A missing one keeps its place in the list, for the shader finds them by it: a
-  // ditch of no length, that reaches nowhere.
-  if (missing(i)) a = { x, wide: 10, long: 20, turn, rise: 0, none: true };
-  else if (kind === 'narrow') a = { x, wide: 125 + u * 45, long: 3200 + v * 1600, turn, rise: 12 };
-  else if (kind !== 'grand') a = { x, wide: 190 + u * 120, long: 4000 + v * 3500, turn, rise: 18 };
-  else a = { x, wide: 340 + u * 110, long: 5500 + v * 2000, turn, rise: 22 };
-  arms.set(i, a);
-  return a;
-}
-export const armMiddle = (a, d) => a.x + 0.10 * d * Math.sin(d / 1100 + a.turn);
 // Those that can shape the land in view from track position `x`: enough that one
 // joining or leaving the list is always out of sight.
 export const armsNear = (x) => [-3, -2, -1, 0, 1, 2, 3].map((k) => arm(Math.floor(x / ARM) + k));
@@ -122,7 +78,7 @@ export const armsNear = (x) => [-3, -2, -1, 0, 1, 2, 3].map((k) => arm(Math.floo
 // fjords. Rounding a moving texture coordinate can flip a whole tree at
 // the forest threshold. These offsets change only as cells enter the view.
 export function spruceTerrain(cell) {
-  const roots = [], banks = [], terrain = OCTAVES.slice(0, 8);
+  const roots = [], banks = [], highs = [], terrain = OCTAVES.slice(0, 8);
   for (let i = cell - 1; i <= cell + 1; i++) {
     const x = i * ARM;
     for (const [c, s] of terrain) roots.push(c * x - Math.floor(c * x), s * x - Math.floor(s * x));
@@ -130,8 +86,9 @@ export function spruceTerrain(cell) {
   for (let i = cell - 2; i <= cell + 2; i++) {
     const a = arm(i);
     banks.push(a.x - i * ARM, a.wide, a.long, a.turn);
+    highs.push(...offers(i));
   }
-  return { roots, banks };
+  return { roots, banks, highs };
 }
 
 // The line climbs along the mountainside to pass one, and the water opens out
@@ -177,8 +134,13 @@ export function shelterShade(x, roof) {
 // Between some fjords the line leaves the water and runs through forest: the
 // ground on our own side rises and hides the far shore for a minute or two.
 // Where one lies past fjord `i`, or null. Where a fjord is missing there is room
-// for two, one to each side of its place, or for a long one across it.
+// for two, one to each side of its place, or for a long one across it; but none
+// where the line climbs above the trees there (plateau.js).
 export function wood(i) {
+  const w = growth(i);
+  return w && crosses(w.x - w.half - 60, w.x + w.half + 60) ? null : w;
+}
+function growth(i) {
   const gone = arm(i).none ? i : arm(i + 1).none ? i + 1 : null, a = arm(gone === i ? i - 1 : i), b = arm(gone === i + 1 ? i + 2 : i + 1);
   const clear = (m) => 485 + Math.max(0, m.wide - 290), r = rng((Math.imul(i, 0x1b873593) ^ 0x3c1f) >>> 0);
   let from = a.x + clear(a), to = b.x - clear(b), long = false;
@@ -280,6 +242,8 @@ export function railwayAt(x) {
       // On the high approaches even the far edge of the platform
       // would slip below the dining car's sill.
       if (kind === 'station' && lift(p) > 7) continue;
+      // Nobody lives or loads wagons above the trees.
+      if (kind !== 'signal' && kind !== 'snowFence' && crosses(p - half - 40, p + half + 40)) continue;
       if (kind === 'level' || kind === 'siding') {
         const plot = Math.floor(p / YARD), mid = plot * YARD + 135;
         if (lift(p) > 5) continue;
@@ -327,6 +291,7 @@ export function laneCentre(site, d) {
 
 let yardOf = null, yardAt = null, yard = null;
 export function woodHeight(noise, x, d) {
+  if (high(x) > 0) return heath(noise, x, d); // no wood reaches there
   const y = woodSlope(noise, x, d), i = Math.round((x - 15) / YARD);
   // At 75 m the road crests, then dips out of sight before it ends.
   // Grade the whole width plus a grid cell, easing the verges into the bank.
@@ -403,8 +368,8 @@ export function wildlifeAt(noise, centre) {
   const x = cell * 900 + 180 + 540 * shore();
   // Inside the nearest shipping lane, well clear of the rising bank
   // and low enough for the rocks to show above the sill.
-  const up = Math.abs(x - centre) < 97 && shore() < 0.55 ? lift(x) : Infinity;
-  if (up < 8 &&
+  const up = Math.abs(x - centre) < 97 && shore() < 0.55 && !crosses(x - 100, x + 100) ? lift(x) : Infinity;
+  if (up < 8 && !gorgeAt(x, 60) &&
       !woodsNear(x).some(m => Math.abs(x - m.x) < m.half + 155) && !nearRailway(x, 48)) {
     // As the train climbs, keep the waterline above the summer grass
     // at 36.5 m (writeStrips), with a little margin for the moving view.
@@ -419,7 +384,7 @@ export function wildlifeAt(noise, centre) {
     }
   }
   const i = Math.floor(centre / ARM), a = arm(i), bird = chance(i, 0xea61);
-  if (!a.none && Math.abs(centre - a.x) < 155 && bird() < 0.64) {
+  if (!a.none && !gorgeAt(a.x) && Math.abs(centre - a.x) < 155 && bird() < 0.64) {
     animals.push({ name: 'eagle', x: a.x, y: ROUTES.norway.eye + a.rise + 9 + bird() * 4,
       d: 94 + bird() * 12, size: 1, way: bird() < 0.5 ? -1 : 1, phase: 6.28 * bird() });
   }
@@ -437,6 +402,14 @@ function armsAt(k) {
 // Height of the far shore at a point, the same answer the vertex shader gives. With
 // fewer `ridges`, its large shape alone.
 export function landHeight(noise, x, d, ridges = 6) {
+  return terrainAt(noise, x, d, ridges, false);
+}
+// Tree placement only needs the plateau weight. Away from the plateau this
+// avoids evaluating the shore and the ridge noise again for every tree.
+const landAloft = (noise, x, d) => terrainAt(noise, x, d, 0, true);
+function terrainAt(noise, x, d, ridges, treeLineOnly) {
+  const reach = upland(x, d);
+  if (treeLineOnly && !reach) return 0;
   const n = (i) => {
     const [c, s] = OCTAVES[i];
     return sampleNoise(noise, c * x - s * d, s * x + c * d);
@@ -450,7 +423,13 @@ export function landHeight(noise, x, d, ridges = 6) {
     e = Math.min(e, q);
     clear *= 1 - (1 - smooth(250, 1500, q)) * (1 - clamp((d / m.long - 1) / 0.4, 0, 1));
   }
-  const by = 1 - clear; // how much a fjord's wall this is
+  const aloft = reach && reach * smooth(0.1, 0.6, clear);
+  if (treeLineOnly) return aloft;
+  const h = mountains(d, ridges, n, e, 1 - clear);
+  return aloft ? worn(h, aloft, d, n(2), n(6)) : h;
+}
+// `e` is how far outside the nearest fjord, `by` how much a fjord's wall this is.
+function mountains(d, ridges, n, e, by) {
   const a = Math.min((d - 320 - 150 * n(6) - 60 * n(2)) * (1 + 1.5 * by), ARM_STEEP * e);
   const low = clamp(a * 0.15, -8, 48) - clamp(a * 0.15 - 20, 0, 28) ** 2 / 56;
   if (a < 40) return low;
@@ -505,8 +484,11 @@ function meshHeight(noise, x, d, [cols, rows]) {
 // houses.js), and those that belong on the water.
 const HOMES = HOUSES.norway.models, AFLOAT = ['boathouse', 'rorbuer', 'sauna', 'wharf', 'netshed', 'fishloft', 'smokehouse', 'fisherhut'];
 // Window centres either side of the door, then the chimney's x and
-// optional depth along the ridge, in model metres.
+// optional depth along the ridge and cap height, in model metres.
 const ROOMS = {
+  merchant: [-5, 5, -3.7], pension: [-3.48, 3.48, 5], villa: [-2.29, -0.49, 1.34, 1.65],
+  postoffice: [-3.36, 3.36, -4.51], vicarage: [-3.02, 3.02, 2.15],
+  school: [-4.9, 0.5, -3.1, 0, 7.89], // its bell tower stands higher than its flue
   strandhouse: [-2.15, 2.15, 0, 2.3], longhouse: [-3.8, 4.98, -1.35], bunkhouse: [-4, 2.7, 2.55],
   whitehouse: [-4.3, 4.3, -3.2], yellowhouse: [-3.5, 3.5, 2.8],
   redhouse: [-3.35, 2.5, -1.6], ochrehouse: [-2.95, 4.1, -0.8],
@@ -522,11 +504,15 @@ const ROOMS = {
 const REDS = ['redhouse', 'redbarn', 'turfcabin', 'boathouse', 'rorbuer', 'netshed', 'bunkhouse', 'smokehouse', 'fisherhut'];
 const YELLOWS = ['wharf', 'yellowhouse', 'ochrehouse', 'fishloft'];
 const CHURCHES = ['church', 'stavechurch'];
+// Keep the town's larger buildings off the small plots along the shore.
+// Preserve the order of the old pool so existing hamlets stay in place.
+const townOnly = ['merchant', 'seahouse', 'pension', 'villa', 'school', 'saltstore', 'postoffice', 'vicarage'];
+const hamletHomes = Object.keys(HOMES).filter(name => !CHURCHES.includes(name) && name !== 'wharf' && !townOnly.includes(name));
 export function hamlet(i) {
   const r = rng((Math.imul(i, 0x9e3779b1) ^ 0x51ed) >>> 0), n = pick(r, [1, 2, 2, 3, 3, 4, 5]);
-  const all = Object.keys(HOMES).filter((name) => !CHURCHES.includes(name) && name !== 'wharf'), odd = i % 2 !== 0, taken = odd ? [...hamlet(i - 1), ...hamlet(i + 1)] : [];
+  const odd = i % 2 !== 0, taken = odd ? [...hamlet(i - 1), ...hamlet(i + 1)] : [];
   const [red] = draw(r, REDS.filter((name) => !taken.includes(name)), 1);
-  const rest = draw(r, all.filter((name) => name !== red && !taken.includes(name) && (odd || !REDS.includes(name))), n - 1);
+  const rest = draw(r, hamletHomes.filter((name) => name !== red && !taken.includes(name) && (odd || !REDS.includes(name))), n - 1);
   rest.splice(Math.floor(r() * n), 0, red);
   const holy = CHURCHES[mod(i, 2)]; // the one kind on even stretches and the other on odd, so never side by side
   if (n > 1 && chance(i, 0x2c9)() < 0.13) rest[rest.findIndex((name) => name !== red)] = holy;
@@ -660,7 +646,7 @@ function lanes(noise, sprites, winter) {
       }
       return all;
     };
-    const all = lay();
+    const all = lay().filter(([, x, d]) => landAloft(noise, x, d) < 0.02);
     villages.set(i, all);
     return all;
   }
@@ -688,9 +674,48 @@ function lanes(noise, sprites, winter) {
         site.name = names[choice++ % names.length];
         site.flip = group % 2 !== 0;
       }
+      // The town takes the place of whatever the fjord would have had. The
+      // villages on either side keep the names they were given above.
+      const large = town(group);
+      if (large) sites[large.i - start] = { ...large.site, name: 'town', flip: group % 2 !== 0 };
       harbours.set(group, sites);
     }
     return harbours.get(group)[i - start];
+  }
+  // One larger town in every three groups, about an hour apart. Use only
+  // the first two groups, so two towns never come on successive grand
+  // fjords. Prefer a fjord that would otherwise have no village.
+  const towns = new Map();
+  function town(group) {
+    const k = Math.floor(group / 3);
+    if (!towns.has(k)) {
+      if (towns.size >= 3) towns.delete(towns.keys().next().value);
+      const first = chance(k, 0x70f1)() < 0.5 ? 0 : 1;
+      const options = [first, 1 - first].map(n => {
+        const g = 3 * k + n, i = [0, 1, 2, 3].map(j => 4 * g + j).find(j => arm(j).rise === 22);
+        return { group: g, i, site: settle(i), vacant: !locate(i) };
+      }).filter(o => o.site);
+      towns.set(k, options.find(o => o.vacant) ?? options[0] ?? null);
+    }
+    const found = towns.get(k);
+    return found?.group === group ? found : null;
+  }
+  // Farther out than a village, with open water at the ends and behind.
+  function settle(i) {
+    const a = arm(i), r = chance(i, 0x70f2), roof = passage(i).roof;
+    const d = 478 + 14 * r(), size = 1.18 + 0.07 * r();
+    const side = roof ? Math.sign(a.x - roof.x) : r() < 0.5 ? 1 : -1;
+    const turn = (r() - 0.5) * 0.24, cos = Math.cos(turn), sin = Math.sin(turn);
+    const [long, deep] = PORTS.town.clear, middle = armMiddle(a, d);
+    for (const dx of [70, 35, 0, -35, -70]) {
+      const x = middle + side * dx;
+      let open = true;
+      for (let u = -long; open && u <= long; u += 14) for (let v = -deep; v <= deep; v += 15.5) {
+        if (ground(x + size * (cos * u - sin * v), d + size * (sin * u + cos * v)) > -2) { open = false; break; }
+      }
+      if (open) return { x, d, size, cos, sin };
+    }
+    return null;
   }
   function locate(i, fallback = false) {
     const a = arm(i), port = chance(i, 0x2d35);
@@ -897,7 +922,7 @@ function lanes(noise, sprites, winter) {
       if (r() < 0.3) return;
       const at = x0 + r() * 60, some = 1 + Math.floor(r() * 3);
       const cut = spur(Math.floor(at / ARM));
-      if (cut && Math.abs(at - cut.x) < 41) return;
+      if ((cut && Math.abs(at - cut.x) < 41) || gorgeAt(at, 130 - GORGE_HALF)) return; // nor before a gorge
       const open = wooded(at, 48) <= 0.5, n = open ? some : 1; // before a wood one is enough, and all there is time to draw
       let x = at;
       for (const name of draw(r, ['near1', 'near2', 'near3', 'near4'], n)) { // no two alike
@@ -969,6 +994,17 @@ function lanes(noise, sprites, winter) {
       if (Math.abs(x - 15 - yard * YARD) < 22 && stands(yard)) return;
       put('nearmarker', x, 26.5, 3.9, 3.5, 1, false, 0.24, 0);
     } },
+    // Above the trees.
+    { len: HEATH_STEP, reach: WOOD_TO, own: true, fill(x0, r, put) {
+      strewn(noise, x0, r, winter, (name, x, d, h, deep, shade, turn = 0) => {
+        const far = 0.6 * h * (LIES.test(name) ? 1 : 0.5), [a, b] = [-1, 1].map((s) => floorHeight(noise, x + s * far * Math.cos(turn), d - s * far * Math.sin(turn)));
+        const y = Math.min(floorHeight(noise, x, d), (a + b) / 2);
+        if (y > -1) put(name, x, d, y - deep * h, h, shade, h > 0.9, turn, LIES.test(name) ? clamp((b - a) / (2 * far), -0.5, 0.5) : null, true);
+      });
+    } },
+    // The trees of a gorge (gorge.js), on its own walls. Last, and with a seed of its own:
+    // the others are drawn by their place in this list.
+    { len: 40, reach: 900, gorge: true, seed: 0x90e5, fill(x0, r, put) { gorgeWoods(noise, x0, 40, r, put); } },
   ];
   // Lays out the next hamlet before anything asks for it, on a frame with little else to do.
   all.ahead = (x) => { village(Math.floor((x + 800) / HAMLET) + 2); };
@@ -976,6 +1012,7 @@ function lanes(noise, sprites, winter) {
   // Keep the full 15 seconds of movement and wake clear of the bank.
   all.whale = centre => {
     const i = Math.floor(centre / ARM), a = arm(i);
+    if (gorgeAt(a.x)) return null;
     // Allow half a 20 m update step plus up to 33 m of channel bend.
     if (a.none || Math.abs(centre - a.x) > WHALE_REACH + 10 + 33) return null;
     const r = chance(i, 0xb10e);
@@ -1026,7 +1063,10 @@ function openPass(x, at, speed, d, wide, wakeWidth) {
   for (const m of woodsNear(meet)) {
     if (left < m.x + m.half + 140 && right > m.x - m.half - 140) return false;
   }
-  return true;
+  if (crosses(left, right)) return false;
+  // Nor where a gorge closes the channel: a ship would sail into its bank.
+  const g = gorgeAt(meet, Math.max(right - meet, meet - left));
+  return !g || left > g.x + GORGE_HALF || right < g.x - GORGE_HALF;
 }
 
 // Where a stream comes down the far side between two points of the line: from
@@ -1053,7 +1093,7 @@ export function stream(noise, x, r) {
 }
 export const FALL_FLOATS = 8; // x, y, d, side | way across, metres down, half-width, strength (-1 for spray)
 const MAX_FALLS = 2600; // corners
-export const WOOD_FLOATS = 7; // x, y, d, how shaded by the trees | slope along and out, what grows
+export const WOOD_FLOATS = 7; // x, y, d, how shaded by the trees (below 0, how far above them) | slope along and out, what grows
 const COVER = 0.45; // the most of the view one 30 m stretch's trees may fill, as the sum of (height / distance) squared: what they cost to draw
 const WOOD_COLS = 48; // 5 m each
 const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
@@ -1098,12 +1138,19 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array(WOOD_ROWS.length * WOOD_WIDTH * WOOD_FLOATS);
   let woodsBase = null;
-  const view = { woods, woodIndices, woodCorners: 0, dry: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodIndices, woodCorners: 0, dry: false, inland: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], gorge: null, landlocked: false, wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   const powder = [];
   const drifts = [];
   view.breeze = new Float32Array(2);
   let built = null; // the 20 m step the buffers were last written for
   let eagleAt, soaring;
+
+  function buried(name, x, d, y) {
+    if (!gorgeAt(x, 0.42 * Math.max(0, d - 330) + 160)) return false;
+    if (!HOMES[name] && !ISLES[name] && !PORTS[name]) return gorgeHeight(noise, x, d) > y + 1;
+    const wide = HOMES[name] ? 16 : 40;
+    return [-1, 0, 1].some((a) => [-1, 0, 1].some((b) => gorgeHeight(noise, x + a * wide, d + b * wide / 2) > Math.min(y, 0) - 1.5));
+  }
 
   function contents(k, i) {
     const lane = made[k];
@@ -1112,6 +1159,11 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     const list = [];
     function put(name, x, d, y, h, shade, grounded = false, flip = false, lean = null, byBrook = false) {
       const own = lane.own ? 5 : 0; // kinds from 5 up are the same, standing on our side
+      // Culled after its place is drawn, as below. What the plateau lays out itself has
+      // been thinned already, and comes with `byBrook`.
+      if (!byBrook && above(name, x, d, d < 160 ? high(x) : landAloft(noise, x, d) * (1 + Math.max(0, y) / 60))) return;
+      // A gorge lies over the old shore, and over all that stood on it.
+      if (!own && !lane.gorge && d > GORGE_FROM && buried(name, x, d, y)) return;
       // Leave the footpath open all the way through the gate, including
       // the brush in front of it. Cull after placement to keep the seed.
       if (d < 37) {
@@ -1130,30 +1182,31 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
           if (Math.abs(x - field.x) < span && !byBrook) return;
         }
       }
-      if (HARBOURS[name]) {
+      if (PORTS[name]) {
+        const port = PORTS[name];
         const { cos, sin } = lane.harbour(i);
         const way = flip ? -1 : 1;
-        const alternate = chance(i, 0x793)() < (name === 'haven' ? 0.28 : 0.5);
-        list.push({ x, d, wide: 150 * h, island: { name, x, d, size: h, way, cos, sin, alternate } });
+        const alternate = !!port.ridge && chance(i, 0x793)() < (name === 'haven' ? 0.28 : 0.5);
+        list.push({ x, d, wide: (port.reach ?? 150) * h, island: { name, x, d, size: h, way, cos, sin, alternate } });
         if (winter) {
           // Replay the same building placements as the baked harbour mesh,
           // including its alternate skyline and the island's handedness.
-          const kit = { rock() {}, quay() {}, house(model, a, b, size, turn, floor) {
+          const kit = { rock() {}, quay() {}, timber() {}, house(model, a, b, size, turn, floor) {
             const rooms = ROOMS[model];
             if (rooms?.[2] == null) return;
             const fire = chance(i, Math.round(a * 137 + b * 79));
             if (fire() > 0.42) return;
-            const [, , across, back = 0] = rooms;
+            const [, , across, back = 0, cap = HOUSES['norway-winter'].models[model].top] = rooms;
             const u = way * (a + size * (across * Math.cos(turn) - back * Math.sin(turn)));
             const v = b + size * (across * Math.sin(turn) + back * Math.cos(turn));
             list.push({ x: x + h * (u * cos - v * sin), d: d + h * (u * sin + v * cos),
-              y: h * (floor - 0.03 + size * HOUSES['norway-winter'].models[model].top),
+              y: h * (floor - 0.03 + size * cap),
               h: 12 * h, wide: 21 * h, u: 1, v: 0, w: 0, th: 0, shade: 1, kind: 1, hue: fire() });
           } };
-          HARBOURS[name].build(kit);
-          HARBOURS[name].ridge(kit, alternate);
+          port.build(kit);
+          port.ridge?.(kit, alternate);
         }
-        for (const [tree, a, b, level, tall] of HARBOURS[name].trees) {
+        for (const [tree, a, b, level, tall] of port.trees) {
           put(tree, x + h * (a * way * cos - b * sin), d + h * (a * way * sin + b * cos), (level - 0.25) * h, tall * h, 0.90);
         }
         return;
@@ -1225,16 +1278,18 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       // A little warmer or cooler than its neighbours.
       list.push({ x, d, y, h, u: flip ? u + w : u, v, w: flip ? -w : w, th, wide, shade, kind: own, hue: lean ?? Math.abs((x * 7.31 + d * 3.17) % 2) - 1, tree, isle: !!ISLES[name], turn: typeof flip === 'number' ? flip : Math.abs(x * 12.9898 + d * 4.1) % (2 * Math.PI) });
     }
-    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (seed + k * 7919)) >>> 0), put, i);
+    lane.fill(i * lane.len, rng((Math.imul(i, 2654435761) ^ (lane.seed ?? seed + k * 7919)) >>> 0), put, i);
     // Low plumes over the open channel, behind the harbours. Cache them
     // with the islands so they drift in place across scenery rebuilds.
     if (winter && lane.harbour) {
-      const inlet = arm(i), r = chance(i, 0x5ea5);
-      if (!inlet.none) for (let j = 0; j < 5; j++) {
+      const inlet = arm(i), r = chance(i, 0x5ea5), site = lane.harbour(i);
+      // The town reaches farther out than a village. No plume cuts its hill.
+      const from = site?.name === 'town' ? site.d + 80 * site.size : 0;
+      if (!inlet.none && !gorgeAt(inlet.x)) for (let j = 0; j < 5; j++) {
         const d = 540 + 142 * j + 96 * r();
         const x = armMiddle(inlet, d) + (r() - 0.5) * 1.35 * inlet.wide;
         const wide = Math.min(120 + 150 * r(), 1.1 * inlet.wide);
-        if ([-0.45, 0, 0.45].some(t => landHeight(noise, x + t * wide, d) > -1)) continue;
+        if (d < from || [-0.45, 0, 0.45].some(t => landHeight(noise, x + t * wide, d) > -1)) continue;
         list.push({ x, d, y: 0, h: 13 + 16 * r(), wide, u: r(), v: r(), w: wide / 1050, th: 0.065,
           shade: 0.36 + 0.26 * r(), kind: -1, hue: 0 });
       }
@@ -1255,8 +1310,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     // the same seed heads would stand one behind another.
     for (const [d, y, h, p, tile] of [[24.2, 3.9, 1.1, 0.15, 9], [25.6, 3.9, 1.15, 0.5, -10.3], [27.2, 3.85, 1.2, 0.87, 8.1], [29, 3.72, 1.3, 0.27, 9.7], [31, 3.5, 1.4, 0.71, -8.7], [33.5, 3.2, 1.5, 0.43, 10.9], [36.5, 2.8, 1.6, 0.62, -9.4], [40, 2.2, 1.6, 0.1, 8.4]]) {
       const k = 0.70 + (40 - d) * 0.017;
-      const tint = [k * 0.92, k * 0.94, k * 0.86], height = winter ? h * 0.62 : h;
-      const { site, base } = view;
+      const { site, base } = view, up = high(base + 10);
+      // Above the trees it is sedge, short and rusty.
+      const tint = [k * (0.92 + 0.20 * up), k * (0.94 - 0.06 * up), k * (0.86 - 0.18 * up)], height = (winter ? h * 0.62 : h) * (1 - 0.42 * up);
       if (site && (site.kind === 'level' || (['station', 'siding'].includes(site.kind) && d < 36)
           || (site.kind === 'maintenance' && d >= 25 && d < 33))) {
         const gap = site.kind === 'level' ? 3.5 : site.half;
@@ -1269,7 +1325,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   // The forest floor is fixed in world space. Walking forward one step
   // brings just four new columns into view. Rebase the others exactly.
   function writeWoods(x) {
-    const present = [-140, -70, 0, 70, 140].some((o) => wooded(x + o, WOOD_FROM) > 0);
+    const present = [-140, -70, 0, 70, 140].some((o) => wooded(x + o, WOOD_FROM) > 0 || high(x + o) > 0);
     const kept = woodsBase !== null && view.base === woodsBase + 20 ? WOOD_WIDTH - 4 : 0;
     woodsBase = present ? view.base : null;
     view.woodCorners = present ? woodIndices.length : 0;
@@ -1282,20 +1338,23 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       for (let c = kept; c < WOOD_WIDTH; c++) {
         const dx = c * 5 - 110, px = view.base + dx;
         const home = cabinAt(Math.round((px - 15) / YARD));
-        const open = home ? smooth(12, 24, Math.abs(px - home.x)) : 1;
+        const up = high(px), open = home ? smooth(12, 24, Math.abs(px - home.x)) : 1;
         for (let r = 0; r < WOOD_ROWS.length; r++) {
           const d = WOOD_ROWS[r], y = woodHeight(noise, px, d);
-          woods.set([dx, y, d, smooth(-0.24, 0.06, grove(noise, px, d)) * open,
+          woods.set([dx, y, d, up ? -up : smooth(-0.24, 0.06, grove(noise, px, d)) * open,
             (woodHeight(noise, px + 3, d) - y) / 3, (woodHeight(noise, px, d + 3) - y) / 3,
-            sampleNoise(noise, px / 2600, d / 1500 + 0.3)], (r * WOOD_WIDTH + c) * WOOD_FLOATS);
+            sampleNoise(noise, px / 2600, d / 1500 + 0.3) + 0.24 * up], (r * WOOD_WIDTH + c) * WOOD_FLOATS);
         }
       }
     }
     // Between which points of their brow, from `base`, the water still shows, with
     // some to spare: only there is anything reflected, and nothing if they hide it all.
-    const open = Array.from({ length: 16 }, (_, k) => k * 10 - 65).filter((at) => woodHeight(noise, view.base + at, BROW) <= 9.6);
+    const open = Array.from({ length: 16 }, (_, k) => k * 10 - 65).filter((at) => woodHeight(noise, view.base + at, BROW) <= 9.6
+      // Nor where a plateau lies all the way out along that line of sight.
+      && ![0, 1, 3, 4.6].every((k) => high(view.base + at * k) === 1));
     view.dry = !open.length;
-    view.wet = [open[0] - 12, open.at(-1) + 12];
+    view.inland = view.dry && high(view.base) > 0;
+    view.wet = view.dry ? [0, 0] : [open[0] - 12, open.at(-1) + 12];
   }
 
   // At most one stream to a stretch of line, laid out as triangles once.
@@ -1307,7 +1366,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     const r = rng((Math.imul(i, 0x2c1b3c6d) ^ 0x77) >>> 0);
     for (let tries = 0; tries < 12 && list.length < 1; tries++) {
       const path = stream(noise, (i + r()) * REACH, r), body = 1.3 + r() * 2.2;
-      if (!path) continue;
+      if (!path || path.some(([x, y, d]) => gorgeHeight(noise, x, d) > y - 2)) continue;
       const step = path.map(() => 0.65 + 0.7 * r()); // over ledges it spreads, in clefts it closes up
       // Start each winter stream at a different point in the ice texture.
       const offset = winter ? r() * 2100 : 0;
@@ -1345,6 +1404,13 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       for (let k = 0; k + 1 < corners.length; k++) strip(corners[k], corners[k + 1]);
       if (!winter) strip(...spray);
     }
+    if (view.gorge) for (const cloud of gorgeSpray(view.gorge)) {
+      if (Math.abs(cloud.x - view.base - 10) > cloud.d * HALF_FOV * 1.1 + cloud.wide + 12) continue;
+      if (n + 6 > MAX_FALLS) break;
+      const put = (y, side) => falls.set([cloud.x - view.base, cloud.y + y * cloud.high, cloud.d, side, 0, y, cloud.wide, -cloud.much], n++ * FALL_FLOATS);
+      put(0, -1); put(0, 1); put(1, -1); put(1, -1); put(0, 1); put(1, 1);
+      view.nearestFall = Math.min(view.nearestFall, cloud.d);
+    }
     view.fallCorners = n;
   }
 
@@ -1355,6 +1421,8 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     built = step;
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
+    view.gorge = gorgeInView(view.base + 10);
+    view.landlocked = !!view.gorge && hidesSea(noise, view.gorge, view.base + 10, lift(view.base + 10) + ROUTES.norway.eye);
     // The far bend stays in view longer than the barrier, even while a
     // neighbouring site is buffered. Include ten metres for the rebuild.
     const lane = railwayAt(view.base + 10).lane;
@@ -1510,6 +1578,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
         if (wakeVisible) add(wake, 0.02, d, wakeWidth, -way * Math.sin(veer) * wide / wakeWidth, mod(i, 31) / 31, 0, 0, wide * WAKE_LENGTH, -way, 4, hauling ? foam * 0.30 : foam);
       }
     }
+    gulls *= 1 - smooth(0, 0.3, high(x)); // no sea, no gulls
+    // Let flocks fade before they could fly through the walls of a gorge.
+    if (view.gorge) gulls *= smooth(GORGE_HALF, GORGE_HALF + 65, Math.abs(x - view.gorge.x));
     if (gulls > 0.01) { // 0 to 1: how plainly they show
       // Some flocks start on the lip of a skerry. Leave in a stagger,
       // beating hard at first, then glide out over the water. Finish

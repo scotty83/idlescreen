@@ -22,8 +22,10 @@ import { stationHour, morningLight, moodNow, moodName, lampsDue, snowLies, lookF
 import { createPacer, stepsFor } from './pacer.js';
 import { trainBarred, openContext, trainFalls, beginRun, largePictures, ridePace } from './board.js';
 import { growTrees, TREE_FLOATS, CUT_HEIGHT, RIDGES } from './trees.js';
-import { raiseHomes, raiseBoats, HOME_FLOATS, MOORING } from './homes.js';
+import { raiseHomes, raiseBoats, HOME_FLOATS, HOUSE_SHEETS, MOORING } from './homes.js';
 import { crossings, meteor } from './crossings.js';
+import { CLIMB, high, offers } from './plateau.js';
+import { GORGE_FLOATS, RIVER_FLOATS, FOAM_SIZE, buildGorge, gorgeHeight } from './gorge.js';
 import { trainSound } from './sound.js';
 import { beacon } from './signals.js';
 import * as S from './shaders.js';
@@ -233,13 +235,14 @@ function landscape(route, winter) {
     homes: raiseHomes(winter ? `${route}-winter` : route), fleet: raiseBoats(),
     land: grid(LAND_GRID), mirror: grid(MIRROR_GRID),
   };
+  cached.gorge = buildGorge(cached.levels[0]);
   return cached;
 }
 
 function createRenderer(gl, route, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
   const source = landscape(route, winter), noise = source.levels[0];
-  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, blow: S.BLOW, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, blow: S.BLOW, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, gorge: S.GORGE, river: S.RIVER, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, source.levels),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -251,8 +254,13 @@ function createRenderer(gl, route, art, winter, still) {
     walls: imageTexture(gl, art.walls), panes: imageTexture(gl, art.panes), hulls: imageTexture(gl, art.hulls), ports: imageTexture(gl, art.ports),
     grass: imageTexture(gl, art.grass, { repeat: true, premultiply: true }),
   };
+  tex.foam = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex.foam);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ...FOAM_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, source.gorge.foam);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) for (const [t, most] of [...[tex.canopy, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes, tex.hulls, tex.cottage].filter(Boolean).map((t) => [t, 4]), ...(winter ? [] : [[tex.berry, 2], [tex.heath, 2]])]) {
+  if (aniso) for (const [t, most] of [...[tex.canopy, tex.foam, tex.atlas, tex.foliage, tex.grass, tex.walls, tex.panes, tex.hulls, tex.cottage].filter(Boolean).map((t) => [t, 4]), ...(winter ? [] : [[tex.berry, 2], [tex.heath, 2]])]) {
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, most);
   }
@@ -318,6 +326,22 @@ function createRenderer(gl, route, art, winter, still) {
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, WILD_FLOATS * 4, offset * 4);
     });
   });
+  const canyon = { count: source.gorge.index.length, vao: vao(() => {
+    buffer(source.gorge.at);
+    buffer(source.gorge.index, gl.ELEMENT_ARRAY_BUFFER);
+    [[3, 0], [3, 3], [4, 6]].forEach(([size, offset], i) => {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, size, gl.FLOAT, false, GORGE_FLOATS * 4, offset * 4);
+    });
+  }) };
+  const river = { count: source.gorge.flow.length, vao: vao(() => {
+    buffer(source.gorge.river);
+    buffer(source.gorge.flow, gl.ELEMENT_ARRAY_BUFFER);
+    [[3, 0], [2, 3], [3, 5]].forEach(([size, offset], i) => {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, size, gl.FLOAT, false, RIVER_FLOATS * 4, offset * 4);
+    });
+  }) };
   const models = source.models, plate = kilometrePlate(gl);
   // Pine and birch share one mesh on both banks. Spruce have a separate one up close.
   const FOREST = Object.keys(models).filter((k) => /^(pine|birch)/.test(k));
@@ -446,8 +470,8 @@ function createRenderer(gl, route, art, winter, still) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  const octaves = new Float32Array(40), arms = new Float32Array(28);
-  let spruceCell;
+  const octaves = new Float32Array(40), arms = new Float32Array(28), highs = new Float32Array(14);
+  let spruceCell, plateauCell;
 
   // How hard it is snowing at this point of the line, 0 to 1: showers a few
   // minutes long with clear sky between, for the northern lights.
@@ -460,7 +484,8 @@ function createRenderer(gl, route, art, winter, still) {
   let ridge = 0, highest = 0, looked = -1, open = 1; // -1: not looked yet tonight
   const slopeAt = (x, above, row) => {
     const d = LAND_FROM * (LAND_TO / LAND_FROM) ** (row / (ROWS_OUT - 1));
-    return (landHeight(noise, x + MOON[0] * d, d) - above) / d;
+    const at = x + MOON[0] * d, land = landHeight(noise, at, d);
+    return ((scenery.view.gorge ? Math.max(land, gorgeHeight(noise, at, d)) : land) - above) / d;
   };
   function moonlight(x, above, bank, shift, mood, fall, passed, transmission) {
     const lit = Array(MOON_COLUMNS).fill(0);
@@ -581,9 +606,14 @@ function createRenderer(gl, route, art, winter, still) {
     scenery.move(x, clock, flying, boatOrigin);
     upload(movers.buf, scenery.view.movers, scenery.view.moverCount * CARD_FLOATS);
     armsNear(x).forEach((a, i) => arms.set([a.x - x, a.wide, a.long, a.turn], i * 4));
+    const homeCell = Math.floor(x / ARM);
+    if (homeCell !== plateauCell) {
+      for (let i = 0; i < 7; i++) highs.set(offers(homeCell + i - 3), i * 2);
+      plateauCell = homeCell;
+    }
     // Our own bank climbs with the train, but not quite as far, so that it falls
     // away enough to show the boats below.
-    const up = lift(x), above = eye + up, bank = eye + 0.4 + KEEPS * up;
+    const up = lift(x), summit = high(x), gained = CLIMB * summit, above = eye + up + gained, bank = eye + 0.4 + KEEPS * up;
     const shift = scenery.view.base - x;
     // Travel reaches the shaders only as a position within a repeating tile,
     // worked out here in double precision, so week two is as sharp as minute one.
@@ -609,6 +639,9 @@ function createRenderer(gl, route, art, winter, still) {
       if (u.uNoise) gl.uniform1i(u.uNoise, 0);
       if (u.uOct) gl.uniform4fv(u.uOct, octaves);
       if (u.uArm) { gl.uniform4fv(u.uArm, arms); gl.uniform1f(u.uCell, x - Math.floor(x / ARM) * ARM); }
+      if (u.uHigh) gl.uniform2fv(u.uHigh, highs);
+      if (u.uSummit) gl.uniform1f(u.uSummit, summit);
+      if (u.uGorge) { const g = scenery.view.gorge; gl.uniform4f(u.uGorge, g.x - x, g.turn, g.way, 0); }
       if (u.uGrain) gl.uniform2f(u.uGrain, frac(x / 640), frac(x / 290));
       if (u.uShift) gl.uniform1f(u.uShift, shift);
       if (u.uLane) {
@@ -674,6 +707,18 @@ function createRenderer(gl, route, art, winter, still) {
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, span.passing ? 18 : 13);
         if (feather) gl.disable(gl.BLEND);
       }
+    };
+    // A gorge stands over the shore behind it, and hides the costlier hills.
+    const canyonland = (mirror) => {
+      if (!scenery.view.gorge) return;
+      gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+      const u = use(prog.gorge, mirror);
+      unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1); unit(2, tex.rock); gl.uniform1i(u.uRock, 2); unit(3, tex.berry); gl.uniform1i(u.uBerry, 3);
+      gl.bindVertexArray(canyon.vao); gl.drawElements(gl.TRIANGLES, canyon.count, gl.UNSIGNED_SHORT, 0);
+      if (mirror) return; // the river runs behind the bank that the fjord reflects
+      const r = use(prog.river, false);
+      unit(1, tex.foam); gl.uniform1i(r.uFoam, 1); gl.uniform1f(r.uRun, frac(clock / 26));
+      gl.bindVertexArray(river.vao); gl.drawElements(gl.TRIANGLES, river.count, gl.UNSIGNED_SHORT, 0);
     };
     const wood = (mirror) => {
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
@@ -874,7 +919,7 @@ function createRenderer(gl, route, art, winter, still) {
       const ray = (p * nose[3] - nose[2]) / (nose[3] + p * nose[2]);
       return Math.round(plain(0.5 + ray / (2 * HALF_FOV)) * seen.w);
     };
-    const { dry, wet } = scenery.view;
+    const { wet } = scenery.view, dry = scenery.view.dry || scenery.view.landlocked;
     const left = dry ? 0 : column(wet[0]), right = dry ? 0 : column(wet[1]);
     if (right > left) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.raw); gl.viewport(0, 0, seen.w, seen.h);
@@ -888,7 +933,7 @@ function createRenderer(gl, route, art, winter, still) {
         first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, right - left, Math.max(1, row(0.004) - low));
-      wipe(); wood(true); animals(true); houses(true); backdrop(true); standing(true);
+      wipe(); wood(true); animals(true); houses(true); canyonland(true); backdrop(true); standing(true);
       gl.depthMask(true);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, seen.fbo); // still no more than the scissors let through
       gl.blitFramebuffer(0, 0, seen.w, seen.h, 0, 0, seen.w, seen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -949,11 +994,12 @@ function createRenderer(gl, route, art, winter, still) {
       const u = use(prog.woods, false);
       if (field) gl.uniform4f(u.uField, field.x - x, field.bridge ? 2 : 1, field.variant ? -1 : 1, frac(clock / 48));
       else gl.uniform4f(u.uField, 0, 0, 0, 0);
-      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uFloor, frac(x / 24)); gl.uniform1f(u.uAwash, Math.max(0, bank - above));
-      unit(1, tex.berry); gl.uniform1i(u.uBerry, 1); unit(2, tex.heath); gl.uniform1i(u.uHeath, 2);
+      gl.uniform1f(u.uEye, bank + sway); gl.uniform1f(u.uFloor, frac(x / 24)); gl.uniform1f(u.uAwash, Math.max(-gained, bank - above));
+      unit(1, tex.berry); gl.uniform1i(u.uBerry, 1); unit(2, tex.heath); gl.uniform1i(u.uHeath, 2); unit(3, tex.rock); gl.uniform1i(u.uRock, 3);
       gl.bindVertexArray(woods.vao); gl.drawElements(gl.TRIANGLES, scenery.view.woodCorners, gl.UNSIGNED_SHORT, 0);
     }
-    {
+    canyonland(false);
+    const fjord = () => {
       const u = use(prog.water, false);
       unit(1, seen.tex); gl.uniform1i(u.uSeen, 1);
       gl.uniform4f(u.uLights, light, first, last, bottom);
@@ -964,14 +1010,16 @@ function createRenderer(gl, route, art, winter, still) {
       gl.uniform4fv(u.uShoals, scenery.view.shoals);
       gl.uniform3fv(u.uWater, look.water);
       gl.bindVertexArray(water.vao); gl.drawArrays(gl.TRIANGLES, 0, water.count);
-    }
+    };
+    if (!scenery.view.inland) fjord();
     if (smoothed) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     {
       const u = use(prog.spires, false);
       unit(1, tex.canopy); gl.uniform1i(u.uCanopy, 1);
       const cell = Math.floor(x / ARM), base = Math.floor(x / GRID_PERIOD) * GRID_PERIOD;
       if (cell !== spruceCell) {
-        const { roots, banks } = spruceTerrain(cell);
+        const { roots, banks, highs } = spruceTerrain(cell);
+        gl.uniform2fv(u.uTops, highs);
         gl.uniform2fv(u.uRoots, roots);
         gl.uniform4fv(u.uBanks, banks);
         spruceCell = cell;
@@ -982,6 +1030,9 @@ function createRenderer(gl, route, art, winter, still) {
     }
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     backdrop(false);
+    // Up on the plateau the land hides it, all but a far fjord perhaps: behind the
+    // hills, then, so that none of it is shaded for nothing.
+    if (scenery.view.inland) fjord();
     standing(false);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, raw.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flatView.fbo);
     gl.depthMask(true);
@@ -1229,7 +1280,7 @@ export async function createTrain(host, { route, before = null, gear = null, loc
   let paint, pacer, gpu;
   try {
     const sky = SKIES[route], set = winter ? `${route}-winter` : route;
-    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `houses-${set}`, panes: `houses-${set}-lit`, hulls: 'boats', ports: 'boats-lit', grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
+    const names = { day: `${sky}-day`, gold: `${sky}-gold`, atlas: set, glow: `${set}-lit`, walls: `${HOUSE_SHEETS}-${set}`, panes: `${HOUSE_SHEETS}-${set}-lit`, hulls: 'boats', ports: 'boats-lit', grass: 'grass', foliage: 'foliage', canopy: 'canopy', rock: 'rock', berry: 'floor-berry', heath: 'floor-heath' };
     const [, cottage, ...pictures] = await Promise.all([
       loadCabin(cabin in CABINS ? cabin : 'oak', picture, big, on, winter, gone).then((first) => {
         // Give stop() ownership even if a scenery picture fails later.
