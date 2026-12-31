@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildNoise } from '../site/js/train/noise.js';
+import { GORGE_STEP, gorgeIndices, mirrorStands } from '../site/js/train/engine.js';
 import { SPEED } from '../site/js/train/ride.js';
 import { growTrees } from '../site/js/train/trees.js';
 import { bridge } from '../site/js/train/crossings.js';
@@ -9,7 +10,7 @@ import {
 } from '../site/js/train/scenery.js';
 import {
   FOAM_FROM, FOAM_SIZE, FOAM_TO, GORGE_FLOATS, GORGE_HALF, GORGE_TO, LEDGES, RIVER_FLOATS, besideRiver, boulders, buildGorge,
-  foamMap, gorge, gorgeAt, gorgeHeight, gorgeInView, gorgeShape, hidesSea, intoGorge, outOfGorge, riverHalf, riverHeight, riverMiddle,
+  foamMap, gorge, gorgeAt, gorgeHeight, gorgeInView, gorgeShape, gorgeWater, intoGorge, outOfGorge, riverHalf, riverHeight, riverMiddle,
 } from '../site/js/train/gorge.js';
 
 const noise = buildNoise();
@@ -117,6 +118,41 @@ describe('the model', () => {
     }
   });
 
+  it('keeps the waterline and every triangle that can enter a travel bin, in draw order', () => {
+    const { at, index } = model, { elements, bins } = gorgeIndices(model);
+    expect(elements.subarray(0, index.length)).toEqual(index); // fallback at extreme yaw
+    expect(elements.byteLength).toBeLessThan(2500000);
+    expect(bins.get(2).count).toBeLessThan(index.length / 2);
+    // No full-mesh fallback on either approach, even at the end of
+    // the last 20 m step for which the gorge is in view.
+    const g = all[0];
+    for (let dx = 0; gorgeInView(g.x + dx); dx++) {
+      for (const sign of [-1, 1]) {
+        const k = Math.round(sign * (dx + 10) / GORGE_STEP);
+        if (!bins.has(k)) throw Error('missing approach bin ' + k);
+      }
+    }
+    for (const side of [-1, 1]) expect(bins.get(side * 6).count).toBeLessThan(index.length / 16);
+    for (const [k, { count, offset }] of bins) {
+      const start = offset / elements.BYTES_PER_ELEMENT;
+      let next = start;
+      for (let i = 0; i < index.length; i += 3) {
+        let left = true, right = true, submerged = true;
+        for (let j = i; j < i + 3; j++) {
+          const v = index[j] * GORGE_FLOATS, x = at[v] - k * GORGE_STEP;
+          const edge = GORGE_STEP / 2 + (HALF_FOV * 1.04 + 0.10) * at[v + 2];
+          if (x >= -edge) left = false;
+          if (x <= edge) right = false;
+          if (at[v + 1] >= -0.02) submerged = false;
+        }
+        if (submerged) throw Error('submerged triangle ' + i);
+        if (next < start + count && elements[next] === index[i] && elements[next + 1] === index[i + 1] && elements[next + 2] === index[i + 2]) next += 3;
+        else if (!left && !right) throw Error('missing triangle ' + i + ' in bin ' + k);
+      }
+      expect(next).toBe(start + count);
+    }
+  });
+
   it('comes down into the ground at its ends, with no cut edge to see', () => {
     const { height } = gorgeShape(noise);
     for (let d = 100; d < 330; d += 10) for (const side of [-1, 1]) expect(height(side * (GORGE_HALF + 25), d)).toBeLessThan(0.5);
@@ -150,6 +186,23 @@ describe('what stands in a gorge', () => {
     }
   });
 
+  it('packs only potential reflections without touching the main trees or overflowing a full buffer', () => {
+    // At 200 m the second and fourth trees are beyond even the padded edge of the water.
+    const stands = new Float32Array(8 * STAND_FLOATS);
+    for (const [i, x] of [-30, 72, 15, 80].entries()) stands.set([x, 2, 200, 8], i * STAND_FLOATS);
+    const run = { name: 'birch1', from: 0, count: 4 };
+    const view = { sea: [-0.65, 0], stands, runs: [run], standCount: 4 };
+    const original = stands.slice(0, 4 * STAND_FLOATS);
+    expect(mirrorStands(view)).toBe(6);
+    expect(run.reflected).toEqual({ from: 4, count: 2 });
+    expect(stands[4 * STAND_FLOATS]).toBe(-30);
+    expect(stands[5 * STAND_FLOATS]).toBe(15);
+    expect(stands.slice(0, original.length)).toEqual(original);
+    const full = { name: 'birch1', from: 0, count: 4 };
+    expect(mirrorStands({ ...view, stands: original, runs: [full] })).toBe(4);
+    expect(full.reflected).toBeUndefined();
+  });
+
   it('widens frozen waterfalls without spreading winter spray onto the banks', () => {
     expect(S.FALLS.vert).toMatch(/if \(uSnow > 0\.5 && aMore\.w > 0\.0\) wide \*= 2\.12/);
   });
@@ -173,7 +226,7 @@ describe('what stands in a gorge', () => {
       s.update(g.x);
       expect(s.view.whale).toBeNull();
       expect(s.view.wildlife.filter((a) => (a.name === 'seal' || a.name === 'eagle') && gorgeAt(a.x))).toEqual([]);
-      expect(hidesSea(noise, g, g.x, ROUTES.norway.eye + lift(g.x))).toBe(true);
+      expect(gorgeWater(noise, g, g.x, ROUTES.norway.eye + lift(g.x))).toBeNull();
       expect(s.view.landlocked).toBe(true);
     }
     s.update(all[0].x + ARM / 2 + 1400);

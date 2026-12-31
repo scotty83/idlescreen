@@ -541,6 +541,26 @@ describe('a train view', () => {
     view.stop();
   });
 
+  it('narrows the reflection on opposite banks and skips it in the gorge', async () => {
+    for (const from of [81060, 81183, 81374, 81563, 81700]) {
+      const view = await engine.createTrain(host(), { route: 'norway', from, light: 'night', winter: true });
+      const gl = contexts.at(-1);
+      gl.scissor = vi.fn();
+      beat(1000);
+      const [, left, right] = gl.values.uLights;
+      if (from === 81374) {
+        expect(gl.scissor).not.toHaveBeenCalled();
+      } else {
+        expect(gl.scissor).toHaveBeenCalledOnce();
+        expect(right).toBeGreaterThan(left);
+        if (from === 81183) expect(right).toBeLessThan(0.2);
+        else if (from === 81563) expect(left).toBeGreaterThan(0.7);
+        else expect(right - left).toBeGreaterThan(0.95);
+      }
+      view.stop();
+    }
+  });
+
   it('starts the reflection as the gap in the snowy woods enters the window', async () => {
     // Both positions use the same scenery buffers. The gap first reaches
     // the right edge about 11 m into the step.

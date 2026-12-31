@@ -52,6 +52,7 @@ export function gorgeAt(x, margin = 0) {
 // the distance, and the train can be 10 m either side of the scenery update.
 const flare = (d) => 0.42 * Math.max(0, d - 330);
 const margin = flare(GORGE_TO) + 34 + GORGE_TO * (HALF_FOV * 1.1 + 0.10) + 12;
+export const GORGE_REACH = GORGE_HALF + margin;
 export const gorgeInView = (x) => gorgeAt(x, margin);
 
 // ---- its shape ----
@@ -264,20 +265,31 @@ export function gorgeSpray(g) {
   })).filter((_, i) => LEDGES[i][2] > 2);
 }
 
-// Whether its land hides all the water of the fjord from `x`, as far as the next step
-// of the scenery: then nothing has to be reflected.
-export function hidesSea(noise, g, x, eye) {
-  for (let k = -8; k <= 8; k++) for (const from of [x - 13, x + 13]) {
-    const ray = k / 8 * HALF_FOV * 1.04;
-    let shown = -0.19; // leave room below the tips of the winter grass
-    for (let d = 96; d < HEAD; d += d < 400 ? 7 : 14) {
-      const y = gorgeHeight(noise, from + ray * d, d);
-      if (y < 0.4) { if (-eye / d > shown) return false; } else shown = Math.max(shown, (y - eye) / d);
-      if (shown > 0) break;
+// Slopes to the first and last visible water across a whole 20 m scenery step.
+// Search from each edge so open water costs just two probes. Leave an extra
+// probe interval plus room for roll, wave displacement and linear filtering.
+export function gorgeWater(noise, g, x, eye) {
+  const step = HALF_FOV * 1.04 / 8;
+  const { height } = shapeFor(noise);
+  function visible(k) {
+    const ray = k * step;
+    for (let from = x - 13; from <= x + 13; from += 26) {
+      let shown = -0.19; // leave room below the tips of the winter grass
+      for (let d = 96; d < HEAD; d += d < 400 ? 7 : 14) {
+        const y = height(intoGorge(g, from + ray * d, d), d);
+        if (y < 0.4) { if (-eye / d > shown) return true; } else shown = Math.max(shown, (y - eye) / d);
+        if (shown > 0) break;
+      }
+      if (shown < 0) return true;
     }
-    if (shown < 0) return false;
+    return false;
   }
-  return true;
+  let left = -8, right = 8;
+  while (left <= right && !visible(left)) left++;
+  if (left > right) return null;
+  while (right > left && !visible(right)) right--;
+  const pad = step + 0.04;
+  return [left * step - pad, right * step + pad];
 }
 
 // ---- the model ----
@@ -358,6 +370,16 @@ export function buildGorge(noise) {
     }
     p.forEach((v, k) => { const n = unit(ns[k]); at.push(...v, n[0], n[1], -n[2], inWater ? 0.86 : 0.92, -1, v[1] - floor); });
   }
+
+  // Both passes hide fully submerged triangles. Keep crossings of the
+  // waterline, including a small margin for depth precision.
+  let end = 0;
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i], b = index[i + 1], c = index[i + 2];
+    if (Math.max(at[a * GORGE_FLOATS + 1], at[b * GORGE_FLOATS + 1], at[c * GORGE_FLOATS + 1]) < -0.02) continue;
+    index[end++] = a; index[end++] = b; index[end++] = c;
+  }
+  index.length = end;
 
   // The water. Its rows are fine enough for the ledges and the waves that stand below them.
   const river = [], wet_ = [], lines = rowsOf(GORGE_FROM, HEAD - 30, 0.0085, 4), ACROSS = 18;

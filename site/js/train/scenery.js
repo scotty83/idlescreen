@@ -20,7 +20,7 @@ import { hutFlue } from './lineside.js';
 import { SPEED, SIDING_LEAD, SIDING_START, SIDING_RADIUS } from './ride.js';
 import { WHALE_REACH } from './wildlife.js';
 import { HEATH_STEP, above, crosses, heath, high, offers, strewn, upland, worn } from './plateau.js';
-import { GORGE_FROM, GORGE_HALF, gorgeAt, gorgeHeight, gorgeInView, gorgeWoods, gorgeSpray, hidesSea } from './gorge.js';
+import { GORGE_FROM, GORGE_HALF, gorgeAt, gorgeHeight, gorgeInView, gorgeWoods, gorgeSpray, gorgeWater } from './gorge.js';
 
 export const ROUTES = {
   norway: { eye: 9, horizon: 0.56, seed: 1101 },
@@ -1196,7 +1196,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array(WOOD_ROWS.length * WOOD_WIDTH * WOOD_FLOATS);
   let woodsBase = null;
-  const view = { woods, woodIndices, woodCorners: 0, woodedBank: false, dry: false, inland: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], gorge: null, landlocked: false, wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodIndices, woodCorners: 0, woodedBank: false, dry: false, inland: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], gorge: null, sea: null, landlocked: false, wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   const powder = [];
   const drifts = [];
   view.breeze = new Float32Array(2);
@@ -1497,7 +1497,8 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     view.base = step * 20;
     view.site = nearRailway(view.base + 10, 36);
     view.gorge = gorgeInView(view.base + 10);
-    view.landlocked = !!view.gorge && hidesSea(noise, view.gorge, view.base + 10, lift(view.base + 10) + ROUTES.norway.eye);
+    view.sea = view.gorge && gorgeWater(noise, view.gorge, view.base + 10, lift(view.base + 10) + ROUTES.norway.eye);
+    view.landlocked = !!view.gorge && !view.sea;
     // The far bend stays in view longer than the barrier, even while a
     // neighbouring site is buffered. Include ten metres for the rebuild.
     const lane = railwayAt(view.base + 10).lane;

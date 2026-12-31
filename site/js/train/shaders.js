@@ -1215,6 +1215,7 @@ void main() {
   // Always toward the viewer: a sample taken past the waterline finds no
   // reflection there, only sky, and shows as a bright thread along the shore.
   uv += vec2(0.28 * (a - b), -abs(a + 0.7 * b)) * amp - vec2(0.0, 3.0 * uPixel.y);
+  uv.x = clamp(uv.x, uLights.y, uLights.z);
   vec3 seen = texture(uSeen, uv).rgb;
   seen = mix(seen, texture(uSeen, uv - vec2(0.0, 0.0012 + 0.011 * lane)).rgb, 0.42);
   float graze = clamp(uEye / d, 0.0, 1.0);
@@ -1958,7 +1959,7 @@ vec3 gorgeUp(vec3 n, float d) { // z is toward the window
 // The walls, the banks and the stones of a gorge (gorge.js). Coloured as LAND is, from
 // the same pictures and the same noise, so one runs on into the other; but its rock is
 // near enough to want a grain of its own. What changes slowly is left to the corners.
-export const GORGE = {
+const gorgeProgram = (mirror) => ({
   vert: `${HEAD}${NOISE}${MIST}${WEATHER}${CLOUDS}${PLACE}${GORGE_PLACE}
 layout(location=0) in vec3 aAt; layout(location=1) in vec3 aNormal; layout(location=2) in vec3 aMore;
 out vec4 vP; out vec3 vN; out vec3 vM; out vec2 vShade; out vec3 vWeather;
@@ -1973,7 +1974,7 @@ void main() {
 in vec4 vP; in vec3 vN; in vec3 vM; in vec2 vShade; in vec3 vWeather; out vec4 o;
 void main() {
   float d = vP.y, y = vP.z, over = vM.z;
-  if (uMirror > 0.5 && y < 0.0) discard;
+  ${mirror ? 'if (y < 0.0) discard;' : ''}
   bool stone = vM.y < -0.5;
   vec3 n = normalize(vN);
   float steep = length(n.xz) / max(n.y, 0.06), flatness = 1.0 / sqrt(1.0 + steep * steep * 0.75);
@@ -1992,10 +1993,12 @@ void main() {
   vec3 face = textureGrad(uRock, at, dx, dy).rgb;
   if (!stone) {
     float side = 0.72 * smoothstep(0.06, 0.88, abs(n.x) - abs(n.z));
-    face = mix(face, textureGrad(uRock, across, sx, sy).rgb, side);
-    vec3 fineRock = mix(textureGrad(uRock, at * 4.0, dx * 4.0, dy * 4.0).rgb,
-      textureGrad(uRock, across * 4.0, sx * 4.0, sy * 4.0).rgb, side);
-    face = mix(face, fineRock * (0.55 + face.g), 1.0 - smoothstep(420.0, 1000.0, d));
+    if (side > 0.0) face = mix(face, textureGrad(uRock, across, sx, sy).rgb, side);
+    if (d < 1000.0) {
+      vec3 fineRock = textureGrad(uRock, at * 4.0, dx * 4.0, dy * 4.0).rgb;
+      if (side > 0.0) fineRock = mix(fineRock, textureGrad(uRock, across * 4.0, sx * 4.0, sy * 4.0).rgb, side);
+      face = mix(face, fineRock * (0.55 + face.g), 1.0 - smoothstep(420.0, 1000.0, d));
+    }
   }
   float rough = clamp(face.g, 0.12, 0.85);
   // Ledges the ice left run along the walls, each a step where something can hold:
@@ -2046,7 +2049,9 @@ void main() {
   c = mix(air(c, d, y), uHaze, vShade.y);
   o = vec4(skyLight(c, vWeather), 1.0);
 }`,
-};
+});
+export const GORGE = gorgeProgram(false);
+export const GORGE_MIRROR = gorgeProgram(true);
 
 // The river through it. White where its map says (foamMap in gorge.js), which lies
 // still; what runs is noise, carried along by the time water takes to come down.

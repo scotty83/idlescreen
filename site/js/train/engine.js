@@ -25,7 +25,7 @@ import { growTrees, TREE_FLOATS, CUT_HEIGHT, RIDGES } from './trees.js';
 import { raiseHomes, raiseBoats, HOME_FLOATS, HOUSE_SHEETS, MOORING } from './homes.js';
 import { crossings, meteor } from './crossings.js';
 import { CLIMB, high, offers } from './plateau.js';
-import { GORGE_FLOATS, RIVER_FLOATS, FOAM_SIZE, buildGorge, gorgeHeight } from './gorge.js';
+import { GORGE_FLOATS, GORGE_REACH, RIVER_FLOATS, FOAM_SIZE, buildGorge, gorgeHeight } from './gorge.js';
 import { trainSound } from './sound.js';
 import { beacon } from './signals.js';
 import * as S from './shaders.js';
@@ -179,6 +179,64 @@ function noiseTexture(gl, levels) {
 
 export { gridSpacing, GRID_PERIOD };
 const LAND_PAD = 0.04;
+// One contiguous draw per 128 m of travel, in original triangle order.
+// Include half a step on each side, the carriage motion and the maximum
+// lateral bend in gorgeAt(). Keep the full mesh for views outside the bins.
+export const GORGE_STEP = 128;
+export function gorgeIndices({ at, index }) {
+  // gorgeInView tests the centre of a 20 m scenery step. Cover both
+  // ends so the approach never switches back to the full mesh.
+  const bins = new Map(), edge = Math.round((GORGE_REACH + 10) / GORGE_STEP);
+  const first = new Int8Array(index.length / 3), last = new Int8Array(first.length);
+  let length = index.length;
+  for (let i = 0; i < first.length; i++) {
+    let left = Infinity, right = -Infinity;
+    for (let j = 0; j < 3; j++) {
+      const v = index[3 * i + j] * GORGE_FLOATS;
+      const reach = GORGE_STEP / 2 + 1 + (HALF_FOV * (1 + LAND_PAD) + 0.10) * at[v + 2];
+      left = Math.min(left, at[v] - reach);
+      right = Math.max(right, at[v] + reach);
+    }
+    first[i] = Math.max(-edge, Math.ceil(left / GORGE_STEP));
+    last[i] = Math.min(edge, Math.floor(right / GORGE_STEP));
+    length += 3 * Math.max(0, last[i] - first[i] + 1);
+  }
+  const elements = new Uint16Array(length);
+  elements.set(index);
+  let end = index.length;
+  for (let k = -edge; k <= edge; k++) {
+    const start = end;
+    for (let i = 0; i < first.length; i++) {
+      if (k < first[i] || k > last[i]) continue;
+      elements[end++] = index[3 * i]; elements[end++] = index[3 * i + 1]; elements[end++] = index[3 * i + 2];
+    }
+    bins.set(k, { count: end - start, offset: start * elements.BYTES_PER_ELEMENT });
+  }
+  return { elements, bins };
+}
+
+// A scissor saves fragments, but still transforms every branch. Pack the
+// trees the remaining water can see into spare instance space once per
+// scenery update. Runs are new each step. Keep the full run if space is tight.
+export function mirrorStands({ sea, stands, runs, standCount }) {
+  let end = standCount;
+  if (!sea || (sea[0] <= -HALF_FOV && sea[1] >= HALF_FOV)) return end;
+  for (const run of runs) {
+    if (run.name.startsWith('near') || (end + run.count) * STAND_FLOATS > stands.length) continue;
+    const start = end;
+    for (let i = run.from; i < run.from + run.count; i++) {
+      const j = i * STAND_FLOATS, x = stands[j] - 10, d = stands[j + 2];
+      // Half the step, roll and a full tree height for the crown in both axes.
+      const reach = 10 + LAND_PAD * d + stands[j + 3];
+      if (x + reach < sea[0] * d || x - reach > sea[1] * d) continue;
+      stands.copyWithin(end++ * STAND_FLOATS, j, j + STAND_FLOATS);
+    }
+    if (end - start === run.count) end = start;
+    else run.reflected = { from: start, count: end - start };
+  }
+  return end;
+}
+
 // Neighbouring rows share columns only at one spacing, so where it widens a new
 // band starts, two rows early: the overlap is the same land and leaves no gap.
 export function landGrid(cols, rows, near, far) {
@@ -242,7 +300,7 @@ function landscape(route, winter) {
 function createRenderer(gl, route, art, winter, still) {
   const { eye, horizon } = ROUTES[route];
   const source = landscape(route, winter), noise = source.levels[0];
-  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, blow: S.BLOW, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, gorge: S.GORGE, river: S.RIVER, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
+  const prog = buildPrograms(gl, winter, { sky: S.SKY, ...(!still && { shelter: S.SHELTER }), bridge: S.BRIDGE, land: S.LAND, landMirror: S.LAND_MIRROR, spires: S.SPIRES, ground: S.GROUND, railway: S.RAILWAY, wildlife: S.WILDLIFE, blow: S.BLOW, woods: S.WOODS, water: S.WATER, trees: S.TREES, houses: S.HOUSES, signals: S.SIGNALS, cards: S.CARDS, strips: S.STRIPS, falls: S.FALLS, gorge: S.GORGE, gorgeMirror: S.GORGE_MIRROR, river: S.RIVER, shutter: S.SHUTTER, ...(winter && { flakes: S.FLAKES }) });
   const tex = {
     noise: noiseTexture(gl, source.levels),
     day: imageTexture(gl, art.day, { repeat: true }), gold: imageTexture(gl, art.gold, { repeat: true }),
@@ -326,14 +384,17 @@ function createRenderer(gl, route, art, winter, still) {
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, WILD_FLOATS * 4, offset * 4);
     });
   });
-  const canyon = { count: source.gorge.index.length, vao: vao(() => {
+  const canyon = { count: source.gorge.index.length };
+  canyon.vao = vao(() => {
     buffer(source.gorge.at);
-    buffer(source.gorge.index, gl.ELEMENT_ARRAY_BUFFER);
+    const { elements, bins } = gorgeIndices(source.gorge);
+    canyon.bins = bins;
+    buffer(elements, gl.ELEMENT_ARRAY_BUFFER);
     [[3, 0], [3, 3], [3, 6]].forEach(([size, offset], i) => {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, GORGE_FLOATS * 4, offset * 4);
     });
-  }) };
+  });
   const river = { count: source.gorge.flow.length, vao: vao(() => {
     buffer(source.gorge.river);
     buffer(source.gorge.flow, gl.ELEMENT_ARRAY_BUFFER);
@@ -593,7 +654,7 @@ function createRenderer(gl, route, art, winter, still) {
       }
       upload(cards.buf, v.cards, v.cardCount * CARD_FLOATS);
       upload(strips.buf, v.strips, v.stripCount * STRIP_FLOATS);
-      upload(standing3d, v.stands, v.standCount * STAND_FLOATS);
+      upload(standing3d, v.stands, mirrorStands(v) * STAND_FLOATS);
       upload(falls.buf, v.falls, v.fallCorners * FALL_FLOATS);
       if (v.woodCorners) upload(woods.buf, v.woods, v.woods.length);
     }
@@ -626,6 +687,7 @@ function createRenderer(gl, route, art, winter, still) {
     // all that is outside, near and far alike, and it rises, which is felt up close.
     const aim = [proj[0], proj[1], proj[2] + (TILT * rise + lean) * proj[1]];
     const sway = HEAVE * rise, wide = proj[1] / proj[0], nose = [tip / wide, -tip * wide, Math.sin(yaw), Math.cos(yaw)];
+    const withinPad = Math.abs(nose[0]) + 2.5 * Math.abs(yaw) < LAND_PAD;
     const obscured = mood.night ? cloudBank(noise, mist, above + sway, MOON, cloud, ceiling) : 0;
 
     const unit = (n, t) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, t); };
@@ -687,7 +749,7 @@ function createRenderer(gl, route, art, winter, still) {
       // (1 + abs(uTip.x)) / (1 + tip²). Fall back on an exceptional roll.
       const { vao: grid, count, full } = mirror ? landSeen : land;
       gl.bindVertexArray(grid);
-      gl.drawElements(gl.TRIANGLES, Math.abs(nose[0]) + 2.5 * Math.abs(yaw) < LAND_PAD ? count : full, gl.UNSIGNED_INT, 0);
+      gl.drawElements(gl.TRIANGLES, withinPad ? count : full, gl.UNSIGNED_INT, 0);
       gl.bindSampler(0, null);
       sky(mirror);
       if (span) {
@@ -710,11 +772,14 @@ function createRenderer(gl, route, art, winter, still) {
     };
     // A gorge stands over the shore behind it, and hides the costlier hills.
     const canyonland = (mirror) => {
-      if (!scenery.view.gorge) return;
+      const g = scenery.view.gorge;
+      if (!g) return;
       gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
-      const u = use(prog.gorge, mirror);
+      const u = use(mirror ? prog.gorgeMirror : prog.gorge, mirror);
       unit(2, tex.rock); gl.uniform1i(u.uRock, 2); unit(3, tex.berry); gl.uniform1i(u.uBerry, 3);
-      gl.bindVertexArray(canyon.vao); gl.drawElements(gl.TRIANGLES, canyon.count, gl.UNSIGNED_SHORT, 0);
+      const slice = withinPad && canyon.bins.get(Math.round((x - g.x) * g.way / GORGE_STEP));
+      gl.bindVertexArray(canyon.vao);
+      gl.drawElements(gl.TRIANGLES, slice ? slice.count : canyon.count, gl.UNSIGNED_SHORT, slice ? slice.offset : 0);
       if (mirror) return; // the river runs behind the bank that the fjord reflects
       const r = use(prog.river, false);
       unit(1, tex.foam); gl.uniform1i(r.uFoam, 1); gl.uniform1f(r.uRun, frac(clock / 26));
@@ -741,7 +806,10 @@ function createRenderer(gl, route, art, winter, still) {
       unit(1, tex.foliage); gl.uniform1i(u.uArt, 1); gl.uniform1f(u.uHard, smoothed ? 0 : 1);
       gl.uniform2fv(u.uBreeze, scenery.view.breeze);
       gl.uniform3fv(u.uGain, [1.0, 0.98, 1.0]);
-      for (const { name, from, count, d } of scenery.view.runs) {
+      for (const run of scenery.view.runs) {
+        const { name, d } = run;
+        const { from, count } = mirror && withinPad && run.reflected ? run.reflected : run;
+        if (!count) continue;
         const own = name.startsWith('near');
         // Only woodland trees can reach out past the verge into the reflection.
         if (mirror && own && !(shore && d > 48 && name.startsWith('near-'))) continue;
@@ -930,13 +998,19 @@ function createRenderer(gl, route, art, winter, still) {
     let light = 0, first = 0, last = 0, bottom = 0;
     // The gap in the woods covers a whole 20 m step. Until it reaches the
     // window even a one-pixel scissor would send the whole forest to the GPU.
-    const column = (at) => {
-      const p = (at + shift) / BROW;
+    const column = (p) => {
       const ray = (p * nose[3] - nose[2]) / (nose[3] + p * nose[2]);
       return Math.round(plain(0.5 + ray / (2 * HALF_FOV)) * seen.w);
     };
-    const { wet } = scenery.view, dry = scenery.view.dry || scenery.view.landlocked;
-    const left = dry ? 0 : column(wet[0]), right = dry ? 0 : column(wet[1]);
+    const { wet, sea } = scenery.view, dry = scenery.view.dry || scenery.view.landlocked;
+    // The near bank is in scenery metres. The gorge bounds already cover
+    // the entire step in ray space, so never shift them with the near bank.
+    let left = dry ? 0 : column((wet[0] + shift) / BROW);
+    let right = dry ? 0 : column((wet[1] + shift) / BROW);
+    if (sea && withinPad) {
+      left = Math.max(left, column(sea[0]));
+      right = Math.min(right, column(sea[1]));
+    }
     if (right > left) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, seen.raw); gl.viewport(0, 0, seen.w, seen.h);
       // Only as much as the water can show: from the near bank up to the far shore.
@@ -944,9 +1018,9 @@ function createRenderer(gl, route, art, winter, still) {
       const low = Math.max(0, row((2.2 - bank) / 40 - 0.03)); // where our bank breaks off (`ground`)
       // Keep the linear sampler inside the part refreshed this frame. A
       // narrow gap in the woods may have old reflections on either side.
+      first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       if (mood.night > 0.7 && low < row(0) && (scenery.view.boats.length || scenery.view.shoreLights || span?.passing)) {
         light = plain((mood.night - 0.7) / 0.3);
-        first = (left + 0.5) / seen.w; last = (right - 0.5) / seen.w; bottom = (low + 0.5) / seen.h;
       }
       gl.enable(gl.SCISSOR_TEST); gl.scissor(left, low, right - left, Math.max(1, row(0.004) - low));
       wipe();
