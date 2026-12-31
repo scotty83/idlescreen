@@ -17,7 +17,7 @@ import { ENTRIES } from './cottages.js';
 import { rng, sampleNoise, LATTICE } from './noise.js';
 import { CUT_HEIGHT, RIDGES } from './trees.js';
 import { hutFlue } from './lineside.js';
-import { SPEED, SIDING_LEAD } from './ride.js';
+import { SPEED, SIDING_LEAD, SIDING_START, SIDING_RADIUS } from './ride.js';
 import { WHALE_REACH } from './wildlife.js';
 import { HEATH_STEP, above, crosses, heath, high, offers, strewn, upland, worn } from './plateau.js';
 import { GORGE_FROM, GORGE_HALF, gorgeAt, gorgeHeight, gorgeInView, gorgeWoods, gorgeSpray, hidesSea } from './gorge.js';
@@ -289,6 +289,12 @@ export function laneCentre(site, d) {
   return site.x + (site.variant ? -1 : 1) * LANE.offset * smooth(LANE.start, LANE.end, d);
 }
 
+// Curve the bed, the water and the stones together behind the near spur.
+export const BROOK = { start: 62, end: 96, offset: 15 };
+export function brookCentre(field, d) {
+  return field.x + (field.variant ? -1 : 1) * BROOK.offset * smooth(BROOK.start, BROOK.end, d);
+}
+
 let yardOf = null, yardAt = null, yard = null;
 export function woodHeight(noise, x, d) {
   if (high(x) > 0) return heath(noise, x, d); // no wood reaches there
@@ -304,12 +310,16 @@ export function woodHeight(noise, x, d) {
       return y + (grade - y) * weight;
     }
   }
-  // The stream runs down a shallow V in the five-metre ground grid.
-  // Both abutments meet level banks at 58 m from the train.
-  const mid = Math.floor(x / YARD), dx = Math.abs(x - (mid * YARD + 135));
-  if (dx < 24 && d < 98 && fieldAt(mid)?.bridge) {
-    const bed = 5.1 + (d - 58) * 0.125 - 1.45 * Math.max(0, 1 - dx / 5);
-    return y + (bed - y) * (1 - smooth(10, 24, dx)) * (1 - smooth(82, 98, d));
+  // Keep both bridge seats level. Upstream the channel swings behind
+  // a wooded spur, with the inside bank rising between it and the line.
+  const mid = Math.floor(x / YARD);
+  const field = d < 108 && Math.abs(x - mid * YARD - 135) < 39 && fieldAt(mid);
+  if (field?.bridge) {
+    const cross = (x - brookCentre(field, d)) * (field.variant ? -1 : 1);
+    const dx = Math.abs(cross);
+    const spur = 4.8 * smooth(60, 72, d) * (1 - smooth(74, 92, d)) * smooth(3, 9, cross);
+    const bed = 5.1 + (d - 58) * 0.125 - 1.45 * (1 - smooth(2.5, 5, dx)) + spur;
+    return y + (bed - y) * (1 - smooth(10, 24, dx)) * (1 - smooth(96, 108, d));
   }
   const off = Math.abs(x - 15 - i * YARD);
   if (off >= LEVEL + 24 || d <= 42 || d >= 97) return y;
@@ -318,13 +328,42 @@ export function woodHeight(noise, x, d) {
   return y + (yard.y - y) * (1 - smooth(LEVEL, LEVEL + 24, off)) * smooth(42, 63, d) * (1 - smooth(80, 97, d));
 }
 
+// Carry the centre and both banks around the bend. Ease the neighbouring
+// columns back to the regular grid over 40 m so none can cross another.
+const BROOK_SPAN = 40;
+function brookGrid(x) {
+  const i = Math.floor(x / YARD);
+  if (Math.abs(x - (i * YARD + 135)) >= BROOK_SPAN) return null;
+  const field = fieldAt(i);
+  return field?.bridge ? field : null;
+}
+
 // The same as it is drawn, in triangles (writeWoods): what lies on it lies on those.
 function floorHeight(noise, x, d) {
   let r = 0;
   while (r < WOOD_ROWS.length - 2 && WOOD_ROWS[r + 1] <= d) r++;
-  const c = Math.floor(x / 5) * 5, near = WOOD_ROWS[r], far = WOOD_ROWS[r + 1], u = (x - c) / 5, v = (d - near) / (far - near);
-  const b = woodHeight(noise, c + 5, near), f = woodHeight(noise, c, far), first = u + v < 1;
-  const a = first ? woodHeight(noise, c, near) : woodHeight(noise, c + 5, far);
+  const near = WOOD_ROWS[r], far = WOOD_ROWS[r + 1], v = (d - near) / (far - near);
+  const field = brookGrid(x);
+  if (field) {
+    const rows = brookRows[field.variant], lo = rows[r], hi = rows[r + 1], local = x - field.x;
+    // Intersect the two sloping column edges, then the diagonal joining
+    // the near right corner to the far left. Each triangle has one flat row.
+    const at = i => lo[i] + v * (hi[i] - lo[i]);
+    let i = 0;
+    while (i < lo.length - 2 && at(i + 1) < local) i++;
+    const left = at(i), right = at(i + 1);
+    const y = (row, j, depth) => woodHeight(noise, field.x + row[j], depth);
+    const b = y(lo, i + 1, near), f = y(hi, i, far);
+    if (local <= (1 - v) * lo[i + 1] + v * hi[i]) {
+      const a = y(lo, i, near);
+      return a + (b - a) * (local - left) / (lo[i + 1] - lo[i]) + (f - a) * v;
+    }
+    const q = y(hi, i + 1, far);
+    return q + (f - q) * (right - local) / (hi[i + 1] - hi[i]) + (b - q) * (1 - v);
+  }
+  const c = Math.floor(x / 5) * 5, next = c + 5, u = (x - c) / 5;
+  const b = woodHeight(noise, next, near), f = woodHeight(noise, c, far), first = u + v < 1;
+  const a = first ? woodHeight(noise, c, near) : woodHeight(noise, next, far);
   return first ? a + (b - a) * u + (f - a) * v : a + (f - a) * (1 - u) + (b - a) * (1 - v);
 }
 
@@ -851,7 +890,9 @@ function lanes(noise, sprites, winter) {
           if (h < d / 260) return; // a pebble from here
           const far = 0.6 * h, [a, b] = [-1, 1].map((s) => floorHeight(noise, x + s * far * Math.cos(turn), d - s * far * Math.sin(turn)));
           lean = clamp((b - a) / (2 * far), -0.5, 0.5);
-          y = Math.min(y, (a + b) / 2);
+          // On a steep bank the clamped lean cannot span the full drop.
+          // Seat both ends against the triangles even there.
+          y = Math.min(y, a + far * lean, b - far * lean);
         }
         put(name, x, d, y - deep * h, h, shade, shadow, turn, lean, byBrook);
       };
@@ -868,16 +909,22 @@ function lanes(noise, sprites, winter) {
       // birches further up the banks. Leave the path unobstructed.
       const field = mod(i, 9) === 4 && fieldAt(Math.floor(i / 9));
       if (field?.bridge) {
-        const edge = chance(i, 0xb00);
+        const edge = chance(i, 0xb00), way = field.variant ? -1 : 1;
+        for (const [dx, d, h, name] of [[6, 71, 2.8, 'nearrock2'], [9, 70, 3.1, 'nearrock1'],
+          [4.3, 69, 1.4, 'nearrock3'], [7.6, 73, 8, 'near-spruce2'], [10.8, 71, 11, 'near-spruce4'],
+          [13.8, 74, 7, 'near-spruce1'], [5.5, 68, 2, 'nearshrub'], [9, 66, 1.7, 'nearshrub']]) {
+          // A flat rock shadow would cut through the steep bank.
+          strew(name, field.x + way * dx, d, h, h > 4 ? 0.035 : 0.22, 0.84, dx, !name.startsWith('nearrock'), true);
+        }
         for (const side of [-1, 1]) {
           for (let j = 0; j < 28; j++) {
             const d = 41 + 1.7 * j + edge();
             if (Math.abs(d - 58) < 2.6) continue;
-            const x = field.x + side * (1.35 + edge() ** 2 * 3.2), h = 0.25 + edge() ** 2 * 0.61;
+            const x = brookCentre(field, d) + side * (1.18 + edge() ** 2 * 3.2), h = 0.25 + edge() ** 2 * 0.61;
             strew(j % 3 ? 'nearstone1' : 'nearstone2', x, d, h, 0.35, 0.84, edge() * 6.28, false, true);
           }
           for (let j = 0; j < 8; j++) {
-            const d = 66 + edge() * 23, x = field.x + side * (3.6 + edge() * 10);
+            const d = 66 + edge() * 23, x = brookCentre(field, d) + side * (3.6 + edge() * 10);
             put(j < 3 ? 'near-birch1' : 'nearshrub', x, d, floorHeight(noise, x, d) - 0.2,
               j < 3 ? 4 + edge() * 7 : 1 + edge(), 0.86, true, false, null, true);
           }
@@ -1098,6 +1145,17 @@ const COVER = 0.45; // the most of the view one 30 m stretch's trees may fill, a
 const WOOD_COLS = 48; // 5 m each
 const WOOD_ROWS = [WOOD_FROM, 40, 45, 51, 58, 66, 75, 85, 96, 108, 122, 136, WOOD_TO];
 
+// Both orientations share the bridge seats at ±5 m. Snap sub-metre
+// offsets to a binary fraction so rebasing Float32 columns stays exact.
+const brookRows = [0, 1].map(variant => WOOD_ROWS.map(d => {
+  const bend = brookCentre({ x: 0, variant }, d) * (1 - smooth(96, 122, d));
+  return Array.from({ length: 2 * BROOK_SPAN / 5 + 1 }, (_, i) => {
+    const x = i * 5 - BROOK_SPAN, weight = Math.min(1, (BROOK_SPAN - Math.abs(x)) / (BROOK_SPAN - 10));
+    const shifted = x + weight * (bend - Math.sign(x) * Math.min(5, Math.abs(x) / 2));
+    return Math.round(shifted * 256) / 256;
+  });
+}));
+
 // The triangles stay connected the same way as the grid advances.
 const WOOD_WIDTH = WOOD_COLS + 1;
 const woodIndices = new Uint16Array((WOOD_ROWS.length - 1) * WOOD_COLS * 6);
@@ -1138,7 +1196,7 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   const falls = new Float32Array(MAX_FALLS * FALL_FLOATS), runs = new Map();
   const woods = new Float32Array(WOOD_ROWS.length * WOOD_WIDTH * WOOD_FLOATS);
   let woodsBase = null;
-  const view = { woods, woodIndices, woodCorners: 0, dry: false, inland: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], gorge: null, landlocked: false, wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
+  const view = { woods, woodIndices, woodCorners: 0, woodedBank: false, dry: false, inland: false, wet: [-77, 97], falls, fallCorners: 0, nearestFall: Infinity, cards, strips, stands, standCount: 0, runs: [], homes: [], gorge: null, landlocked: false, wildlife: [], whale: null, islands: [], shoals: new Float32Array(8), shoreLights: false, cardCount: 0, stripCount: 0, base: 0 };
   const powder = [];
   const drifts = [];
   view.breeze = new Float32Array(2);
@@ -1178,8 +1236,8 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       if (d >= 30 && d < 94) {
         const field = fieldAt(Math.floor(x / YARD));
         if (field && (field.bridge || winter) && (d > 40 || h > 3)) {
-          const span = field.bridge ? 16 : 29;
-          if (Math.abs(x - field.x) < span && !byBrook) return;
+          const clear = field.bridge ? Math.abs(x - field.x) < 16 || Math.abs(x - brookCentre(field, d)) < 4 : Math.abs(x - field.x) < 29;
+          if (clear && !byBrook) return;
         }
       }
       if (PORTS[name]) {
@@ -1298,10 +1356,10 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
     return list;
   }
 
-  const strip = (x0, x1, d, y, h, tile, tint, phase) => {
+  const strip = (x0, x1, d, y, h, tile, tint, phase, taper = 0) => {
     if (x1 <= x0 || view.stripCount >= MAX_STRIPS) return;
     const u = (x0 / tile + phase) % 1;
-    strips.set([x0 - view.base, x1 - view.base, d, y, h, u, 1 / tile, (x0 / 1600 + phase) % 1, ...tint, 0], view.stripCount++ * STRIP_FLOATS);
+    strips.set([x0 - view.base, x1 - view.base, d, y, h, u, 1 / tile, (x0 / 1600 + phase) % 1, ...tint, taper], view.stripCount++ * STRIP_FLOATS);
   };
 
   function writeStrips() {
@@ -1313,11 +1371,24 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
       const { site, base } = view, up = high(base + 10);
       // Above the trees it is sedge, short and rusty.
       const tint = [k * (0.92 + 0.20 * up), k * (0.94 - 0.06 * up), k * (0.86 - 0.18 * up)], height = (winter ? h * 0.62 : h) * (1 - 0.42 * up);
-      if (site && (site.kind === 'level' || (['station', 'siding'].includes(site.kind) && d < 36)
-          || (site.kind === 'maintenance' && d >= 25 && d < 33))) {
-        const gap = site.kind === 'level' ? 3.5 : site.half;
-        strip(base - 60, site.x - gap, d, y, height, tile, tint, p);
-        strip(site.x + gap, base + 80, d, y, height, tile, tint, p);
+      // Intersect each grass row with the curved ballast shoulder. Past
+      // the points, and behind the wagons, leave the verge uncut.
+      let gap = 0, centre = site?.x;
+      const shoulder = 2.6;
+      if (site?.kind === 'siding' && d < 29 + shoulder) {
+        const z = SIDING_RADIUS + d - 29;
+        const reach = r => SIDING_START + Math.sqrt(r * r - z * z);
+        const start = z < SIDING_RADIUS - shoulder ? reach(SIDING_RADIUS - shoulder) : -18;
+        const end = reach(SIDING_RADIUS + shoulder);
+        centre += (site.variant ? -1 : 1) * (start + end) / 2;
+        gap = (end - start) / 2;
+      } else if (site?.kind === 'level') gap = 3.5;
+      else if (site?.kind === 'station' && d < 36) gap = site.half;
+      else if (site?.kind === 'maintenance' && d >= 25 && d < 33) gap = 8.2;
+      if (gap) {
+        const taper = site.kind === 'siding' ? 1.6 + 0.9 * p : 0;
+        strip(base - 60, centre - gap, d, y, height, tile, tint, p, taper);
+        strip(centre + gap, base + 80, d, y, height, tile, tint, p, taper);
       } else strip(base - 60, base + 80, d, y, height, tile, tint, p);
     }
   }
@@ -1325,7 +1396,9 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
   // The forest floor is fixed in world space. Walking forward one step
   // brings just four new columns into view. Rebase the others exactly.
   function writeWoods(x) {
-    const present = [-140, -70, 0, 70, 140].some((o) => wooded(x + o, WOOD_FROM) > 0 || high(x + o) > 0);
+    const samples = [-140, -70, 0, 70, 140];
+    view.woodedBank = samples.some(o => wooded(x + o, WOOD_FROM) > 0);
+    const present = view.woodedBank || samples.some(o => high(x + o) > 0);
     const kept = woodsBase !== null && view.base === woodsBase + 20 ? WOOD_WIDTH - 4 : 0;
     woodsBase = present ? view.base : null;
     view.woodCorners = present ? woodIndices.length : 0;
@@ -1336,12 +1409,14 @@ export function createScenery(route, noise, winter = false, solid = [], tips = {
         for (let i = start; i < start + kept * WOOD_FLOATS; i += WOOD_FLOATS) woods[i] -= 20;
       }
       for (let c = kept; c < WOOD_WIDTH; c++) {
-        const dx = c * 5 - 110, px = view.base + dx;
-        const home = cabinAt(Math.round((px - 15) / YARD));
-        const up = high(px), open = home ? smooth(12, 24, Math.abs(px - home.x)) : 1;
+        const column = view.base + c * 5 - 110, field = brookGrid(column);
+        const j = field ? (column - field.x + BROOK_SPAN) / 5 : 0;
+        const home = cabinAt(Math.round((column - 15) / YARD));
+        const up = high(column), open = home ? smooth(12, 24, Math.abs(column - home.x)) : 1;
         for (let r = 0; r < WOOD_ROWS.length; r++) {
+          const px = field ? field.x + brookRows[field.variant][r][j] : column;
           const d = WOOD_ROWS[r], y = woodHeight(noise, px, d);
-          woods.set([dx, y, d, up ? -up : smooth(-0.24, 0.06, grove(noise, px, d)) * open,
+          woods.set([px - view.base, y, d, up ? -up : smooth(-0.24, 0.06, grove(noise, px, d)) * open,
             (woodHeight(noise, px + 3, d) - y) / 3, (woodHeight(noise, px, d + 3) - y) / 3,
             sampleNoise(noise, px / 2600, d / 1500 + 0.3) + 0.24 * up], (r * WOOD_WIDTH + c) * WOOD_FLOATS);
         }

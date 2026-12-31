@@ -121,12 +121,12 @@ export function gorgeShape(noise) {
     const shore = GORGE_FROM - 8 + 290 * smooth(150, GORGE_HALF - 20, wide), out = d - shore + 20 * n(u / 41, d / 70 + 2);
     const meadow = 24 + 46 * (1 - smooth(70, 210, wide)), hill = Math.max(0, out - meadow);
     // Crags stand out of its woods.
-    const crag = 26 * smooth(0.02, 0.17, n(u / 74 + 2, d / 58));
-    const front = 3.2 + 0.10 * out + 0.80 * hill ** 1.02 + crag * smooth(0, 26, hill);
+    const crag = 21 * smooth(-0.12, 0.24, n(u / 74 + 2, d / 58) + 0.5 * mound);
+    const front = 3.2 + 0.10 * out + 0.76 * hill ** 1.02 + crag * smooth(0, 38, hill);
     // And no higher than leaves the peaks behind it, and the sky, their room.
     const crest = 19 + d * (0.205 + 0.075 * n(u / 120, d / 210 + 4) + 0.05 * n(u / 47, d / 90) + 0.04 * smooth(180, 420, d) * (1 - smooth(40, 210, dist)));
     const ends = 0.62 * (GORGE_HALF + flare(d) - Math.abs(u) + 34 * n(d / 80, side + 1));
-    return { y: least(1.2 + 0.07 * rise, bank + rise, front, crest, ends), e, water, crest };
+    return { y: least(1.2 + 0.07 * rise, bank + rise, front, crest, ends), e, water };
   }
   return { ground, height: (u, d) => ground(u, d).y };
 }
@@ -223,10 +223,14 @@ export function gorgeWoods(noise, x0, len, r, put) {
     const g = gorgeAt(x, 0.42 * Math.max(0, d - 330));
     if (!g) return null;
     const { y, e } = besideRiver(noise, g, x, d);
-    return { y, e, steep: Math.hypot(height(x + 1.5, d) - height(x - 1.5, d), height(x, d + 1.5) - height(x, d - 1.5)) / 3 };
+    return { g, y, e, steep: Math.hypot(height(x + 1.5, d) - height(x - 1.5, d), height(x, d + 1.5) - height(x, d - 1.5)) / 3 };
   };
-  for (let i = 0; i < 60; i++) {
-    const x = x0 + r() * len, d = 104 + 760 * r() ** 1.75, kind = r(), size = r(), shade = r(), chance = r(), which = r();
+  for (let i = 0; i < 102; i++) {
+    const x = x0 + r() * len, depth = 98 + 540 * r() ** 1.85, d = rows.find(v => v >= depth);
+    const kind = r(), size = r(), shade = r(), chance = r(), which = r();
+    // Concentrate trees on the visible banks. Above the rim only a few
+    // crowns on the distant slopes can break the skyline.
+    if (i >= 20 && d > 330) continue;
     const here = at(x, d);
     if (!here) continue;
     const { y, e, steep } = here, low = e < 16;
@@ -235,7 +239,8 @@ export function gorgeWoods(noise, x0, len, r, put) {
     if (chance < 0.10 - 1.7 * stand + 0.42 * smooth(0.7, 1.7, steep) + (low ? 0.45 : 0)) continue;
     const birch = kind < (low || y < 14 ? 0.45 : 0.10), names = birch ? BIRCH : SPRUCE;
     const tall = (birch ? 6 : 8) + size * (birch ? 5 : 9 * (1 - 0.35 * smooth(0.8, 1.7, steep)));
-    put(names[Math.floor(which * names.length)], x, d, y - 0.5 - 0.3 * steep, tall, 0.62 + shade * 0.32);
+    const root = rootHeight(noise, here.g, x, d, y);
+    if (root > 2) put(names[Math.floor(which * names.length)], x, d, root - 0.5 - 0.3 * steep, tall, 0.62 + shade * 0.32);
   }
   // The flats before the walls are wooded too, in stands, with grass between them and by
   // the river. From the line even the tallest there stands below the horizon.
@@ -277,22 +282,38 @@ export function hidesSea(noise, g, x, eye) {
 
 // ---- the model ----
 
-export const GORGE_FLOATS = 10; // u, height, d | its normal, z toward the window | how open to the sky, metres from the river (-1 a stone), height above the water, metres below the shoulder
+export const GORGE_FLOATS = 9; // u, height, d | its normal, z toward the window | how open to the sky, metres from the river (-1 a stone), height above the water
 export const RIVER_FLOATS = 8; // u, height, d | how steeply it falls along and across, seconds from the first row | across -1 to 1, how white
 
 // Rows closer together near the line and at the ledges; columns closer together by the river.
 const rowsOf = (from, to, share, most) => { const out = [from]; while (out.at(-1) < to) out.push(out.at(-1) + Math.min(most, Math.max(1.5, out.at(-1) * share))); return out; };
 const COLUMNS = (() => {
   const out = [0];
-  for (let gap = 1.6; out.at(-1) < 455;) { if (out.at(-1) > 62) gap *= 1.085; out.push(out.at(-1) + gap); }
+  for (let gap = 1.6; out.at(-1) < 455;) { if (out.at(-1) > 62) gap *= 1.06; out.push(out.at(-1) + gap); }
   return [...out.slice(1).reverse().map((v) => -v), ...out];
 })();
 
+const rows = rowsOf(GORGE_FROM, GORGE_TO, 0.0165, 16);
+const rowCentre = d => riverMiddle(d) * (1 - smooth(560, 900, d));
+const rowSpread = d => 0.86 + d / 620;
+
+// Plant along a terrain row. High on the shoulders the vertices are
+// metres apart, so the actual surface can be below the analytic height.
+function rootHeight(noise, g, x, d, y) {
+  const mid = rowCentre(d), spread = rowSpread(d);
+  const u = intoGorge(g, x, d), c = (u - mid) / spread;
+  const right = COLUMNS.findIndex(v => v >= c);
+  if (right <= 0) return -99;
+  const a = mid + COLUMNS[right - 1] * spread, b = mid + COLUMNS[right] * spread;
+  const { height } = shapeFor(noise);
+  return Math.min(y, (height(a, d) * (b - u) + height(b, d) * (u - a)) / (b - a));
+}
+
 export function buildGorge(noise) {
   const { ground } = gorgeShape(noise), at = [], index = [];
-  const rows = rowsOf(GORGE_FROM, GORGE_TO, 0.0165, 16), wide = COLUMNS.length;
+  const wide = COLUMNS.length;
   const grid = rows.map((d) => {
-    const spread = 0.86 + d / 620, mid = riverMiddle(d) * (1 - smooth(560, 900, d));
+    const spread = rowSpread(d), mid = rowCentre(d);
     return COLUMNS.map((c) => ({ u: mid + c * spread, d, ...ground(mid + c * spread, d) }));
   });
   // How high the ground is at `u` on a row, between its points, counting on from the `c`th.
@@ -310,7 +331,7 @@ export function buildGorge(noise) {
     let shut = 0;
     for (const far of [-38, -14, 14, 38]) shut += Math.max(0, Math.atan2(across(row, c, here.u + far) - here.y, Math.abs(far))) / (Math.PI / 2) / 4;
     // The last row drops away behind the crest before it, where no eye comes.
-    at.push(here.u, r === rows.length - 1 ? -8 : here.y, here.d, ...unit([-du, 1, dd]), 1 - 0.95 * shut, Math.max(0, here.e), here.y - here.water * (1 - smooth(18, 60, here.e)), here.crest - here.y);
+    at.push(here.u, r === rows.length - 1 ? -8 : here.y, here.d, ...unit([-du, 1, dd]), 1 - 0.95 * shut, Math.max(0, here.e), here.y - here.water * (1 - smooth(18, 60, here.e)));
   }));
   for (let r = 0; r + 1 < rows.length; r++) for (let c = 0; c + 1 < wide; c++) {
     const a = r * wide + c, b = a + wide;
@@ -335,7 +356,7 @@ export function buildGorge(noise) {
       for (const k of [a, b, q]) for (let i = 0; i < 3; i++) ns[k][i] += o * n[i];
       index.push(from + a, from + b, from + q);
     }
-    p.forEach((v, k) => { const n = unit(ns[k]); at.push(...v, n[0], n[1], -n[2], inWater ? 0.86 : 0.92, -1, v[1] - floor, inWater ? 1 : 0); });
+    p.forEach((v, k) => { const n = unit(ns[k]); at.push(...v, n[0], n[1], -n[2], inWater ? 0.86 : 0.92, -1, v[1] - floor); });
   }
 
   // The water. Its rows are fine enough for the ledges and the waves that stand below them.

@@ -1,6 +1,6 @@
 // Static lineside models. All the parts of a site share one draw, including
 // the lettering. Coordinates are metres from the middle of the site.
-import { SIDING_LEAD } from './ride.js';
+import { SIDING_LEAD, SIDING_START, SIDING_RADIUS } from './ride.js';
 import { station } from './stations.js';
 import { maintenance, signal, snowFence } from './lineside.js';
 
@@ -87,11 +87,11 @@ function siding({ box, beam, face }, winter, variant) {
   const fill = winter ? 0xb9c4cf : 0x645e58;
   box(0, -0.29, 0, 32, 0.76, 3.5, fill);
   // Sweep ballast, sleepers and rails around a 42 m radius to the points.
-  const angle = Math.asin((SIDING_LEAD - 16) / 42);
+  const angle = Math.asin((SIDING_LEAD - SIDING_START) / SIDING_RADIUS);
   const track = (i, across, y) => {
-    if (i <= 0) return [way * (16 + i), y, across];
-    const a = i * angle / 36, r = 42 + across;
-    return [way * (16 + r * Math.sin(a)), y, r * Math.cos(a) - 42];
+    if (i <= 0) return [way * (SIDING_START + i), y, across];
+    const a = i * angle / 36, r = SIDING_RADIUS + across;
+    return [way * (SIDING_START + r * Math.sin(a)), y, r * Math.cos(a) - SIDING_RADIUS];
   };
   for (let i = 0; i < 36; i += 3) {
     for (const [[a, h], [b, k]] of [[[-2, -0.67], [-1.75, 0.09]], [[-1.75, 0.09], [1.75, 0.09]], [[1.75, 0.09], [2, -0.67]]]) {

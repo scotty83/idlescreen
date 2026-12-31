@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildNoise, sampleNoise, SIZE, rng } from '../site/js/train/noise.js';
 import { high } from '../site/js/train/plateau.js';
-import { createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO, HALF_FOV } from '../site/js/train/scenery.js';
+import { brookCentre, createScenery, hamlet, settled, turns, cabinAt, WOOD_FLOATS, wood, wooded, woodHeight, arm, armMiddle, lift, KEEPS, stream, ARM, landHeight, ROUTES, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, FALL_FLOATS, SOLID_TO, HALF_FOV } from '../site/js/train/scenery.js';
 import { isWinter, snowLies, sunAltitude, moodAt, moodNow, morningLight, DAY_LONG, lookFor, auroraAt } from '../site/js/train/light.js';
 import { createPacer, stepsFor, PLAIN_STEPS } from '../site/js/train/pacer.js';
 import { growTrees, RIDGES, TREE_FLOATS } from '../site/js/train/trees.js';
@@ -2044,7 +2044,7 @@ describe('the woods', () => {
 describe('what lies in the woods', () => {
   it('reuses the same forest floor as a fresh build through steps, gaps and jumps', () => {
     const noise = buildNoise(), s = createScenery('norway', noise);
-    for (const x of [35840, 35860, 35880, 9078, 113440, 113460, 113480, 113440, 35860]) {
+    for (const x of [35840, 35860, 35880, 13880, 13900, 13920, 39520, 39540, 39560, 9078, 113440, 113460, 113480, 113440, 35860]) {
       s.update(x);
       const fresh = createScenery('norway', noise);
       fresh.update(x);
@@ -2083,6 +2083,24 @@ describe('what lies in the woods', () => {
     expect(bends.size).toBe(2);
   });
 
+  it('keeps the stream level across its width under the bridge and screened at the bend', () => {
+    const s = createScenery('norway', noise);
+    for (const x of [13905, 39555]) {
+      s.update(x);
+      const { field, base } = s.view, way = field.variant ? -1 : 1;
+      const bed = (offset, d) => floor(s.view, x - base + way * offset, d);
+      for (let d = 40; d <= 96; d++) {
+        const centre = brookCentre(field, d) - base;
+        for (const offset of [-1.4, 0, 1.4]) {
+          expect(floor(s.view, centre + offset, d), `${x} at depth ${d}, offset ${offset}`).toBeCloseTo(3.65 + (d - 58) * 0.125, 3);
+        }
+      }
+      expect(bed(5, 58)).toBeCloseTo(5.1);
+      expect(bed(10, 75)).toBeGreaterThan(bed(5, 75) + 1);
+      expect(bed(15, 75)).toBeGreaterThan(bed(15, 96));
+    }
+  });
+
   it('beds both ends of the stream stones into the rendered banks', () => {
     const s = createScenery('norway', noise, false, ['nearstone1', 'nearstone2']);
     for (const x of [13905, 39555]) {
@@ -2091,7 +2109,7 @@ describe('what lies in the woods', () => {
       let checked = 0;
       for (const { from, count } of runs) for (let i = from; i < from + count; i++) {
         const [dx, y, d, h, c, t, , lean] = stands.subarray(i * STAND_FLOATS);
-        if (Math.abs(dx + base - x) > 5 || d < 41 || d > 89) continue;
+        if (Math.abs(dx + base - brookCentre(s.view.field, d)) > 5 || d < 41 || d > 89) continue;
         const ends = [-0.6, 0.6].map(k => floor(s.view, dx + k * h * c, d - k * h * t));
         expect(lean).toBeCloseTo(Math.max(-0.5, Math.min(0.5, (ends[1] - ends[0]) / (1.2 * h))), 4);
         expect(y - 0.6 * h * lean).toBeLessThan(ends[0]);

@@ -38,9 +38,9 @@ At dusk and at night, lamps light the platforms outside the window.
 The clocks at Vikstrand and Bjørkli follow the simulated day with **A day in 20 min**.
 In the other lighting modes, both show the board's local time.
 
-Look for timber wagons and freight vans on sidings, and flashing red lights
+Look for timber wagons and freight vans on gravel sidings and flashing red lights
 above the lowered barriers at road crossings. Signals, equipment cabinets,
-wooden snow fences and maintenance huts with stacks of sleepers line the track.
+wooden snow fences and maintenance huts line the track. Stacks of sleepers sit on gravel beside the huts.
 In winter, smoke rises from the hut chimneys. With sound on, the wheel rhythm
 follows the train's speed and you can hear the wheels pass over switches.
 
@@ -49,9 +49,9 @@ To see a short recording of the ride on a snowy night, open the [homepage screen
 The board draws the ride as it goes, so it isn't a video and doesn't loop.
 There are three cabins, and a different one appears each time it starts.
 
-On some stretches, the view opens onto a high mountain plateau above
-the tree line. Elsewhere, look down into a narrow gorge where a river
-rushes between steep rock walls.
+The train picks up speed as scattered spruce give way to open heath
+on the high plateau. It also runs faster along the walls of the river
+gorge, easing back as the rapids come into view.
 
 Numbered kilometre posts pass close to the window. As the train passes
 the broken rock ledges at the end of a cutting, the view opens up over
@@ -77,7 +77,9 @@ wisps of mist rise from the water behind the islands.
 Gusts ripple the reflections on open water. In sheltered inlets the
 water stays calmer. In winter, patches of ice form along the banks.
 Small waves break against the rocky shore and
-over the turquoise shallows around nearby islands.
+over the turquoise shallows around nearby islands. Where the woods
+meet the water beside the track, you can see gravel through the
+reflections of the trees in the shallows.
 
 Across some of the wider fjords, fishing villages line the rocky islands.
 Look for red cabins, long net sheds and ochre warehouses along the timber
@@ -100,7 +102,8 @@ fjords, you may see a whale surface and blow a plume of mist. Its back
 arches before its tail lifts clear of the water. As the tail slips
 back under, a small splash leaves foam and spreading ripples.
 
-In some clearings, a path crosses a rocky stream on a timber bridge.
+In some clearings, a small stream bends around a wooded bank and
+flows over stones beneath a timber footbridge.
 In winter, look for pairs of tractor tracks curving across the snow.
 A gust sometimes blows snow off a spruce branch or sweeps loose
 powder across a clearing.

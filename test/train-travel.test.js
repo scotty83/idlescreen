@@ -1,6 +1,8 @@
 /** @vitest-environment happy-dom */
 import { afterEach, expect, it, vi } from 'vitest';
 import { SPEED, travel, wheelStrike } from '../site/js/train/ride.js';
+import { plateau, EDGE } from '../site/js/train/plateau.js';
+import { gorgeAt, GORGE_HALF } from '../site/js/train/gorge.js';
 import { trainSound } from '../site/js/train/sound.js';
 
 it('varies cruising speed gently and eases through a station even on a bend', () => {
@@ -24,6 +26,29 @@ it('varies cruising speed gently and eases through a station even on a bend', ()
     expect(Math.abs(at(d) - at(d - 1))).toBeLessThan(0.0015);
   }
   for (const d of [-240, 240]) expect(at(d)).toBe(travel(2300 + d, d, Infinity).rate);
+});
+
+it('gathers speed on open ground and eases back for the rapids and platforms', () => {
+  const p = plateau(45), g = gorgeAt(44965);
+  const rate = x => travel(x).rate;
+  expect(rate(p.x)).toBeGreaterThan(1.5);
+  expect(rate(g.x)).toBeGreaterThan(1.1);
+  expect(rate(g.x)).toBeLessThan(1.2);
+  for (const side of [-1, 1]) {
+    expect(rate(g.x + side * 240)).toBeGreaterThan(1.35);
+    for (const [centre, span] of [[p.x, p.half + EDGE], [g.x, GORGE_HALF]]) {
+      expect(rate(centre + side * span)).toBeCloseTo(1, 1);
+      let largest = 0;
+      for (let i = 1; i <= span + 1; i++) {
+        const x = centre + side * i;
+        largest = Math.max(largest, Math.abs(rate(x) - rate(x - side)));
+      }
+      expect(largest).toBeLessThan(0.0042);
+    }
+  }
+  expect(travel(p.x, Infinity, 0).rate).toBeCloseTo(0.885);
+  const step = SPEED * rate(p.x) * 0.1;
+  expect(wheelStrike(p.x - step / 2, p.x + step / 2, p.x)).toBe(1);
 });
 
 it('turns through a headland with a small bank and eases out at both ends', () => {

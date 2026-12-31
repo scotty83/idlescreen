@@ -5,7 +5,7 @@ import { buildNoise } from '../site/js/train/noise.js';
 import { stationHour, DAY_LONG } from '../site/js/train/light.js';
 import { hutFlue } from '../site/js/train/lineside.js';
 import { SPEED, travel, wheelStrike } from '../site/js/train/ride.js';
-import { ARM, CARD_FLOATS, STAND_FLOATS, laneCentre, arm, cabinAt, createScenery, fieldAt, HALF_FOV, KEEPS, lift, passage, railwayAt, ROUTES, wooded, woodHeight } from '../site/js/train/scenery.js';
+import { ARM, CARD_FLOATS, STAND_FLOATS, STRIP_FLOATS, laneCentre, arm, cabinAt, createScenery, fieldAt, HALF_FOV, KEEPS, lift, passage, railwayAt, ROUTES, wooded, woodHeight } from '../site/js/train/scenery.js';
 import { growTrees } from '../site/js/train/trees.js';
 import { buildRailway, RAIL_FLOATS } from '../site/js/train/railway.js';
 
@@ -171,6 +171,31 @@ it('keeps both road bends clear of trees and dips over the crest before the surf
     const end = woodHeight(noise, laneCentre(lane, 85), 85);
     expect(crest).toBeGreaterThan(end + 1);
   }
+});
+
+it('cuts the verge along the rails and leaves grass behind each siding', () => {
+  const s = createScenery('norway', buildNoise()), seen = new Set();
+  for (let i = 0; i < 48 && seen.size < 2; i++) {
+    const site = railwayAt(i * ARM).sites.find(a => a.kind === 'siding');
+    if (!site || seen.has(site.variant)) continue;
+    seen.add(site.variant);
+    const way = site.variant ? -1 : 1;
+    s.update(site.x);
+    const { base, stripCount, strips } = s.view;
+    const grassy = (x, d) => {
+      const at = site.x - base + x * way;
+      for (let i = 0; i < stripCount * STRIP_FLOATS; i += STRIP_FLOATS) {
+        if (Math.abs(strips[i + 2] - d) < 0.01 && strips[i] <= at && strips[i + 1] >= at) return true;
+      }
+      return false;
+    };
+    expect(grassy(0, 29)).toBe(false);
+    expect(grassy(0, 33.5)).toBe(true);
+    expect(grassy(0, 24.2)).toBe(true);
+    expect(grassy(35.5, 24.2)).toBe(false);
+    expect(grassy(-22, 29)).toBe(true);
+  }
+  expect(seen.size).toBe(2);
 });
 
 it('sounds the switch at the curved end of either siding', () => {

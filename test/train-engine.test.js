@@ -10,8 +10,8 @@ import { SPEED } from '../site/js/train/ride.js';
 
 let contexts;
 function fakeGl(canvas) {
-  const uniforms = ['uTip', 'uSite', 'uRail', 'uLane', 'uPlatform', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uVapour', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
-  const gl = { canvas, lost: false, values: {}, vapour: [], nearDraws: [], diveDraws: [], animalDraws: [] };
+  const uniforms = ['uBank', 'uAwash', 'uEye', 'uTip', 'uSite', 'uRail', 'uLane', 'uPlatform', 'uLights', 'uMeteor', 'uMirror', 'uFlow', 'uVapour', 'uSpan', 'uNod[0]', 'uHoist', 'uTurn', 'uCover', 'uSheltered', 'uSpill', 'uPane', 'uRain', 'uMoon', 'uGust', 'uClouds', 'uShower', 'uSurf', 'uBreeze', 'uDive', 'uSurface'];
+  const gl = { canvas, lost: false, values: {}, banks: [], vapour: [], nearDraws: [], diveDraws: [], animalDraws: [] };
   const special = {
     shaderSource: vi.fn(),
     getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { gl.lost = true; } } : null),
@@ -27,8 +27,10 @@ function fakeGl(canvas) {
     uniform3f: (name, ...v) => { if (name) gl.values[name] = v; },
     uniform4fv: (name, v) => { if (name) gl.values[name] = Array.from(v); },
     uniform4f: (name, ...v) => { if (name) gl.values[name] = v; },
-    useProgram: () => { delete gl.values.uTurn; delete gl.values.uDive; delete gl.values.uSurface; },
+    useProgram: () => { delete gl.values.uBank; delete gl.values.uAwash; delete gl.values.uTurn; delete gl.values.uDive; delete gl.values.uSurface; },
     drawElements: () => {
+      const { uAwash, uMirror, uEye, uBank } = gl.values;
+      if (uAwash != null || uBank) gl.banks.push({ uAwash, uMirror, uEye, uBank });
       if (gl.values.uSurface != null) gl.animalDraws.push([gl.values.uMirror, gl.values.uSurface]);
     },
     drawArrays: (mode, first, count) => {
@@ -567,6 +569,25 @@ describe('a train view', () => {
     expect(gl.scissor).not.toHaveBeenCalled();
     expect(gl.values.uLights[0]).toBe(0);
     view.stop();
+  });
+
+  it('meets the bank at the same waterline in the reflection and shallows, even from above', async () => {
+    for (const from of [1950, 3900]) {
+      const view = await engine.createTrain(host(), { route: 'norway', from, sway: false });
+      const [mirror, bank, water] = contexts.at(-1).banks;
+      expect(mirror.uMirror).toBe(1);
+      expect(bank.uMirror).toBe(0);
+      expect(mirror.uEye + bank.uAwash).toBeCloseTo(bank.uEye - bank.uAwash);
+      const [grid, level, scale] = water.uBank;
+      expect(grid).toBe(1);
+      expect(level).toBe(bank.uAwash);
+      expect(water.uEye / scale).toBeCloseTo(bank.uEye - level);
+      if (from === 3900) expect(scale).toBeGreaterThan(1.5);
+      view.stop();
+    }
+    const plateau = await engine.createTrain(host(), { route: 'norway', from: 90893 });
+    expect(contexts.at(-1).banks.filter(b => b.uMirror || b.uBank)).toEqual([]);
+    plateau.stop();
   });
 
   it('leaves the water dark along an unlit stretch of snowy shore', async () => {

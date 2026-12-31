@@ -5,6 +5,11 @@
 // The push belongs to the place, not the moment, so what stands farther along
 // the carriage feels it a little later.
 
+import { high } from './plateau.js';
+import { gorgeAt, GORGE_HALF } from './gorge.js';
+
+// Ballast, verge and the curved rail share the same centreline.
+export const SIDING_START = 16, SIDING_RADIUS = 42;
 export const SIDING_LEAD = 46; // metres along the line from the wagons to the switch
 export const SPEED = 7.4; // metres a second
 const TAU = 2 * Math.PI;
@@ -13,12 +18,23 @@ const POINTS = 270; // metres of line that hold one set of points
 const APART = 14; // metres between the carriage's wheels, fore and aft
 const WHEELS = [[0, 1], [APART, 0.55]]; // metres behind, how much is felt of them
 
+// Use the whole climb to gather speed. In the gorge, carry speed along
+// the walls but ease back through the short view of the rapids.
+function openRun(x) {
+  const gorge = gorgeAt(x);
+  if (!gorge) return 0.56 * high(x);
+  const d = Math.abs(x - gorge.x);
+  const ramp = Math.min(1, (GORGE_HALF - d) / 180);
+  const river = Math.max(0, 1 - (d / 200) ** 2);
+  return 0.44 * ramp * ramp * (3 - 2 * ramp) - 0.30 * river * river;
+}
+
 // Signed distances from the headland and platform centres, negative on approach.
 // Ease off through the bend, then let a station take precedence if they coincide.
 export function travel(x, headland = Infinity, station = Infinity) {
   const t = headland / 300;
   const bend = Math.max(0, 1 - t * t) ** 2;
-  const cruise = 1 + 0.02 * Math.sin(x / 167) + 0.012 * Math.sin(x / 69) - 0.026 * bend;
+  const cruise = 1 + openRun(x) + 0.02 * Math.sin(x / 167) + 0.012 * Math.sin(x / 69) - 0.026 * bend;
   const platform = Math.max(0, 1 - (station / 240) ** 2) ** 2;
   return {
     rate: cruise + (0.885 - cruise) * platform,
@@ -41,7 +57,7 @@ function turnout(x, points) {
 }
 
 export function wheelStrike(from, to, points = Infinity) {
-  if (to <= from || to - from > 1) return 0; // no catch-up on seek or wake
+  if (to <= from || to - from > 1.2) return 0; // up to 100 ms at plateau speed, no catch-up on seek or wake
   for (const [late, much] of WHEELS) {
     const { at } = turnout(to - late, points);
     if (from - late < at && to - late >= at) return much;
